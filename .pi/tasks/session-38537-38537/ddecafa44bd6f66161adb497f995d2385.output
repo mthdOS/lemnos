@@ -1,0 +1,21 @@
+Warning: No project session found with id 'delegate-a2e215bbc9c5725e2d21e4d5d26caf96'; creating a new session with that id.
+Warning: No models match pattern "antigravity/gemini-3.7-flash"
+Warning: No models match pattern "antigravity/claude-opus-4-6"
+Warning: No models match pattern "antigravity/claude-sonnet-4-6"
+F1: Superseded Alloy-era content remains publicly discoverable through machine-readable endpoints, despite being removed from visual navigation. `apps/docs/src/pages/llms.txt.ts:5-9` lists every MDX route, and `apps/docs/src/pages/llms-full.txt.ts:5-10` emits every legacy page's full content. This promotes obsolete providers, sessions, events, and agent-runtime claims as Kaji documentation. Filter these endpoints to only current valid v0 pages, or remove them until `docs/rewrite-site` supplies real content.
+
+F2: Legacy diagram motion remains in the production source. `apps/docs/src/components/content/diagram.astro:66-108` still defines reveal animations and references the old `data-kaji-motion` / `data-kaji-animate` system. `apps/docs/src/styles/diagram.css:5-25` also retains token entrance animation. The approved implementation explicitly removes production diagram motion and the task boundary rejects the prior Agentation-like visual language. Delete this unused legacy diagram animation implementation, or verify and retain only static rendering if direct legacy routes must continue rendering.
+
+F3: Direct legacy documentation pages are rendered under a current-looking page shell with a “Documentation” label and GitHub footer. `apps/docs/src/pages/docs/[...slug].astro:14-35` renders every content entry, and `apps/docs/src/layouts/docs.astro:25-31` labels it as documentation. Although direct routes must remain on disk, this presentation can make obsolete content appear current when reached from search, llms endpoints, or external links. The frozen boundary requires no stale product claims be promoted. This needs an agreed handling strategy that preserves routes without representing them as current Kaji v0 docs.
+
+Verified:
+- Homepage contains the exact required headline, static figure area, and Define/Execute/Outcomes sequence: `apps/docs/src/pages/index.astro:17-50`.
+- Header retains Kaji, non-interactive Docs, and GitHub on desktop and mobile, with npm/install omitted: `sidebar.astro:11-22`, `mobile.astro:11-15`.
+- Public shell navigation has no legacy links or placeholder entries: `apps/docs/src/data/navigation.ts:6-7`; pagination consequently has no public legacy links.
+- Shell is Astro-first. React is limited to the existing development-only Agentation integration in `apps/docs/astro.config.mjs:4-45`.
+- Paper grain, restrained palette, thin rules, responsive table overflow, code horizontal overflow, focus styling, skip link, and reduced-motion handling are present in `apps/docs/src/styles/global.css`.
+
+Unverified limits:
+- I did not run the site or inspect rendered desktop/mobile pages.
+- I did not run build, typecheck, lint, or tests.
+- I could not inspect the actual uncommitted diff, so findings are based on current source rather than a precise changed-path comparison.

@@ -1,0 +1,28 @@
+@kaji/docs dev: 16:56:25 [vite] connected.
+@kaji/docs dev: 16:56:25 [types] Generated 0ms
+@kaji/docs dev: 16:56:25 [vite] connected.
+@kaji/docs dev: 16:56:26 [content] Syncing content
+@kaji/docs dev: 16:56:26 [content] Astro config changed
+@kaji/docs dev: 16:56:26 [content] Clearing content store
+@kaji/docs dev: 16:56:26 [content] Synced content
+@kaji/docs dev:  astro  v7.3.2 ready in 1030 ms
+@kaji/docs dev: ┃ Local    http://127.0.0.1:4321/
+@kaji/docs dev: 16:56:26 watching for file changes...
+@kaji/docs dev: 16:57:15 [200] / 12ms
+@kaji/docs dev: 16:57:15 [ERROR] [vite] The request id "/Users/enkyuan/Desktop/Projects/kaji-wt/docs-rewrite-site/node_modules/.bun/astro@7.3.2+67397c1505b13b9f/node_modules/astro/components/viewtransitions.css" is outside of Vite serving allow list.
+@kaji/docs dev: 16:57:15 [WARN] [vite] 
+@kaji/docs dev: - /Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell
+@kaji/docs dev: 
+@kaji/docs dev: Refer to docs https://vite.dev/config/server-options.html#server-fs-allow for configurations and more details.
+@kaji/docs dev: 
+@kaji/docs dev: 16:57:15 [ERROR] [vite] Internal server error: No cached compile metadata found for "/src/components/site/demo.astro?astro&type=style&index=0&lang.css". The main Astro module "/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/apps/docs/src/components/site/demo.astro" should have compiled and filled the metadata first, before its virtual modules can be requested.
+@kaji/docs dev:       at LoadPluginContext.handler (/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/astro@7.3.2+67397c1505b13b9f/node_modules/astro/dist/vite-plugin-astro/index.js:94:10)
+@kaji/docs dev:       at async EnvironmentPluginContainer.load (file:///Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/vite@8.3.0+151ceed6c1425fcd/node_modules/vite/dist/node/chunks/node.js:8130:19)
+@kaji/docs dev:       at async loadAndTransform (file:///Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/vite@8.3.0+151ceed6c1425fcd/node_modules/vite/dist/node/chunks/node.js:19587:21)
+@kaji/docs dev: 16:57:15 [ERROR] [vite] Internal server error: No cached compile metadata found for "/src/layouts/base.astro?astro&type=script&index=0&lang.ts". The main Astro module "/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/apps/docs/src/layouts/base.astro" should have compiled and filled the metadata first, before its virtual modules can be requested.
+@kaji/docs dev:       at LoadPluginContext.handler (/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/astro@7.3.2+67397c1505b13b9f/node_modules/astro/dist/vite-plugin-astro/index.js:94:10)
+@kaji/docs dev:       at async EnvironmentPluginContainer.load (file:///Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/vite@8.3.0+151ceed6c1425fcd/node_modules/vite/dist/node/chunks/node.js:8130:19)
+@kaji/docs dev:       at async loadAndTransform (file:///Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/node_modules/.bun/vite@8.3.0+151ceed6c1425fcd/node_modules/vite/dist/node/chunks/node.js:19587:21)
+@kaji/docs dev: 16:57:15 [ERROR] [vite] The request id "/Users/enkyuan/Desktop/Projects/kaji-wt/docs-rewrite-site/node_modules/.bun/vite@8.3.0+151ceed6c1425fcd/node_modules/vite/dist/client/env.mjs" is outside of Vite serving allow list.
+@kaji/docs dev: 16:57:15 [404] /src/styles/diagram.css 83ms
+@kaji/docs dev: 16:57:15 [404] /src/lib/diagram.ts 18ms

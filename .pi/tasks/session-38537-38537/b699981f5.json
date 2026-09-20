@@ -1,0 +1,21 @@
+{
+  "id": "b699981f5",
+  "name": "Paper shell checks",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun install --frozen-lockfile && bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run package:check && bun run package:smoke",
+  "description": "Run the full repository verification gate in the isolated docs-shell worktree.",
+  "status": "failed",
+  "outputPath": ".pi/tasks/session-38537-38537/b699981f5.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789590994856,
+  "endTime": 1789590995390,
+  "exitCode": 1,
+  "signal": null,
+  "pid": 87091,
+  "bytesWritten": 1517,
+  "isAgent": false,
+  "error": "Exited with code 1",
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 900
+}

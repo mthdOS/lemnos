@@ -1,0 +1,20 @@
+{
+  "id": "bd306cd90",
+  "name": "Paper shell production",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun --filter=@kaji/docs run preview --host 127.0.0.1 --port 4323",
+  "description": "Serve the built docs site without development-only Agentation.",
+  "status": "killed",
+  "outputPath": ".pi/tasks/session-38537-38537/bd306cd90.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789590779837,
+  "endTime": 1789591144488,
+  "exitCode": null,
+  "signal": "SIGTERM",
+  "pid": 86728,
+  "bytesWritten": 106,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 1800
+}

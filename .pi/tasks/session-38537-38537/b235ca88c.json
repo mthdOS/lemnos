@@ -1,0 +1,20 @@
+{
+  "id": "b235ca88c",
+  "name": "Paper shell preview",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun --filter=@kaji/docs dev --host 127.0.0.1 --port 4322",
+  "description": "Serve the isolated docs worktree for visual verification.",
+  "status": "killed",
+  "outputPath": ".pi/tasks/session-38537-38537/b235ca88c.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789590739208,
+  "endTime": 1789591139019,
+  "exitCode": null,
+  "signal": "SIGTERM",
+  "pid": 86628,
+  "bytesWritten": 1101,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 1800
+}

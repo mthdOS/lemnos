@@ -1,0 +1,13 @@
+@kaji/docs dev: 16:58:39 [vite] connected.
+@kaji/docs dev: 16:58:39 [types] Generated 0ms
+@kaji/docs dev: 16:58:39 [vite] connected.
+@kaji/docs dev: 16:58:39 [content] Syncing content
+@kaji/docs dev: 16:58:40 [content] Synced content
+@kaji/docs dev:  astro  v7.3.2 ready in 1143 ms
+@kaji/docs dev: ┃ Local    http://127.0.0.1:4321/
+@kaji/docs dev: 16:58:40 watching for file changes...
+@kaji/docs dev: 16:59:17 [200] / 13ms
+@kaji/docs dev: 16:59:17 [200] / 13ms
+@kaji/docs dev: 16:59:17 [200] / 2ms
+@kaji/docs dev: 18:53:05 [200] / 12ms
+@kaji/docs dev: Exited with code 143

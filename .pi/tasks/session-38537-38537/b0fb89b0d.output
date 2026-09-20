@@ -1,0 +1,176 @@
+bun install v1.3.11 (af24e281)
+
+Checked 514 installs across 674 packages (no changes) [12.00ms]
+$ bun --filter='*' run format:check
+@kaji/docs format:check: Checking formatting...
+@kaji/docs format:check: 
+@irogane/kaji format:check: Checking formatting...
+@irogane/kaji format:check: 
+@irogane/kaji format:check: All matched files use the correct format.
+@irogane/kaji format:check: Finished in 14ms on 32 files using 8 threads.
+@irogane/kaji format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@irogane/kaji format:check: Exited with code 0
+@irogane/kaji-example-refund format:check: Checking formatting...
+@irogane/kaji-example-refund format:check: 
+@irogane/kaji-example-refund format:check: All matched files use the correct format.
+@irogane/kaji-example-refund format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@irogane/kaji-example-refund format:check: Finished in 22ms on 4 files using 8 threads.
+@irogane/kaji-example-refund format:check: Exited with code 0
+@kaji/docs format:check: All matched files use the correct format.
+@kaji/docs format:check: Finished in 376ms on 30 files using 8 threads.
+@kaji/docs format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@kaji/docs format:check: Exited with code 0
+$ bun --filter='*' run lint
+@irogane/kaji lint: Exited with code 0
+@irogane/kaji-example-refund lint: Exited with code 0
+@kaji/docs lint: Exited with code 0
+$ bun --filter='*' run typecheck
+@irogane/kaji typecheck: Exited with code 0
+@irogane/kaji-example-refund typecheck: Exited with code 0
+@kaji/docs typecheck: 16:45:28 [content] Syncing content
+@kaji/docs typecheck: 16:45:28 [content] Synced content
+@kaji/docs typecheck: 16:45:28 [types] Generated 383ms
+@kaji/docs typecheck: 16:45:28 [check] Getting diagnostics for Astro files in /Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/apps/docs...
+@kaji/docs typecheck: Result (25 files): 
+@kaji/docs typecheck: - 0 errors
+@kaji/docs typecheck: - 0 warnings
+@kaji/docs typecheck: - 0 hints
+@kaji/docs typecheck: 
+@kaji/docs typecheck: Exited with code 0
+$ bun --filter=@irogane/kaji run test
+@irogane/kaji test: 
+@irogane/kaji test:  RUN  v4.1.11 /Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/packages/ts
+@irogane/kaji test: 
+@irogane/kaji test: 
+@irogane/kaji test:  Test Files  11 passed (11)
+@irogane/kaji test:       Tests  88 passed (88)
+@irogane/kaji test:    Start at  16:45:31
+@irogane/kaji test:    Duration  377ms (transform 351ms, setup 0ms, import 567ms, tests 95ms, environment 1ms)
+@irogane/kaji test: 
+@irogane/kaji test: Exited with code 0
+$ bun --filter='*' run build
+@irogane/kaji build: [34mℹ[39m tsdown [2mv0.17.4[22m powered by rolldown [2mv1.0.0-beta.53[22m
+@irogane/kaji build: [34mℹ[39m config file: [4m/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/packages/ts/tsdown.config.ts[24m 
+@irogane/kaji build: [34mℹ[39m entry: [34msrc/index.ts[39m
+@irogane/kaji build: [34mℹ[39m tsconfig: [34mtsconfig.json[39m
+@irogane/kaji build: [34mℹ[39m Build start
+@irogane/kaji build: [34mℹ[39m Cleaning 2 files
+@irogane/kaji build: [34mℹ[39m [2mdist/[22m[1mindex.mjs[22m    [2m14.69 kB[22m [2m│ gzip: 4.58 kB[22m
+@irogane/kaji build: [34mℹ[39m [2mdist/[22m[32m[1mindex.d.mts[22m[39m  [2m 9.69 kB[22m [2m│ gzip: 3.26 kB[22m
+@irogane/kaji build: [34mℹ[39m 2 files, total: 24.38 kB
+@irogane/kaji build: [32m✔[39m Build complete in [32m435ms[39m
+@irogane/kaji build: Exited with code 0
+@kaji/docs build: 16:45:32 [content] Syncing content
+@kaji/docs build: 16:45:32 [content] Synced content
+@kaji/docs build: 16:45:32 [types] Generated 329ms
+@kaji/docs build: 16:45:32 [build] output: "static"
+@kaji/docs build: 16:45:32 [build] mode: "static"
+@kaji/docs build: 16:45:32 [build] directory: /Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/apps/docs/dist/
+@kaji/docs build: 16:45:32 [build] Collecting build info...
+@kaji/docs build: 16:45:32 [build] ✓ Completed in 366ms.
+@kaji/docs build: 16:45:32 [build] Building static entrypoints...
+@kaji/docs build: 16:45:33 [vite] ✓ built in 447ms
+@kaji/docs build: 16:45:33 [vite] ✓ built in 13ms
+@kaji/docs build: 16:45:33 [build] Rearranging server assets...
+@kaji/docs build: 
+@kaji/docs build:  generating static routes 
+@kaji/docs build: 16:45:34   ├─ /404.html (+9ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/architecture/index.html (+7ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/cli/index.html (+19ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/event-bus/index.html (+3ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/events/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/lifecycle/index.html (+3ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/providers/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/runtime/index.html (+3ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/session-state/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/concepts/tool-registry/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/getting-started/index.html (+3ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/install/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/integrations/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/integrations/github/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/integrations/recovery-v1/index.html (+1ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/reference-service/index.html (+1ms) 
+@kaji/docs build: 16:45:34   ├─ /docs/troubleshooting/index.html (+2ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/architecture/content.md (+1ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/cli/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/event-bus/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/events/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/lifecycle/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/providers/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/runtime/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/session-state/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/concepts/tool-registry/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/getting-started/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/install/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/integrations/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/integrations/github/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/integrations/recovery-v1/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/reference-service/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /llms.mdx/docs/troubleshooting/content.md (+0ms) 
+@kaji/docs build: 16:45:34   ├─ /index.html (+3ms) 
+@kaji/docs build: 16:45:34 ✓ Completed in 730ms.
+@kaji/docs build: 
+@kaji/docs build: 16:45:34 [build] ✓ Completed in 1.21s.
+@kaji/docs build: 16:45:34 [build] 19 page(s) built in 1.59s
+@kaji/docs build: 16:45:34 [build] Complete!
+@kaji/docs build: Exited with code 0
+$ bun --filter=@irogane/kaji run package:check
+@irogane/kaji package:check: $ tsdown
+@irogane/kaji package:check: [34mℹ[39m tsdown [2mv0.17.4[22m powered by rolldown [2mv1.0.0-beta.53[22m
+@irogane/kaji package:check: [34mℹ[39m config file: [4m/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/packages/ts/tsdown.config.ts[24m 
+@irogane/kaji package:check: [34mℹ[39m entry: [34msrc/index.ts[39m
+@irogane/kaji package:check: [34mℹ[39m tsconfig: [34mtsconfig.json[39m
+@irogane/kaji package:check: [34mℹ[39m Build start
+@irogane/kaji package:check: [34mℹ[39m Cleaning 2 files
+@irogane/kaji package:check: [34mℹ[39m [2mdist/[22m[1mindex.mjs[22m    [2m14.69 kB[22m [2m│ gzip: 4.58 kB[22m
+@irogane/kaji package:check: [34mℹ[39m [2mdist/[22m[32m[1mindex.d.mts[22m[39m  [2m 9.69 kB[22m [2m│ gzip: 3.26 kB[22m
+@irogane/kaji package:check: [34mℹ[39m 2 files, total: 24.38 kB
+@irogane/kaji package:check: [32m✔[39m Build complete in [32m343ms[39m
+@irogane/kaji package:check: Running publint v0.3.24 for @irogane/kaji...
+@irogane/kaji package:check: Packing files with `bun pack`...
+@irogane/kaji package:check: Linting...
+@irogane/kaji package:check: All good!
+@irogane/kaji package:check: 
+@irogane/kaji package:check: @irogane/kaji v0.0.0
+@irogane/kaji package:check: 
+@irogane/kaji package:check: Build tools:
+@irogane/kaji package:check: - @arethetypeswrong/cli@^0.18.2
+@irogane/kaji package:check: - typescript@^6.0.3
+@irogane/kaji package:check: - tsdown@^0.17.3
+@irogane/kaji package:check: 
+@irogane/kaji package:check:  (ignoring resolutions: 'node10', 'node16-cjs')
+@irogane/kaji package:check: 
+@irogane/kaji package:check: (ignored per resolution) 💀 Import failed to resolve to type declarations or JavaScript files. https://github.com/arethetypeswrong/arethetypeswrong.github.io/blob/main/docs/problems/NoResolution.md
+@irogane/kaji package:check: 
+@irogane/kaji package:check: (ignored per resolution) ⚠️ A require call resolved to an ESM JavaScript file, which is an error in Node and some bundlers. CommonJS consumers will need to use a dynamic import. https://github.com/arethetypeswrong/arethetypeswrong.github.io/blob/main/docs/problems/CJSResolvesToESM.md
+@irogane/kaji package:check: 
+@irogane/kaji package:check: 
+@irogane/kaji package:check: [90m┌───────────────────[39m[90m┬────────────────────────────────────────┐[39m
+@irogane/kaji package:check: [90m│[39m[31m                   [39m[90m│[39m[31m "@irogane/kaji"                        [39m[90m│[39m
+@irogane/kaji package:check: [90m├───────────────────[39m[90m┼────────────────────────────────────────┤[39m
+@irogane/kaji package:check: [90m│[39m node16 (from ESM) [90m│[39m 🟢 (ESM)                               [90m│[39m
+@irogane/kaji package:check: [90m├───────────────────[39m[90m┼────────────────────────────────────────┤[39m
+@irogane/kaji package:check: [90m│[39m bundler           [90m│[39m 🟢                                     [90m│[39m
+@irogane/kaji package:check: [90m├───────────────────[39m[90m┼────────────────────────────────────────┤[39m
+@irogane/kaji package:check: [90m│[39m node10            [90m│[39m (ignored) 💀 Resolution failed         [90m│[39m
+@irogane/kaji package:check: [90m├───────────────────[39m[90m┼────────────────────────────────────────┤[39m
+@irogane/kaji package:check: [90m│[39m node16 (from CJS) [90m│[39m (ignored) ⚠️ ESM (dynamic import only) [90m│[39m
+@irogane/kaji package:check: [90m└───────────────────[39m[90m┴────────────────────────────────────────┘[39m
+@irogane/kaji package:check: Exited with code 0
+$ bun --filter=@irogane/kaji run package:smoke
+@irogane/kaji package:smoke: $ tsdown
+@irogane/kaji package:smoke: [34mℹ[39m tsdown [2mv0.17.4[22m powered by rolldown [2mv1.0.0-beta.53[22m
+@irogane/kaji package:smoke: [34mℹ[39m config file: [4m/Users/enkyuan/Desktop/Projects/kaji-wt/feat-docs-paper-shell/packages/ts/tsdown.config.ts[24m 
+@irogane/kaji package:smoke: [34mℹ[39m entry: [34msrc/index.ts[39m
+@irogane/kaji package:smoke: [34mℹ[39m tsconfig: [34mtsconfig.json[39m
+@irogane/kaji package:smoke: [34mℹ[39m Build start
+@irogane/kaji package:smoke: [34mℹ[39m Cleaning 2 files
+@irogane/kaji package:smoke: [34mℹ[39m [2mdist/[22m[1mindex.mjs[22m    [2m14.69 kB[22m [2m│ gzip: 4.58 kB[22m
+@irogane/kaji package:smoke: [34mℹ[39m [2mdist/[22m[32m[1mindex.d.mts[22m[39m  [2m 9.69 kB[22m [2m│ gzip: 3.26 kB[22m
+@irogane/kaji package:smoke: [34mℹ[39m 2 files, total: 24.38 kB
+@irogane/kaji package:smoke: [32m✔[39m Build complete in [32m350ms[39m
+@irogane/kaji package:smoke: 
+@irogane/kaji package:smoke: added 1 package in 165ms
+@irogane/kaji package:smoke: Exited with code 0

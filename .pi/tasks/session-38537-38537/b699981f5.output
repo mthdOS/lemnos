@@ -1,0 +1,25 @@
+bun install v1.3.11 (af24e281)
+
+Checked 514 installs across 674 packages (no changes) [64.00ms]
+$ bun --filter='*' run format:check
+@irogane/kaji format:check: Checking formatting...
+@irogane/kaji format:check: 
+@kaji/docs format:check: Checking formatting...
+@kaji/docs format:check: 
+@irogane/kaji format:check: All matched files use the correct format.
+@irogane/kaji format:check: Finished in 11ms on 32 files using 8 threads.
+@irogane/kaji format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@irogane/kaji format:check: Exited with code 0
+@irogane/kaji-example-refund format:check: Checking formatting...
+@irogane/kaji-example-refund format:check: 
+@irogane/kaji-example-refund format:check: All matched files use the correct format.
+@irogane/kaji-example-refund format:check: Finished in 12ms on 4 files using 8 threads.
+@irogane/kaji-example-refund format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@irogane/kaji-example-refund format:check: Exited with code 0
+@kaji/docs format:check: README.md (131ms)
+@kaji/docs format:check: 
+@kaji/docs format:check: Format issues found in above 1 files. Run without `--check` to fix.
+@kaji/docs format:check: Finished in 361ms on 35 files using 8 threads.
+@kaji/docs format:check: No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.
+@kaji/docs format:check: Exited with code 1
+error: script "format:check" exited with code 1

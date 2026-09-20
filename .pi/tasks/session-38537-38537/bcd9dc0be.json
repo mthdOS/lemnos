@@ -1,0 +1,20 @@
+{
+  "id": "bcd9dc0be",
+  "name": "Paper shell checks",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun install --frozen-lockfile && bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run package:check && bun run package:smoke",
+  "description": "Rerun the full repository verification gate after formatting the docs README.",
+  "status": "completed",
+  "outputPath": ".pi/tasks/session-38537-38537/bcd9dc0be.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789591052708,
+  "endTime": 1789591064262,
+  "exitCode": 0,
+  "signal": null,
+  "pid": 87241,
+  "bytesWritten": 13302,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 900
+}

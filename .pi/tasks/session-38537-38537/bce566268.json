@@ -1,0 +1,21 @@
+{
+  "id": "bce566268",
+  "name": "Paper shell local site",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun --filter=@kaji/docs dev --host 127.0.0.1 --port 4321",
+  "description": "Serve the committed docs site after clearing Astro and Vite development caches.",
+  "status": "failed",
+  "outputPath": ".pi/tasks/session-38537-38537/bce566268.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789592318387,
+  "endTime": 1789599527594,
+  "exitCode": 143,
+  "signal": null,
+  "pid": 90790,
+  "bytesWritten": 576,
+  "isAgent": false,
+  "error": "Exited with code 143",
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 28800
+}

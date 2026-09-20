@@ -1,0 +1,112 @@
+{
+  "schema_version": "pi-background-tasks.delegate-runtime-budget.v1",
+  "task_id": "d3f3930e796d921332dad7caa91fe9139",
+  "launch_nonce": "f3c89522227555d9a70457795f2b4314",
+  "policy": {
+    "live_provider_context_owner": "pi_and_provider",
+    "retained_growth_estimator": "provable_1_byte_per_token",
+    "finalization_input_reserve_tokens": 32768,
+    "finalization_trigger_tokens": 8192
+  },
+  "retained_growth_budget_tokens": 65217,
+  "retained_growth_tokens": 53803,
+  "retained_tool_result_bytes": 48761,
+  "spilled_tool_result_bytes": 0,
+  "context_pressure_spill_bytes": 0,
+  "finalization_requested": false,
+  "finalization_reason": null,
+  "first_request_observed_input_tokens": 70506,
+  "calibration_violation": null,
+  "latest_context_estimate": {
+    "request_ordinal": 9,
+    "retained_utf8_bytes": 343465,
+    "estimated_input_tokens": 172245,
+    "allowed_input_tokens": 243328,
+    "signed_headroom_tokens": 71083,
+    "dominant_byte_class": "dense_ascii",
+    "finalization_requested": false
+  },
+  "context_measurements": [
+    {
+      "request_ordinal": 1,
+      "retained_utf8_bytes": 289662,
+      "estimated_input_tokens": 145343,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 97985,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 2,
+      "retained_utf8_bytes": 289897,
+      "estimated_input_tokens": 145461,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 97867,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 3,
+      "retained_utf8_bytes": 291683,
+      "estimated_input_tokens": 146354,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 96974,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 4,
+      "retained_utf8_bytes": 299502,
+      "estimated_input_tokens": 150263,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 93065,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 5,
+      "retained_utf8_bytes": 315485,
+      "estimated_input_tokens": 158255,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 85073,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 6,
+      "retained_utf8_bytes": 320235,
+      "estimated_input_tokens": 160630,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 82698,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 7,
+      "retained_utf8_bytes": 338533,
+      "estimated_input_tokens": 169779,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 73549,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 8,
+      "retained_utf8_bytes": 341195,
+      "estimated_input_tokens": 171110,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 72218,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    },
+    {
+      "request_ordinal": 9,
+      "retained_utf8_bytes": 343465,
+      "estimated_input_tokens": 172245,
+      "allowed_input_tokens": 243328,
+      "signed_headroom_tokens": 71083,
+      "dominant_byte_class": "dense_ascii",
+      "finalization_requested": false
+    }
+  ]
+}

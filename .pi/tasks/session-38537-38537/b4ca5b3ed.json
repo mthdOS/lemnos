@@ -1,0 +1,20 @@
+{
+  "id": "b4ca5b3ed",
+  "name": "Docs worktree baseline",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun install --frozen-lockfile && bun run build",
+  "description": "Install locked dependencies and run the build in the isolated docs worktree.",
+  "status": "completed",
+  "outputPath": ".pi/tasks/session-38537-38537/b4ca5b3ed.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789588775051,
+  "endTime": 1789588780870,
+  "exitCode": 0,
+  "signal": null,
+  "pid": 84053,
+  "bytesWritten": 5002,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 600
+}

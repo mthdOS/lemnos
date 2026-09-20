@@ -1,0 +1,15 @@
+Warning: No project session found with id 'delegate-0abb0303f9dcc82f953e9555766ea0ad'; creating a new session with that id.
+Warning: No models match pattern "antigravity/gemini-3.7-flash"
+Warning: No models match pattern "antigravity/claude-opus-4-6"
+Warning: No models match pattern "antigravity/claude-sonnet-4-6"
+No material findings.
+
+Verified:
+- Homepage retains Kaji / Docs / GitHub, Kaji v0 framing, static figure, and Define/Execute/Outcomes. No npm/install affordance.
+- Every content-collection route uses `layouts/docs.astro`, which renders the required quiet archived-reference note.
+- Current navigation and pagination have no legacy links. No `llms.txt` or `llms-full.txt` source route remains.
+- Diagram rendering is static; no diagram-animation behavior remains.
+- The shell retains skip navigation, focus styles, responsive mobile header, readable overflow handling, and reduced-motion styling.
+
+Unverified limits:
+- This read-only review could not run the site or checks, inspect live responsive rendering, or independently verify the uncommitted diff/package paths.

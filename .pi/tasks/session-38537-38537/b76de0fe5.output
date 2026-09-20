@@ -1,0 +1,11 @@
+@kaji/docs dev: 16:55:14 [vite] connected.
+@kaji/docs dev: 16:55:15 [types] Generated 1ms
+@kaji/docs dev: 16:55:15 [vite] connected.
+@kaji/docs dev: 16:55:15 [content] Syncing content
+@kaji/docs dev: 16:55:15 [content] Astro config changed
+@kaji/docs dev: 16:55:15 [content] Clearing content store
+@kaji/docs dev: 16:55:15 [content] Synced content
+@kaji/docs dev: 16:55:15 [vite] Re-optimizing dependencies because vite config has changed
+@kaji/docs dev:  astro  v7.3.2 ready in 1199 ms
+@kaji/docs dev: ┃ Local    http://127.0.0.1:4323/
+@kaji/docs dev: 16:55:15 watching for file changes...

@@ -1,0 +1,37 @@
+00:37:32 [vite] connected.
+00:37:33 [types] Generated 0ms
+00:37:33 [vite] connected.
+00:37:33 [content] Syncing content
+00:37:33 [content] Synced content
+00:37:33 [vite] Re-optimizing dependencies because vite config has changed
+ astro  v7.3.2 ready in 1224 ms
+┃ Local    http://localhost:4321/
+┃ Network  use --host to expose
+00:37:33 watching for file changes...
+00:37:48 [200] / 16ms
+00:38:09 [200] / 7ms
+00:38:53 [200] /docs/getting-started 254ms
+00:38:54 [200] /docs 10ms
+00:38:54 [200] /docs 2ms
+00:38:54 [200] /docs/install 9ms
+00:38:55 [200] /docs/install 2ms
+00:38:57 [200] / 2ms
+00:38:57 [200] / 1ms
+00:40:17 [200] / 4ms
+00:41:02 [200] /docs/concepts/capabilities 54ms
+00:41:02 [200] /docs/concepts/capabilities 11ms
+00:41:03 [200] /docs/concepts/outcomes 56ms
+00:41:19 [200] /docs/guides/custom-store 63ms
+00:41:19 [200] /docs/guides/authorization-and-approval 23ms
+00:41:19 [200] /docs/guides/authorization-and-approval 5ms
+00:41:21 [200] /docs/concepts/idempotency 29ms
+00:41:22 [200] /docs/concepts/idempotency 8ms
+00:41:23 [200] /docs/concepts/outcomes 10ms
+01:41:50 [200] /docs/concepts/outcomes 20ms
+01:52:33 [200] / 12ms
+01:52:34 [200] / 8ms
+02:02:33 [200] / 13ms
+16:22:02 [200] / 19ms
+16:22:11 [200] /docs/concepts/idempotency 8ms
+16:32:26 [200] / 9ms
+16:41:05 [200] / 8ms

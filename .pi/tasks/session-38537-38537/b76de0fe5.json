@@ -1,0 +1,20 @@
+{
+  "id": "b76de0fe5",
+  "name": "Paper shell local site",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun --filter=@kaji/docs dev --host 127.0.0.1 --port 4323",
+  "description": "Serve the committed paper documentation shell for user feedback.",
+  "status": "killed",
+  "outputPath": ".pi/tasks/session-38537-38537/b76de0fe5.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789592113707,
+  "endTime": 1789592167251,
+  "exitCode": null,
+  "signal": "SIGTERM",
+  "pid": 90303,
+  "bytesWritten": 593,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 28800
+}

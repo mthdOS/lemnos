@@ -1,0 +1,23 @@
+@kaji/docs dev: 16:32:20 [vite] connected.
+@kaji/docs dev: 16:32:20 [types] Generated 0ms
+@kaji/docs dev: 16:32:20 [vite] connected.
+@kaji/docs dev: 16:32:20 [content] Syncing content
+@kaji/docs dev: 16:32:20 [content] Synced content
+@kaji/docs dev: 16:32:20 [vite] Re-optimizing dependencies because vite config has changed
+@kaji/docs dev:  astro  v7.3.2 ready in 1221 ms
+@kaji/docs dev: ┃ Local    http://127.0.0.1:4322/
+@kaji/docs dev: 16:32:21 watching for file changes...
+@kaji/docs dev: 16:32:30 [200] / 12ms
+@kaji/docs dev: 16:32:30 [200] / 1ms
+@kaji/docs dev: 16:32:30 [ERROR] [vite] [Unhandled rejection] TypeError: Importing a module script failed.
+@kaji/docs dev: 
+@kaji/docs dev: 16:32:46 [200] / 2ms
+@kaji/docs dev: 16:33:34 [200] / 2ms
+@kaji/docs dev: 16:33:45 [200] / 7ms
+@kaji/docs dev: 16:34:08 [watch] src/components/content/scripts.astro
+@kaji/docs dev: 16:34:08 [200] / 6ms
+@kaji/docs dev: 16:34:16 [watch] /src/styles/global.css
+@kaji/docs dev: 16:35:01 [200] / 12ms
+@kaji/docs dev: 16:36:57 [200] / 4ms
+@kaji/docs dev: 16:37:04 [200] / 7ms
+@kaji/docs dev: 16:37:49 [200] / 6ms

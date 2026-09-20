@@ -1,0 +1,19 @@
+{
+  "id": "b5ea26588",
+  "name": "docs dev server",
+  "command": "cd /Users/enkyuan/Desktop/Projects/kaji-wt/docs-rewrite-site/apps/docs && ./node_modules/.bin/astro dev",
+  "status": "failed",
+  "outputPath": ".pi/tasks/session-38537-38537/b5ea26588.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789533451938,
+  "endTime": 1789592176439,
+  "exitCode": 143,
+  "signal": null,
+  "pid": 66741,
+  "bytesWritten": 1296,
+  "isAgent": false,
+  "error": "Exited with code 143",
+  "notified": false,
+  "notifyOnCompletion": false,
+  "triggerOnCompletion": false
+}

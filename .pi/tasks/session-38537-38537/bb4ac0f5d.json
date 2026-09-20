@@ -1,0 +1,20 @@
+{
+  "id": "bb4ac0f5d",
+  "name": "Archive review preview",
+  "command": "cd ../kaji-wt/feat-docs-paper-shell && bun --filter=@kaji/docs run preview --host 127.0.0.1 --port 4323",
+  "description": "Serve the built archive treatment for visual inspection.",
+  "status": "killed",
+  "outputPath": ".pi/tasks/session-38537-38537/bb4ac0f5d.output",
+  "cwd": "/Users/enkyuan/Desktop/Projects/kaji",
+  "startTime": 1789591464469,
+  "endTime": 1789591547472,
+  "exitCode": null,
+  "signal": "SIGTERM",
+  "pid": 88735,
+  "bytesWritten": 106,
+  "isAgent": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 1800
+}
