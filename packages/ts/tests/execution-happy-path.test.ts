@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createKaji } from "../src/kaji.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import { baseRequest, refundSchema, type Refund } from "./execution-fixtures.ts";
 
-describe("kaji.execute happy path", () => {
+describe("lemnos.execute happy path", () => {
   it("runs a valid request successfully", async () => {
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
     const refund = capability({
       name: "payments.refund",
       input: refundSchema,
@@ -14,7 +14,7 @@ describe("kaji.execute happy path", () => {
       execute: async (input) => ({ refunded: input.amount }),
     });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("succeeded");
     if (result.status === "succeeded") {
@@ -45,9 +45,9 @@ describe("kaji.execute happy path", () => {
         return input;
       },
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(seen).toEqual([
       { paymentId: "pay_1", amount: 10 },
@@ -64,9 +64,9 @@ describe("kaji.execute happy path", () => {
       authorize,
       execute: async (input) => input,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(authorize).toHaveBeenCalledTimes(1);
     expect(authorize).toHaveBeenCalledWith({
@@ -84,9 +84,9 @@ describe("kaji.execute happy path", () => {
       approval: ({ input }) => input.amount >= 5,
       execute: async (input) => input,
     });
-    const kaji = createKaji({ store: memoryStore(), approve });
+    const lemnos = createLemnos({ store: memoryStore(), approve });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(approve).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("succeeded");
@@ -98,9 +98,9 @@ describe("kaji.execute happy path", () => {
     const authorize = vi.fn(() => true);
     const execute = vi.fn(async (input: Refund) => input);
     const refund = capability({ name: "payments.refund", input: refundSchema, authorize, execute });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(claimSpy).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -113,9 +113,9 @@ describe("kaji.execute happy path", () => {
       authorize: () => true,
       execute: async (input) => input,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result).not.toHaveProperty("replayed");
   });
@@ -131,9 +131,9 @@ describe("kaji.execute happy path", () => {
         return input;
       },
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(seenContext).toMatchObject({ principalId: "user_1", idempotencyKey: "key_1" });
     expect((seenContext as { signal: unknown }).signal).toBeInstanceOf(AbortSignal);
@@ -151,9 +151,9 @@ describe("kaji.execute happy path", () => {
       authorize: () => true,
       execute: async (input) => ({ refunded: input.amount, at: "now" }),
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     if (result.status === "succeeded") {
       expect(result.result.refunded).toBe(10);

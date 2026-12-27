@@ -2,11 +2,11 @@
   display: inline-block;
 }
 
-html[data-kaji-motion] [data-kaji-once]:not([data-kaji-ready]) .diagram-token {
+html[data-lemnos-motion] [data-lemnos-once]:not([data-lemnos-ready]) .diagram-token {
   opacity: 0;
 }
 
-[data-kaji-animate] .diagram-token {
+[data-lemnos-animate] .diagram-token {
   animation: diagram-token-enter 260ms
     calc(
       var(--diagram-token-base, 0ms) + var(--diagram-token-index) * var(--diagram-token-step, 42ms)
@@ -27,7 +27,7 @@ html[data-kaji-motion] [data-kaji-once]:not([data-kaji-ready]) .diagram-token {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-kaji-animate] .diagram-token {
+  [data-lemnos-animate] .diagram-token {
     animation-duration: 160ms;
     animation-delay: 0ms;
     transform: none;

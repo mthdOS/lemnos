@@ -1,12 +1,12 @@
 ---
 title: API reference
-description: Every function and type exported by `@hiyorios/kaji`.
+description: Every function and type exported by `@mthd/lemnos`.
 ---
 
 ```ts
 import {
   capability,
-  createKaji,
+  createLemnos,
   knownFailure,
   memoryStore,
   type Capability,
@@ -18,7 +18,7 @@ import {
   type ExecutionResult,
   type ExecutionStore,
   type StoredExecution,
-} from "@hiyorios/kaji";
+} from "@mthd/lemnos";
 ```
 
 ## `capability()`
@@ -46,12 +46,12 @@ function capability<Schema extends StandardSchemaV1, Result>(definition: {
 
 `input` is a [Standard Schema](https://standardschema.dev) V1 schema. `capability()` throws right away if `name`, `authorize`, or `input` is missing or invalid. `StandardSchemaV1` and `SchemaOutput` are not exported, so you never import them.
 
-## `createKaji()`
+## `createLemnos()`
 
-Creates a Kaji instance. See [Stores](/docs/concepts/stores) and [Cancellation](/docs/concepts/cancellation).
+Creates a Lemnos instance. See [Stores](/docs/concepts/stores) and [Cancellation](/docs/concepts/cancellation).
 
 ```ts
-function createKaji(options: {
+function createLemnos(options: {
   readonly store: ExecutionStore;
   readonly approve?: (request: {
     readonly capability: string;
@@ -128,11 +128,11 @@ type ExecutionEvidence = {
 };
 ```
 
-The IDs Kaji knows about a request, useful for looking it up later. If a request is cancelled before Kaji claims it, `executionId` and `inputFingerprint` are empty. If a call stops waiting for an identical request already in progress, `executionId` is empty.
+The IDs Lemnos knows about a request, useful for looking it up later. `inputFingerprint` contains the validated input as plain text, so remove it before you log evidence that may hold private data. If a request is cancelled before Lemnos claims it, `executionId` and `inputFingerprint` are empty. If a call stops waiting for an identical request already in progress, `executionId` is empty.
 
 ## `InvalidInputError`
 
-`kaji.execute()` rejects with this error when input fails validation. It is not exported. Check `error.name === "InvalidInputError"`.
+`lemnos.execute()` rejects with this error when input fails validation. It is not exported. Check `error.name === "InvalidInputError"`.
 
 ```ts
 class InvalidInputError extends Error {
@@ -151,7 +151,7 @@ class InvalidInputError extends Error {
 function knownFailure(cause: unknown): Error;
 ```
 
-Throw it from `execute` when you know the action did not take effect. Kaji returns `failed`.
+Throw it from `execute` when you know the action did not take effect. Lemnos returns `failed`.
 
 ## Store types
 
@@ -192,4 +192,4 @@ An in-memory store for development and tests. It works in one process and keeps 
 type Capability<Output, Result> = { readonly name: string };
 ```
 
-The returned object only exposes `name`. The type parameters let `kaji.execute()` check your input and result types.
+The returned object only exposes `name`. The type parameters let `lemnos.execute()` check your input and result types.

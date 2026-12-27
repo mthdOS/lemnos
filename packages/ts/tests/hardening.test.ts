@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { KajiConfigurationError } from "../src/errors.ts";
-import { createKaji } from "../src/kaji.ts";
+import { LemnosConfigurationError } from "../src/errors.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import type { ExecutionResult, ExecutionEvidence } from "../src/execution/result.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import type { ExecutionStore } from "../src/store/store.ts";
@@ -26,7 +26,7 @@ describe("authorize fails closed", () => {
         execute,
       });
 
-      const result = await createKaji({ store: memoryStore() }).execute(refund, baseRequest());
+      const result = await createLemnos({ store: memoryStore() }).execute(refund, baseRequest());
 
       expect(result.status).toBe("denied");
       expect(execute).not.toHaveBeenCalled();
@@ -41,7 +41,7 @@ describe("authorize fails closed", () => {
       execute: () => "ok",
     });
 
-    const result = await createKaji({ store: memoryStore() }).execute(refund, baseRequest());
+    const result = await createLemnos({ store: memoryStore() }).execute(refund, baseRequest());
 
     expect(result.status).toBe("succeeded");
   });
@@ -59,7 +59,7 @@ describe("approval fails closed", () => {
       execute,
     });
 
-    const result = await createKaji({ store: memoryStore(), approve }).execute(
+    const result = await createLemnos({ store: memoryStore(), approve }).execute(
       refund,
       baseRequest(),
     );
@@ -84,7 +84,7 @@ describe("approval fails closed", () => {
         execute: vi.fn(),
       });
 
-      const result = await createKaji({ store: memoryStore(), approve }).execute(
+      const result = await createLemnos({ store: memoryStore(), approve }).execute(
         refund,
         baseRequest(),
       );
@@ -104,7 +104,7 @@ describe("approval fails closed", () => {
       execute: () => "ok",
     });
 
-    const result = await createKaji({ store: memoryStore(), approve }).execute(
+    const result = await createLemnos({ store: memoryStore(), approve }).execute(
       refund,
       baseRequest(),
     );
@@ -125,11 +125,11 @@ describe("approval fails closed", () => {
       },
       execute,
     });
-    const kaji = createKaji({ store, approve: async () => ({ approved: true }) });
+    const lemnos = createLemnos({ store, approve: async () => ({ approved: true }) });
 
-    const first = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
     // A duplicate must observe the settled result, not hang on an open claim.
-    const second = await kaji.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
 
     expect(first.status).toBe("rejected");
     expect(second.status).toBe("rejected");
@@ -139,15 +139,17 @@ describe("approval fails closed", () => {
 
 describe("timeoutMs validation", () => {
   for (const timeoutMs of [-5, 0, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31, "5" as never]) {
-    it(`rejects timeoutMs ${String(timeoutMs)} at createKaji()`, () => {
-      expect(() => createKaji({ store: memoryStore(), timeoutMs })).toThrow(KajiConfigurationError);
+    it(`rejects timeoutMs ${String(timeoutMs)} at createLemnos()`, () => {
+      expect(() => createLemnos({ store: memoryStore(), timeoutMs })).toThrow(
+        LemnosConfigurationError,
+      );
     });
   }
 
   it("accepts a positive timeout up to the setTimeout maximum", () => {
-    expect(() => createKaji({ store: memoryStore(), timeoutMs: 1 })).not.toThrow();
-    expect(() => createKaji({ store: memoryStore(), timeoutMs: 2 ** 31 - 1 })).not.toThrow();
-    expect(() => createKaji({ store: memoryStore() })).not.toThrow();
+    expect(() => createLemnos({ store: memoryStore(), timeoutMs: 1 })).not.toThrow();
+    expect(() => createLemnos({ store: memoryStore(), timeoutMs: 2 ** 31 - 1 })).not.toThrow();
+    expect(() => createLemnos({ store: memoryStore() })).not.toThrow();
   });
 });
 
@@ -178,9 +180,9 @@ describe("a duplicate waiting on an in-progress request", () => {
       },
       record: async () => {},
     };
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const pending = kaji.execute(refund(), baseRequest({ signal: controller.signal }));
+    const pending = lemnos.execute(refund(), baseRequest({ signal: controller.signal }));
     await claimReturned;
     await vi.advanceTimersByTimeAsync(0);
     controller.abort();
@@ -206,7 +208,7 @@ describe("a duplicate waiting on an in-progress request", () => {
       record: async () => {},
     };
 
-    const result = await createKaji({ store }).execute(
+    const result = await createLemnos({ store }).execute(
       refund(),
       baseRequest({ signal: controller.signal }),
     );
@@ -215,9 +217,9 @@ describe("a duplicate waiting on an in-progress request", () => {
   });
 
   it("stops waiting when timeoutMs elapses", async () => {
-    const kaji = createKaji({ store: stuckStore(), timeoutMs: 1_000 });
+    const lemnos = createLemnos({ store: stuckStore(), timeoutMs: 1_000 });
 
-    const pending = kaji.execute(refund(), baseRequest());
+    const pending = lemnos.execute(refund(), baseRequest());
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect((await pending).status).toBe("unknown");
@@ -231,20 +233,20 @@ describe("a duplicate waiting on an in-progress request", () => {
       await gate;
       return "done";
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
     const cap = refund(execute);
     const controller = new AbortController();
 
-    const original = kaji.execute(cap, baseRequest());
+    const original = lemnos.execute(cap, baseRequest());
     await vi.advanceTimersByTimeAsync(0);
-    const waiter = kaji.execute(cap, baseRequest({ signal: controller.signal }));
+    const waiter = lemnos.execute(cap, baseRequest({ signal: controller.signal }));
     await vi.advanceTimersByTimeAsync(0);
     controller.abort();
 
     expect((await waiter).status).toBe("unknown");
     release();
     expect((await original).status).toBe("succeeded");
-    expect((await kaji.execute(cap, baseRequest())).status).toBe("succeeded");
+    expect((await lemnos.execute(cap, baseRequest())).status).toBe("succeeded");
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -260,7 +262,7 @@ describe("a duplicate waiting on an in-progress request", () => {
       record: async () => {},
     };
 
-    const result = await createKaji({ store }).execute(
+    const result = await createLemnos({ store }).execute(
       refund(),
       baseRequest({ signal: controller.signal }),
     );
@@ -278,7 +280,7 @@ describe("a duplicate waiting on an in-progress request", () => {
       record: async () => {},
     };
 
-    const result = await createKaji({ store }).execute(
+    const result = await createLemnos({ store }).execute(
       refund(),
       baseRequest({ signal: controller.signal }),
     );
@@ -297,7 +299,7 @@ describe("a duplicate waiting on an in-progress request", () => {
       record: async () => {},
     };
 
-    await createKaji({ store }).execute(refund(), baseRequest({ signal: controller.signal }));
+    await createLemnos({ store }).execute(refund(), baseRequest({ signal: controller.signal }));
 
     expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
   });
@@ -322,7 +324,7 @@ describe("fail-closed handling of malformed approve() decisions", () => {
     };
     const c = cap();
 
-    const result = await createKaji({
+    const result = await createLemnos({
       store: memoryStore(),
       approve: async () => untyped(decision),
     }).execute(c, baseRequest());
@@ -337,17 +339,17 @@ describe("fail-closed handling of malformed approve() decisions", () => {
         throw new Error("boom");
       },
     };
-    const kaji = createKaji({ store, approve: async () => untyped(decision) });
+    const lemnos = createLemnos({ store, approve: async () => untyped(decision) });
     const c = cap();
 
-    expect((await kaji.execute(c, baseRequest())).status).toBe("rejected");
+    expect((await lemnos.execute(c, baseRequest())).status).toBe("rejected");
     // The claim was settled, so a duplicate returns instead of hanging.
-    expect((await kaji.execute(c, baseRequest())).status).toBe("rejected");
+    expect((await lemnos.execute(c, baseRequest())).status).toBe("rejected");
   });
 
   it("rejects non-boolean `approved` values", async () => {
     for (const approved of ["true", 1, null, undefined]) {
-      const result = await createKaji({
+      const result = await createLemnos({
         store: memoryStore(),
         approve: async () => untyped({ approved }),
       }).execute(cap(), baseRequest());
@@ -367,8 +369,8 @@ describe("unexpected errors between claim and execute", () => {
       approval: () => true,
       execute: vi.fn(),
     });
-    // A throwing `then` makes approve() blow up inside Kaji's own await.
-    const kaji = createKaji({
+    // A throwing `then` makes approve() blow up inside Lemnos's own await.
+    const lemnos = createLemnos({
       store,
       approve: () =>
         untyped({
@@ -379,8 +381,8 @@ describe("unexpected errors between claim and execute", () => {
         }),
     });
 
-    const first = await kaji.execute(cap, baseRequest());
-    const second = await kaji.execute(cap, baseRequest());
+    const first = await lemnos.execute(cap, baseRequest());
+    const second = await lemnos.execute(cap, baseRequest());
 
     expect(first.status).toBe("rejected");
     expect(second.status).toBe("rejected");
@@ -406,10 +408,10 @@ describe("unexpected errors between claim and execute", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const first = await kaji.execute(cap, baseRequest({ signal }));
-    const second = await kaji.execute(cap, baseRequest());
+    const first = await lemnos.execute(cap, baseRequest({ signal }));
+    const second = await lemnos.execute(cap, baseRequest());
 
     expect(first.status).toBe("failed");
     expect(second.status).toBe("failed"); // settled, so the duplicate does not hang
@@ -434,10 +436,10 @@ describe("unexpected errors between claim and execute", () => {
         throw hostile;
       },
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    expect((await kaji.execute(cap, baseRequest())).status).toBe("unknown");
-    expect((await kaji.execute(cap, baseRequest())).status).toBe("unknown");
+    expect((await lemnos.execute(cap, baseRequest())).status).toBe("unknown");
+    expect((await lemnos.execute(cap, baseRequest())).status).toBe("unknown");
   });
 });
 
@@ -465,7 +467,7 @@ describe("misc hardening", () => {
 
   it("ignores later mutation of options.timeoutMs", async () => {
     const options = { store: memoryStore(), timeoutMs: 60_000 };
-    const kaji = createKaji(options);
+    const lemnos = createLemnos(options);
     (options as { timeoutMs: number }).timeoutMs = 1;
     const cap = capability({
       name: "x",
@@ -477,7 +479,7 @@ describe("misc hardening", () => {
       },
     });
 
-    const result = await kaji.execute(cap, baseRequest());
+    const result = await lemnos.execute(cap, baseRequest());
 
     // With the mutated value in effect the signal would be aborted by now.
     expect(result.status === "succeeded" && result.result).toBe(false);
@@ -492,7 +494,7 @@ describe("misc hardening", () => {
       execute: () => "ok",
     });
 
-    const result = await createKaji({ store: memoryStore() }).execute(cap, baseRequest());
+    const result = await createLemnos({ store: memoryStore() }).execute(cap, baseRequest());
 
     expect(result.status).toBe("succeeded");
   });
@@ -509,7 +511,7 @@ describe("misc hardening", () => {
     const authorize = vi.fn(() => true);
     const cap = capability({ name: "x", input: refundSchema, authorize, execute: () => "ok" });
 
-    const result = await createKaji({ store }).execute(
+    const result = await createLemnos({ store }).execute(
       cap,
       baseRequest({ signal: controller.signal }),
     );
@@ -530,10 +532,10 @@ describe("a request cancelled before the claim leaves the key free", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const first = await kaji.execute(cap, baseRequest({ signal: controller.signal }));
-    const retry = await kaji.execute(cap, baseRequest());
+    const first = await lemnos.execute(cap, baseRequest({ signal: controller.signal }));
+    const retry = await lemnos.execute(cap, baseRequest());
 
     expect(first.status).toBe("cancelled");
     expect(retry.status).toBe("succeeded");
@@ -553,11 +555,11 @@ describe("a request cancelled after the claim keeps its key", () => {
       },
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const first = await kaji.execute(cap, baseRequest({ signal: controller.signal }));
-    const retry = await kaji.execute(cap, baseRequest());
-    const fresh = await kaji.execute(cap, baseRequest({ idempotencyKey: "key_2" }));
+    const first = await lemnos.execute(cap, baseRequest({ signal: controller.signal }));
+    const retry = await lemnos.execute(cap, baseRequest());
+    const fresh = await lemnos.execute(cap, baseRequest({ idempotencyKey: "key_2" }));
     // Only a new key starts a new request; this one runs normally.
 
     expect(first.status).toBe("cancelled");

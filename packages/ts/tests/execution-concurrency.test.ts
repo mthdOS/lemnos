@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createKaji } from "../src/kaji.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import { baseRequest, refundSchema, type Refund } from "./execution-fixtures.ts";
 
@@ -13,10 +13,10 @@ describe("concurrent identical requests", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
     const results = await Promise.all(
-      Array.from({ length: 25 }, () => kaji.execute(refund, baseRequest())),
+      Array.from({ length: 25 }, () => lemnos.execute(refund, baseRequest())),
     );
 
     expect(execute).toHaveBeenCalledTimes(1);
@@ -31,10 +31,10 @@ describe("concurrent identical requests", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
     const [first, ...rest] = await Promise.all(
-      Array.from({ length: 10 }, () => kaji.execute(refund, baseRequest())),
+      Array.from({ length: 10 }, () => lemnos.execute(refund, baseRequest())),
     );
 
     for (const result of rest) {
@@ -54,10 +54,10 @@ describe("concurrent identical requests", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
     const results = await Promise.all(
-      Array.from({ length: 15 }, () => kaji.execute(refund, baseRequest())),
+      Array.from({ length: 15 }, () => lemnos.execute(refund, baseRequest())),
     );
 
     expect(commitCount).toBe(1);
@@ -74,12 +74,12 @@ describe("concurrent conflicting requests", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
     const results = await Promise.all([
-      kaji.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 10 } })),
-      kaji.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 20 } })),
-      kaji.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 30 } })),
+      lemnos.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 10 } })),
+      lemnos.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 20 } })),
+      lemnos.execute(refund, baseRequest({ input: { paymentId: "pay_1", amount: 30 } })),
     ]);
 
     expect(execute).toHaveBeenCalledTimes(1);

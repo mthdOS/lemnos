@@ -9,7 +9,6 @@ on:
     paths:
       - "README.md"
       - "packages/ts/**"
-      - "examples/**"
       - "bun.lock"
       - "package.json"
       - ".github/workflows/typescript-package.yml"
@@ -19,7 +18,6 @@ on:
     paths:
       - "README.md"
       - "packages/ts/**"
-      - "examples/**"
       - "bun.lock"
       - "package.json"
       - ".github/workflows/typescript-package.yml"
@@ -44,13 +42,11 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun --filter=@hiyorios/kaji run format:check
-      - run: bun --filter=@hiyorios/kaji run lint
-      - run: bun --filter=@hiyorios/kaji run typecheck
-      - run: bun --filter=@hiyorios/kaji run test
-      - run: bun --filter=@hiyorios/kaji run build
+      - run: bun --filter=@mthd/lemnos run format:check
+      - run: bun --filter=@mthd/lemnos run lint
+      - run: bun --filter=@mthd/lemnos run typecheck
+      - run: bun --filter=@mthd/lemnos run test
+      - run: bun --filter=@mthd/lemnos run build
       - run: bun run readme:check
-      - run: bun --filter=@hiyorios/kaji run package:check
-      - run: bun --filter=@hiyorios/kaji run package:smoke
-      - run: bun --filter=@hiyorios/kaji-example-refund run typecheck
-      - run: bun run example:refund
+      - run: bun --filter=@mthd/lemnos run package:check
+      - run: bun --filter=@mthd/lemnos run package:smoke

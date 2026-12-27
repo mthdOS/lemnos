@@ -6,7 +6,7 @@ import type { ExecutionEvidence, ExecutionResult } from "./result.ts";
 import type { ExecutionRequest } from "./request.ts";
 import type { ExecutionStore } from "../store/store.ts";
 import { fingerprintInput } from "../store/fingerprint.ts";
-import { KajiConfigurationError, KnownFailure } from "../errors.ts";
+import { LemnosConfigurationError, KnownFailure } from "../errors.ts";
 import { validateInput, type StandardSchemaV1 } from "../schema.ts";
 
 export type ExecuteDependencies = {
@@ -16,7 +16,7 @@ export type ExecuteDependencies = {
 };
 
 /**
- * Runs the one canonical Kaji execution path for one request, in the exact
+ * Runs the one canonical Lemnos execution path for one request, in the exact
  * order docs/api.md freezes: validate, claim idempotency, authorize,
  * obtain approval when needed, execute, and record the explicit outcome.
  *
@@ -43,7 +43,7 @@ export async function executeCapability<Input, Result>(
     }
 
     // Standard Schema validation may be asynchronous. A third-party
-    // validator cannot be cancelled through Kaji's signal, so the signal
+    // validator cannot be cancelled through Lemnos's signal, so the signal
     // is re-checked once validation settles: an aborted request must never
     // proceed to fingerprinting, claiming, or execution.
     const input = await validateInput(definition.input, request.input);
@@ -104,7 +104,7 @@ export async function executeCapability<Input, Result>(
       return early;
     }
 
-    // From this line on, an external side effect may have started. Kaji
+    // From this line on, an external side effect may have started. Lemnos
     // can no longer prove the action did not begin, so every failure path
     // below settles `unknown` rather than an ordinary failure.
     const context: ExecutionContext = { principalId, idempotencyKey, signal };
@@ -277,16 +277,16 @@ async function claim(
   try {
     return await store.claim(executionClaim);
   } catch (cause) {
-    throw new KajiConfigurationError("Execution store failed to claim the operation.", { cause });
+    throw new LemnosConfigurationError("Execution store failed to claim the operation.", { cause });
   }
 }
 
 /**
  * Persists a terminal outcome and returns it. A store failure here means
- * Kaji cannot prove the outcome was durably recorded; docs/invariants.md
+ * Lemnos cannot prove the outcome was durably recorded; docs/invariants.md
  * requires that ambiguity to surface as `unknown` rather than the
  * capability's real outcome, since a caller could otherwise be told an
- * action succeeded that Kaji has no durable record of.
+ * action succeeded that Lemnos has no durable record of.
  */
 async function settle<Result>(
   store: ExecutionStore,
@@ -313,7 +313,7 @@ async function guarded<Value>(
 function failedBeforeExecute(evidence: ExecutionEvidence, cause: unknown): ExecutionResult<never> {
   return {
     status: "failed",
-    error: new Error("Kaji hit an internal error before running the action. Nothing ran.", {
+    error: new Error("Lemnos hit an internal error before running the action. Nothing ran.", {
       cause,
     }),
     evidence,
@@ -380,7 +380,7 @@ function cancelled(
 
 function requireNonEmptyString(value: string, field: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {
-    throw new KajiConfigurationError(`ExecutionRequest.${field} must be a non-empty string.`);
+    throw new LemnosConfigurationError(`ExecutionRequest.${field} must be a non-empty string.`);
   }
   return value;
 }

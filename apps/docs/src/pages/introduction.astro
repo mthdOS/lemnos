@@ -3,7 +3,7 @@ import Footer from "@/components/site/footer.astro";
 import Base from "@/layouts/base.astro";
 
 const headings = [
-  { depth: 2, slug: "what-is-kaji", text: "What is Kaji?" },
+  { depth: 2, slug: "what-is-lemnos", text: "What is Lemnos?" },
   { depth: 2, slug: "how-it-works", text: "How it works" },
   { depth: 2, slug: "what-you-provide", text: "What you provide" },
 ];
@@ -11,7 +11,7 @@ const headings = [
 
 <Base
   title="Introduction"
-  description="Kaji runs application actions safely when an agent, automation, or API caller asks for them."
+  description="Lemnos checks, approves, and runs application actions when an agent, automation, or API caller asks for them."
   activeHref="/introduction"
   headings={headings}
 >
@@ -19,13 +19,13 @@ const headings = [
     <header>
       <h1>Introduction</h1>
       <p class="tagline">
-        Kaji runs application actions, like refunding a payment, safely when something other than a
-        person clicking a button asks for them.
+        Lemnos runs application actions, like refunding a payment, when an agent, automation, or API
+        caller asks for them.
       </p>
     </header>
 
     <section>
-      <h2 id="what-is-kaji">What is Kaji?</h2>
+      <h2 id="what-is-lemnos">What is Lemnos?</h2>
       <p>
         Your app already has functions such as <code>refundPayment()</code>, <code
           >cancelBooking()</code
@@ -34,7 +34,7 @@ const headings = [
         twice, and handle failures where you cannot tell what happened.
       </p>
       <p>
-        Kaji does these checks in one place. It is a TypeScript library with no dependencies, and it
+        Lemnos does these checks in one place. It is a TypeScript library with no dependencies, and it
         runs inside your app.
       </p>
     </section>
@@ -43,9 +43,9 @@ const headings = [
       <h2 id="how-it-works">How it works</h2>
       <ol>
         <li>Define a capability: the input, the permission check, and the function that does the work.</li>
-        <li>Create a Kaji instance with a store.</li>
+        <li>Create a Lemnos instance with a store.</li>
         <li>
-          Call <code>kaji.execute()</code> with the input, a <code>principalId</code>, and an
+          Call <code>lemnos.execute()</code> with the input, a <code>principalId</code>, and an
           <code>idempotencyKey</code>.
         </li>
         <li>
@@ -59,9 +59,9 @@ const headings = [
     <section>
       <h2 id="what-you-provide">What you provide</h2>
       <p>
-        Kaji does not log users in, decide who may do what, build approval screens, retry failed
+        Lemnos does not log users in, decide who may do what, build approval screens, retry failed
         work, or save data for production. You provide the user identity, the permission rules, the
-        approval step, and a store. Kaji calls them in the right order.
+        approval step, and a store. Lemnos calls them in the right order.
       </p>
     </section>
 

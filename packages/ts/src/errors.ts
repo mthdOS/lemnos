@@ -1,25 +1,25 @@
 /**
- * Thrown only when Kaji cannot establish the execution boundary at all —
+ * Thrown only when Lemnos cannot establish the execution boundary at all —
  * an invalid executor configuration, or a store failure before any
  * execution record exists. Every other outcome (denied, rejected, failed,
  * cancelled, unknown) is an ordinary `ExecutionResult`, not a thrown error;
  * see docs/api.md "Results and outcomes".
  */
-export class KajiConfigurationError extends Error {
+export class LemnosConfigurationError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
-    this.name = "KajiConfigurationError";
+    this.name = "LemnosConfigurationError";
   }
 }
 
 /**
  * Marks a capability's `execute` failure as definitively known rather than
  * ambiguous: application code is asserting that no side effect committed,
- * so Kaji may settle `failed` instead of its safe `unknown` default. See
+ * so Lemnos may settle `failed` instead of its safe `unknown` default. See
  * docs/invariants.md "Ambiguous outcomes are preserved" and "Known failure
  * is explicit".
  *
- * `knownFailure()` is the only way to opt out of `unknown`. Kaji never
+ * `knownFailure()` is the only way to opt out of `unknown`. Lemnos never
  * infers this from an error's class, message, or status code — only
  * application code that actually knows the remote side effect did not
  * commit may make this claim.

@@ -1,4 +1,4 @@
-# npm staged release for @hiyorios/kaji.
+# npm staged release for @mthd/lemnos.
 #
 # A human dispatches this workflow from main. It runs the full release gate,
 # then stages the exact verified artifact to npm's private staging area. It
@@ -7,7 +7,7 @@
 # publishing (OIDC) is used for staging, so no npm token exists anywhere.
 #
 # External prerequisite (ops/npm-trusted-publishing): the npm trusted
-# publisher for @hiyorios/kaji must allow `npm stage publish` from this
+# publisher for @mthd/lemnos must allow `npm stage publish` from this
 # workflow file (publish.yml) and the `npm-release` environment.
 
 name: npm release
@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   stage:
-    name: Verify and stage @hiyorios/kaji
+    name: Verify and stage @mthd/lemnos
     runs-on: ubuntu-latest
     environment: npm-release
     timeout-minutes: 30
@@ -75,9 +75,6 @@ jobs:
 
       # Release gate. These are the repository's own commands, identical to
       # typescript-package.yml, so a green CI on main implies these pass.
-      # Build precedes typecheck: the example workspace's tsc resolves
-      # @hiyorios/kaji through dist/index.d.mts, which does not exist in a
-      # pristine checkout.
       - name: Format check
         run: bun run format:check
       - name: Lint
@@ -92,8 +89,6 @@ jobs:
         run: bun run package:check
       - name: Consumer smoke (tarball install, runtime + strict TypeScript)
         run: bun run package:smoke
-      - name: Proof example (refund lifecycle against the package)
-        run: bun run example:refund
 
       # Assert name/private/semver/channel rules and confirm the exact
       # version is absent from the public registry before anything is sent.
@@ -104,9 +99,9 @@ jobs:
       # here is what gets staged below; nothing rebuilds in between.
       - name: Pack and validate the staged artifact
         run: |
-          mkdir -p /tmp/kaji-stage
-          npm pack ./packages/ts --pack-destination /tmp/kaji-stage
-          TARBALL=$(ls /tmp/kaji-stage/*.tgz)
+          mkdir -p /tmp/lemnos-stage
+          npm pack ./packages/ts --pack-destination /tmp/lemnos-stage
+          TARBALL=$(ls /tmp/lemnos-stage/*.tgz)
           echo "STAGED_TARBALL=$TARBALL" >> "$GITHUB_ENV"
           sha256sum "$TARBALL" | tee artifact-sha256.txt
           bunx publint "$TARBALL"

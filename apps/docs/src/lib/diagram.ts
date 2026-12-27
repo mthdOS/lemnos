@@ -65,7 +65,7 @@ export const diagramConnectorMarkup = (text: string) =>
 export const setupDiagramMotion = (scope: Document = document) => {
   const root = scope.documentElement;
   const targets = [
-    ...scope.querySelectorAll<HTMLElement>("[data-kaji-once]:not([data-kaji-ready])"),
+    ...scope.querySelectorAll<HTMLElement>("[data-lemnos-once]:not([data-lemnos-ready])"),
   ];
   const timers = new Set<number>();
   const activeTargets = new Set<HTMLElement>();
@@ -73,11 +73,11 @@ export const setupDiagramMotion = (scope: Document = document) => {
 
   const showStatic = () => {
     targets.forEach((target) => {
-      target.dataset.kajiReady = "";
+      target.dataset.lemnosReady = "";
     });
   };
 
-  if (!root.hasAttribute("data-kaji-motion")) {
+  if (!root.hasAttribute("data-lemnos-motion")) {
     showStatic();
     return () => {};
   }
@@ -93,32 +93,32 @@ export const setupDiagramMotion = (scope: Document = document) => {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const reveal = (target: HTMLElement) => {
-    const id = target.getAttribute("data-kaji-once");
+    const id = target.getAttribute("data-lemnos-once");
     if (!id) {
-      target.dataset.kajiReady = "";
+      target.dataset.lemnosReady = "";
       return;
     }
 
-    const key = `kaji:motion:${id}`;
+    const key = `lemnos:motion:${id}`;
     try {
       if (storage.getItem(key) || reducedMotion) {
         storage.setItem(key, "true");
-        target.dataset.kajiReady = "";
+        target.dataset.lemnosReady = "";
         return;
       }
     } catch {
-      target.dataset.kajiReady = "";
+      target.dataset.lemnosReady = "";
       return;
     }
 
-    target.dataset.kajiAnimate = "";
-    target.dataset.kajiReady = "";
+    target.dataset.lemnosAnimate = "";
+    target.dataset.lemnosReady = "";
     activeTargets.add(target);
-    const durationAttribute = root.hasAttribute("data-kaji-first-visit")
-      ? target.getAttribute("data-kaji-first-duration")
+    const durationAttribute = root.hasAttribute("data-lemnos-first-visit")
+      ? target.getAttribute("data-lemnos-first-duration")
       : null;
     const requestedDuration = Number.parseInt(
-      durationAttribute ?? target.getAttribute("data-kaji-duration") ?? "",
+      durationAttribute ?? target.getAttribute("data-lemnos-duration") ?? "",
       10,
     );
     const duration = Number.isFinite(requestedDuration)
@@ -130,7 +130,7 @@ export const setupDiagramMotion = (scope: Document = document) => {
       } catch {
         // Storage can become unavailable while the page is open; visual cleanup still completes.
       }
-      delete target.dataset.kajiAnimate;
+      delete target.dataset.lemnosAnimate;
       activeTargets.delete(target);
       timers.delete(timer);
     }, duration);
@@ -138,20 +138,20 @@ export const setupDiagramMotion = (scope: Document = document) => {
   };
 
   const pending = targets.filter((target) => {
-    const id = target.getAttribute("data-kaji-once");
+    const id = target.getAttribute("data-lemnos-once");
     if (!id) {
-      target.dataset.kajiReady = "";
+      target.dataset.lemnosReady = "";
       return false;
     }
 
     try {
-      if (storage.getItem(`kaji:motion:${id}`) || reducedMotion) {
-        storage.setItem(`kaji:motion:${id}`, "true");
-        target.dataset.kajiReady = "";
+      if (storage.getItem(`lemnos:motion:${id}`) || reducedMotion) {
+        storage.setItem(`lemnos:motion:${id}`, "true");
+        target.dataset.lemnosReady = "";
         return false;
       }
     } catch {
-      target.dataset.kajiReady = "";
+      target.dataset.lemnosReady = "";
       return false;
     }
     return true;
@@ -178,8 +178,8 @@ export const setupDiagramMotion = (scope: Document = document) => {
     timers.forEach((timer) => window.clearTimeout(timer));
     timers.clear();
     activeTargets.forEach((target) => {
-      target.removeAttribute("data-kaji-animate");
-      target.removeAttribute("data-kaji-ready");
+      target.removeAttribute("data-lemnos-animate");
+      target.removeAttribute("data-lemnos-ready");
     });
     activeTargets.clear();
   };

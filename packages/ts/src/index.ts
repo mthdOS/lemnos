@@ -1,6 +1,6 @@
 export { capability } from "./capability.ts";
 export type { Capability } from "./capability.ts";
-export { createKaji } from "./kaji.ts";
+export { createLemnos } from "./lemnos.ts";
 export { knownFailure } from "./errors.ts";
 export type { ExecutionContext } from "./execution/context.ts";
 export type { ExecutionEvidence, ExecutionResult } from "./execution/result.ts";

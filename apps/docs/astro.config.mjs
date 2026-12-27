@@ -2,7 +2,7 @@ import mdx from "@astrojs/mdx";
 import { defineConfig } from "astro/config";
 
 const agentation = () => ({
-  name: "@kaji/docs-agentation",
+  name: "@lemnos/docs-agentation",
   hooks: {
     "astro:config:setup": ({ command, injectScript }) => {
       if (command !== "dev") return;
@@ -49,7 +49,7 @@ document.addEventListener("astro:page-load", mountAgentation);`,
 });
 
 export default defineConfig({
-  site: "https://kaji.build",
+  site: "https://lemnos.method.computer",
   integrations: [mdx(), agentation()],
   markdown: {
     shikiConfig: {

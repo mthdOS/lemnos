@@ -17,7 +17,7 @@ function issue(message: string, path?: StandardSchemaIssue["path"]): StandardSch
 
 /**
  * Hand-written Standard Schema fixture factory. The fixture has no
- * `.parse()` method, no vendor APIs, and no Kaji involvement — protocol
+ * `.parse()` method, no vendor APIs, and no Lemnos involvement — protocol
  * behavior is tested against the spec's shape alone.
  */
 function schema<Output>(
@@ -183,7 +183,7 @@ describe("capability() construction (Standard Schema)", () => {
     expect(() =>
       capability({
         name: "payments.refund",
-        // A `.parse()`-only object is not a supported Kaji schema.
+        // A `.parse()`-only object is not a supported Lemnos schema.
         // @ts-expect-error missing "~standard"
         input: { parse: (value: unknown) => value },
         authorize,
@@ -282,11 +282,11 @@ describe("Standard Schema interoperability (Valibot)", () => {
       authorize: () => true,
       execute: async (input) => ({ charged: input }),
     });
-    const { createKaji } = await import("../src/kaji.ts");
+    const { createLemnos } = await import("../src/lemnos.ts");
     const { memoryStore } = await import("../src/store/memory.ts");
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(charge, {
+    const result = await lemnos.execute(charge, {
       input: "750",
       principalId: "user_1",
       idempotencyKey: "key_1",
@@ -303,11 +303,11 @@ describe("Standard Schema interoperability (Valibot)", () => {
       authorize: () => true,
       execute,
     });
-    const { createKaji } = await import("../src/kaji.ts");
+    const { createLemnos } = await import("../src/lemnos.ts");
     const { memoryStore } = await import("../src/store/memory.ts");
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const error = await kaji
+    const error = await lemnos
       .execute(charge, { input: true, principalId: "user_1", idempotencyKey: "key_1" })
       .catch((caught: unknown) => caught);
 
