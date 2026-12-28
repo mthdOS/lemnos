@@ -5,6 +5,7 @@ import { Parade } from "./logo/parade";
 const site: Site = {
   name: "Parade",
   logo: Parade,
+  github: "mthdOS/parade",
   share: {
     title: "A TypeScript framework for running agent swarms",
     description: "If a server crashes, another continues from the saved state.",
