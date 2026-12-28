@@ -27,7 +27,7 @@ Give Parade a documentation site on Sapling that covers actions, swarms and Rust
 
 ## Verification
 
-In `apps/docs`, with Sapling `9c2a982`:
+In `apps/docs`, with Sapling `13a34aa`:
 
 - `bun run check`: passes, with 57 examples and 32 error messages.
 - `bun run build`: passes. It stops on links that lead nowhere.
@@ -43,7 +43,6 @@ In the repository root:
 ## Remaining
 
 - Sapling and Compose have no license file, and this repository is public.
-- In Safari's dark mode, the tab icon is dark on a dark tab. Safari ignores `prefers-color-scheme` inside an SVG icon, and `/favicon-32x32.png` is dark too. Sapling makes the icon links, so the fix belongs there. Update the submodule when Sapling has it, and list this in the pull request until then.
 - `AGENTS.md` doesn't match the code in three places. `streams/ursula.ts` imports `rules.ts`. `execution/` imports `rules.ts` and `store/fingerprint.ts`. `tooling/checks`, `packages/py` and `packages/go` are empty.
 
 ## Next
