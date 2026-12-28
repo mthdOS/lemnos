@@ -130,7 +130,8 @@ Also verify: a duplicate replay returns the recorded outcome,
    `git tag -v v<version>` (must report a good signature), then
    `git push origin v<version>`. Unsigned or unverified tags are a defect;
    the repository sets `tag.gpgsign true` so plain `git tag` also signs.
-2. Create the GitHub Release for the tag; attach the staged tarball sha256.
+2. Create the GitHub Release for the tag, with `v<version>` as its title. End the
+   notes with the sha256 of the published tarball.
 
 ## ROLLBACK / REJECTION
 
