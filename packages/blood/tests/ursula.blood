@@ -5,21 +5,77 @@ priv fn begin(mut exchange: Exchange, goal: Goal) -> Vec<Ask> {
 }
 
 priv fn answer(status: u32, next_offset: Option<str>, is_up_to_date: bool) -> Event {
-    .Answered { status, next_offset: next_offset.clone(), is_up_to_date, text: "why", now: 1.0 }
+    .Answered { status, start_offset: .None, next_offset: next_offset.clone(), is_up_to_date, text: "why", now: 1.0 }
 }
 
-priv fn get(offset: str) -> Ask { .Send { method: "GET", url: "http://u/bucket/a%20b?offset=$offset&consistency=leader", has_body: false, limit_ms: 4000.0 } }
-priv fn put(url: str) -> Ask { .Send { method: "PUT", url: url.clone(), has_body: false, limit_ms: 4000.0 } }
+priv fn get(offset: str) -> Ask { .Send { method: "GET", url: "http://u/bucket/a%20b?offset=$offset&consistency=leader", has_body: false, is_numbered: false, limit_ms: 4000.0 } }
+priv fn put() -> Ask { .Send { method: "PUT", url: "http://u/bucket/a%20b", has_body: true, is_numbered: false, limit_ms: 4000.0 } }
+priv fn post(is_numbered: bool) -> Ask { .Send { method: "POST", url: "http://u/bucket/a%20b", has_body: true, is_numbered, limit_ms: 4000.0 } }
 priv fn listen(offset: str) -> Ask { .Listen { url: "http://u/bucket/a%20b?offset=$offset&live=sse", limit_ms: 4000.0, quiet_ms: 2000.0 } }
 
 test "an append creates what is missing" {
     let exchange = Exchange.new()
-    let post: Ask = .Send { method: "POST", url: "http://u/bucket/a%20b", has_body: true, limit_ms: 4000.0 }
-    assert begin(mut exchange, .Append) == [post.clone()]
-    assert exchange.step(answer(404, .None, false)) == [put("http://u/bucket")]
-    assert exchange.step(answer(200, .None, false)) == [put("http://u/bucket/a%20b")]
-    assert exchange.step(answer(201, .None, false)) == [post]
-    assert exchange.step(answer(204, .None, false)) == [Ask.Done]
+    assert begin(mut exchange, .Append) == [post(false)]
+    assert exchange.step(answer(404, .None, false)) == [put()]
+    assert exchange.step(answer(201, .Some("5"), false)) == [Ask.Done]
+}
+
+test "an append whose stream someone else has just created is sent again" {
+    for status in [200u32, 409u32] {
+        let exchange = Exchange.new()
+        let _ = begin(mut exchange, .Append)
+        let _ = exchange.step(answer(404, .None, false))
+        assert exchange.step(answer(status, .Some("5"), false)) == [post(false)]
+        assert exchange.step(answer(204, .Some("9"), false)) == [Ask.Done]
+    }
+}
+
+priv fn write_after(mut exchange: Exchange, offset: Option<str>) -> Vec<Ask> {
+    exchange.step(.Begin { goal: .Write, url: "http://u", bucket: "bucket", stream: "a b", offset: offset.clone(), now: 0.0 })
+}
+
+priv fn receipt(start: str, next: str) -> Event {
+    .Answered { status: 200, start_offset: .Some(start.clone()), next_offset: .Some(next.clone()), is_up_to_date: false, text: "", now: 1.0 }
+}
+
+test "a stream's first write takes one request" {
+    let exchange = Exchange.new()
+    assert write_after(mut exchange, .None) == [put()]
+    assert exchange.step(answer(201, .Some("5"), false)) == [Ask.KeepSent, Ask.Deliver("5"), Ask.Done]
+}
+
+test "a write that finds the stream there reads all of it" {
+    let exchange = Exchange.new()
+    let _ = write_after(mut exchange, .None)
+    assert exchange.step(answer(200, .Some("5"), false)) == [post(true)]
+    assert exchange.step(receipt("5", "9")) == [Ask.Count, get("-1")]
+    assert exchange.step(answer(200, .Some("9"), true)) == [Ask.Keep, Ask.Deliver("9"), Ask.Done]
+}
+
+test "a write reads only when someone else wrote in between" {
+    let exchange = Exchange.new()
+    assert write_after(mut exchange, .Some("5")) == [post(true)]
+    assert exchange.step(.Failed { message: "cut", now: 1.0 }) == [Ask.Sleep(20.0)]
+    assert exchange.step(.Woke(2.0)) == [post(true)]
+    assert exchange.step(receipt("5", "9")) == [Ask.Count, Ask.KeepSent, Ask.Deliver("9"), Ask.Done]
+
+    let other = Exchange.new()
+    let _ = write_after(mut other, .Some("5"))
+    assert other.step(receipt("7", "9")) == [Ask.Count, get("5")]
+}
+
+test "a write whose number is refused goes without one, and reads" {
+    for status in [400u32, 403u32, 409u32, 429u32] {
+        let exchange = Exchange.new()
+        let _ = write_after(mut exchange, .Some("5"))
+        assert exchange.step(answer(status, .None, false)) == [post(false)]
+        assert exchange.step(answer(204, .Some("9"), false)) == [get("5")]
+        assert exchange.step(answer(200, .Some("9"), true)) == [Ask.Keep, Ask.Deliver("9"), Ask.Done]
+    }
+    let exchange = Exchange.new()
+    let _ = write_after(mut exchange, .Some("5"))
+    let _ = exchange.step(answer(413, .None, false))
+    assert exchange.step(answer(413, .None, false)) == [Ask.Fail("Ursula refused to append to a b (413): why")]
 }
 
 /// What Ursula calls this stream in a bucket with the longest name.

@@ -20,6 +20,7 @@ use crate::{
     execute::{guard, thrown},
     memory::Saved,
     parade::Approve,
+    streams::Writer,
 };
 
 /// What every attempt of one worker shares.
@@ -35,6 +36,8 @@ pub(super) struct Shared {
 #[derive(Default)]
 pub(super) struct Attempt {
     principal_id: String,
+    /// An attempt logs to one stream only: its task's.
+    writer: Option<Writer>,
     agent: Option<AbortHandle>,
     limit: Option<AbortHandle>,
     /// The agent's call that has not been answered, and what it needs.
@@ -59,14 +62,10 @@ impl Attempt {
         let tell = Teller { claim: claim.into(), tell: shared.tell.clone() };
         match ask {
             AttemptAsk::Log { reason, stream, offset, line } => {
-                let streams = shared.streams.clone();
+                let writer = self.writer.get_or_insert_with(|| shared.streams.writer(stream));
+                let writer = writer.clone();
                 tokio::spawn(async move {
-                    // Writes a line, then reads everything up to and including it.
-                    let read = async {
-                        streams.append(&stream, vec![line]).await?;
-                        streams.read(&stream, offset.as_deref()).await
-                    };
-                    tell.event(match read.await {
+                    tell.event(match writer.write(vec![line], offset.as_deref()).await {
                         Ok(batch) => {
                             let (lines, offset) = (batch.events, batch.offset);
                             AttemptEvent::Logged { reason, lines, offset }

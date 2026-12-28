@@ -2,7 +2,7 @@ import { ParadeConfigurationError } from "../errors.ts";
 import { Machine } from "../rules.ts";
 import { validateInput } from "../schema.ts";
 import { fingerprintInput } from "../store/fingerprint.ts";
-import type { Streams } from "../streams/streams.ts";
+import { writerOf, type Streams } from "../streams/streams.ts";
 import { agentDefinition, type Agent, type TaskOutcome } from "./agent.ts";
 import { decide, type SwarmApproveHandler, type SwarmDecision } from "./approval.ts";
 import { loadOutcome } from "./attempt.ts";
@@ -102,8 +102,7 @@ export function createSwarm(options: SwarmOptions): Swarm {
       };
       const description = describeStart(start);
       const stream = runStream(runId);
-      await streams.append(stream, [start]);
-      const [first] = (await streams.read(stream)).events as RunStart[];
+      const [first] = (await writerOf(streams, stream)([start])).events as RunStart[];
       if (describeStart(first!) !== description) {
         throw new Error(`Run "${runId}" was already started with a different request.`);
       }

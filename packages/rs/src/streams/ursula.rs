@@ -29,6 +29,7 @@ enum Event<'a> {
     },
     Answered {
         status: u16,
+        start_offset: Option<String>,
         next_offset: Option<String>,
         is_up_to_date: bool,
         text: String,
@@ -54,6 +55,7 @@ enum Event<'a> {
 #[serde(rename_all = "lowercase")]
 enum Goal {
     Append,
+    Write,
     Read,
     Follow,
 }
@@ -61,15 +63,30 @@ enum Goal {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Ask {
-    Send { method: String, url: String, has_body: bool, limit_ms: f64 },
+    Send { method: String, url: String, has_body: bool, is_numbered: bool, limit_ms: f64 },
     Sleep { ms: f64 },
     Keep,
+    KeepSent,
+    Count,
     Deliver { offset: String },
     Pass { events: Vec<Value>, offset: String },
     Listen { url: String, limit_ms: f64, quiet_ms: f64 },
     Wait,
     Done,
     Fail { message: String },
+}
+
+/// Ursula accepts each number of an id once, and only in order.
+pub(super) struct Producer {
+    id: String,
+    next: u64,
+}
+
+/// What goes along with an exchange that appends.
+#[derive(Default)]
+struct Sent<'a> {
+    body: Vec<u8>,
+    producer: Option<&'a mut Producer>,
 }
 
 /// Streams on an [Ursula](https://github.com/tonbo-io/ursula) server.
@@ -116,18 +133,48 @@ impl Ursula {
         if events.is_empty() {
             return Ok(());
         }
-        let body = serde_json::to_vec(events)?;
-        self.exchange(Goal::Append, stream, None, body, |_| true).await
+        let sent = Sent { body: serde_json::to_vec(events)?, producer: None };
+        self.exchange(Goal::Append, stream, None, sent, |_| true).await
+    }
+
+    /// `producer` belongs to the writer, and is empty after a write that did not use its number.
+    pub(super) async fn write(
+        &self,
+        stream: &str,
+        events: &[Value],
+        offset: Option<&str>,
+        producer: &mut Option<Producer>,
+    ) -> Result<Batch, Error> {
+        let mut used = producer
+            .take()
+            .unwrap_or_else(|| Producer { id: uuid::Uuid::new_v4().to_string(), next: 0 });
+        let number = used.next;
+        let sent = Sent { body: serde_json::to_vec(events)?, producer: Some(&mut used) };
+        let batch = self.only(Goal::Write, stream, offset, sent).await?;
+        if used.next > number {
+            *producer = Some(used);
+        }
+        Ok(batch)
     }
 
     pub(super) async fn read(&self, stream: &str, offset: Option<&str>) -> Result<Batch, Error> {
+        self.only(Goal::Read, stream, offset, Sent::default()).await
+    }
+
+    async fn only(
+        &self,
+        goal: Goal,
+        stream: &str,
+        offset: Option<&str>,
+        sent: Sent<'_>,
+    ) -> Result<Batch, Error> {
         let mut read = None;
-        self.exchange(Goal::Read, stream, offset, Vec::new(), |batch| {
+        self.exchange(goal, stream, offset, sent, |batch| {
             read = Some(batch);
             true
         })
         .await?;
-        read.ok_or_else(|| "Ursula's rules ended a read without a result.".into())
+        read.ok_or_else(|| "Ursula's rules ended without a result.".into())
     }
 
     pub(super) async fn follow(
@@ -135,7 +182,7 @@ impl Ursula {
         stream: &str,
         on_batch: impl FnMut(Batch) -> bool,
     ) -> Result<(), Error> {
-        self.exchange(Goal::Follow, stream, None, Vec::new(), on_batch).await
+        self.exchange(Goal::Follow, stream, None, Sent::default(), on_batch).await
     }
 
     /// Does what the rules ask for until they are done, and passes on what was read.
@@ -144,7 +191,7 @@ impl Ursula {
         goal: Goal,
         stream: &str,
         offset: Option<&str>,
-        body: Vec<u8>,
+        mut sent: Sent<'_>,
         mut on_batch: impl FnMut(Batch) -> bool,
     ) -> Result<(), Error> {
         let mut rules = Machine::new(Kind::Ursula)?;
@@ -159,13 +206,15 @@ impl Ursula {
             let mut asks: VecDeque<Ask> = rules.step(&event)?;
             event = loop {
                 match asks.pop_front().ok_or("Ursula's rules did not say what comes next.")? {
-                    Ask::Send { method, url, has_body, limit_ms } => {
-                        let body = if has_body { body.clone() } else { Vec::new() };
-                        break match self.send(&method, &url, body, limit_ms).await {
+                    Ask::Send { method, url, has_body, is_numbered, limit_ms } => {
+                        let body = if has_body { sent.body.clone() } else { Vec::new() };
+                        let producer = sent.producer.as_deref().filter(|_| is_numbered);
+                        break match self.send(&method, &url, body, producer, limit_ms).await {
                             Ok((response, text)) => {
                                 let header = |name| response.get(name)?.to_str().ok();
                                 let answered = Event::Answered {
                                     status: response.status,
+                                    start_offset: header("stream-offset").map(String::from),
                                     next_offset: header("stream-next-offset").map(String::from),
                                     is_up_to_date: header("stream-up-to-date") == Some("true"),
                                     text: response.problem(&text),
@@ -184,6 +233,12 @@ impl Ursula {
                     Ask::Keep => {
                         for line in answer.lines().filter(|line| !line.is_empty()) {
                             kept.push(serde_json::from_str(line)?);
+                        }
+                    }
+                    Ask::KeepSent => kept = serde_json::from_slice(&sent.body)?,
+                    Ask::Count => {
+                        if let Some(producer) = &mut sent.producer {
+                            producer.next += 1;
                         }
                     }
                     Ask::Deliver { offset } => {
@@ -213,11 +268,18 @@ impl Ursula {
         method: &str,
         url: &str,
         body: Vec<u8>,
+        producer: Option<&Producer>,
         limit_ms: f64,
     ) -> Result<(Head, String), Error> {
         let method = Method::from_bytes(method.as_bytes())?;
         // Without a limit, a request caught by a server restart can wait forever.
-        let request = self.client.request(method, url).timeout(millis(limit_ms)).body(body);
+        let mut request = self.client.request(method, url).timeout(millis(limit_ms)).body(body);
+        if let Some(Producer { id, next }) = producer {
+            request = request
+                .header("producer-id", id)
+                .header("producer-epoch", 0)
+                .header("producer-seq", *next);
+        }
         let response = request.send().await?;
         let head = Head { status: response.status().as_u16(), headers: response.headers().clone() };
         Ok((head, response.text().await?))

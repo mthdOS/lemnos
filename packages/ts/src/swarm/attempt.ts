@@ -4,7 +4,7 @@ import { executeCapability, type ApproveHandler } from "../execution/execute.ts"
 import { InvalidInputError, validateInput, type StandardSchemaV1 } from "../schema.ts";
 import { fingerprintInput, UnfingerprintableValueError } from "../store/fingerprint.ts";
 import type { ExecutionStore, StoredExecution } from "../store/store.ts";
-import type { Streams } from "../streams/streams.ts";
+import { writerOf, type Streams, type StreamWriter } from "../streams/streams.ts";
 import { DAY_MS, isPending, type SwarmApproveHandler } from "./approval.ts";
 import { agentDefinition, type AgentDefinition, type Task } from "./agent.ts";
 import { toJson, type AttemptAsk, type AttemptEvent, type Call } from "./protocol.ts";
@@ -38,6 +38,8 @@ export class Attempt {
   readonly #aborter = new AbortController();
   #limit: ReturnType<typeof setTimeout> | undefined;
   #principalId = "";
+  /** An attempt logs to one stream only: its task's. */
+  #write: StreamWriter | undefined;
   /** The agent's call that has not been answered, and what it needs. */
   #call: Settle<unknown> | undefined;
   #work: () => unknown = () => undefined;
@@ -104,13 +106,13 @@ export class Attempt {
     }
   }
 
-  /** Writes a line, then reads everything up to and including it. */
+  /** Writes a line, and tells the rules everything up to and including it. */
   async #log(ask: Extract<AttemptAsk, { do: "log" }>): Promise<void> {
     const { streams, tell } = this.#options;
     const { reason } = ask;
     try {
-      await streams.append(ask.stream, [ask.line]);
-      const { events, offset } = await streams.read(ask.stream, ask.offset);
+      this.#write ??= writerOf(streams, ask.stream);
+      const { events, offset } = await this.#write([ask.line], ask.offset);
       tell({ type: "logged", reason, lines: events, offset });
     } catch (error) {
       tell({ type: "notLogged", reason, error: saveError(error) }, error);

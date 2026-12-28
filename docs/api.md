@@ -526,7 +526,10 @@ export type Streams = {
   append(stream: string, events: readonly unknown[]): Promise<void>;
   read(stream: string, offset?: string): Promise<StreamBatch>;
   follow(stream: string, signal: AbortSignal): AsyncIterable<StreamBatch>;
+  writer?(stream: string): StreamWriter;
 };
+
+export type StreamWriter = (events: readonly unknown[], offset?: string) => Promise<StreamBatch>;
 
 export type StreamBatch = {
   readonly events: readonly unknown[];
@@ -549,7 +552,7 @@ Ursula allows 122 bytes for `bucket/stream`. Parade cuts a longer stream name an
 
 Parade never deletes a stream. Once an operator has deleted all streams of a run, its `runId` can be used again. The new run has the same idempotency keys.
 
-Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
+Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `writer` is optional. It appends and returns everything after `offset` in one call, which `ursulaStreams()` does with one request as long as nobody else writes to the stream. Without it, a swarm calls `append` and then `read`. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
 
 ## Export boundary
 

@@ -13,7 +13,13 @@ const QUIET_MS: f64 = 2000.0
 
 @derive(std.Json, Copy, std.Eq, std.Show)
 @std.Json(rename_all: "lowercase")
-pub enum Goal { Append, Read, Follow }
+pub enum Goal {
+    Append
+    /// Appends, then reads what follows the offset, up to and including the new events.
+    Write
+    Read
+    Follow
+}
 
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
@@ -21,7 +27,8 @@ pub enum Event {
     /// Times are in milliseconds, from a clock that never jumps.
     Begin { goal: Goal, url: str, bucket: str, stream: str, offset: Option<str>, now: f64 }
     /// `text` is the start of the body, and only needed when the status is an error.
-    Answered { status: u32, next_offset: Option<str>, is_up_to_date: bool, text: str, now: f64 }
+    /// `startOffset` is where the events of a numbered request begin.
+    Answered { status: u32, start_offset: Option<str>, next_offset: Option<str>, is_up_to_date: bool, text: str, now: f64 }
     Failed { message: str, now: f64 }
     Woke { now: f64 }
     /// The next text on the live connection.
@@ -34,11 +41,17 @@ pub enum Event {
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
 pub enum Ask {
-    /// `hasBody` when the events to append go along.
-    Send { method: str, url: str, has_body: bool, limit_ms: f64 }
+    /// `hasBody` when the events to append go along. `isNumbered` when the writer's id and number
+    /// do too, by which Ursula knows a repeat and says where the events begin.
+    Send { method: str, url: str, has_body: bool, is_numbered: bool, limit_ms: f64 }
     Sleep { ms: f64 }
     /// Keeps the events in the last answer.
     Keep
+    /// Keeps the events that were sent.
+    KeepSent
+    /// The writer's number is used, and its next request takes the next one. A writer whose
+    /// exchange ends without this takes a new id, because Ursula accepts no gaps.
+    Count
     /// Hands on the events that were kept. They end at `offset`.
     Deliver { offset: str }
     /// Hands on these events.
@@ -56,11 +69,10 @@ pub enum Ask {
 pub struct Raw { @std.Json(raw: true) text: str }
 
 @derive(Copy, std.Eq)
-enum Phase { Appending, CreatingBucket, CreatingStream, AppendingAgain, Reading, Checking, Listening }
+enum Phase { Appending, Creating, AppendingAgain, Reading, Checking, Listening }
 
 pub struct Exchange {
     goal: Goal
-    bucket: str
     stream: str
     name: str
     offset: str
@@ -68,6 +80,8 @@ pub struct Exchange {
     /// The offset at which the events that were kept begin.
     kept_from: str
     tries: u64
+    /// Ursula refused the writer's number, so the events go without one.
+    is_plain: bool
     give_up_at: f64
     /// What arrived and is not a whole frame yet, and the events whose offset is not known yet.
     text: str
@@ -82,7 +96,7 @@ const MAX_PATH: u64 = 122
 const HASH_BYTES: u64 = 16
 
 pub fn Exchange.new() -> Exchange {
-    Exchange { goal: .Read, bucket: "", stream: "", name: "", offset: START, phase: .Reading, kept_from: START, tries: 0, give_up_at: 0.0, text: "", events: [] }
+    Exchange { goal: .Read, stream: "", name: "", offset: START, phase: .Reading, kept_from: START, tries: 0, is_plain: false, give_up_at: 0.0, text: "", events: [] }
 }
 
 pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
@@ -90,14 +104,25 @@ pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
         .Begin { goal, url, bucket, stream, offset, now } => {
             exchange.goal = goal
             exchange.name = stream.clone()
-            exchange.bucket = "${if url.ends_with("/") { url[0..url.len() - 1] } else { url }}/$bucket"
-            exchange.stream = "${exchange.bucket}/${escaped(fitting(stream, MAX_PATH - bucket.len() - 1))}"
+            let server = if url.ends_with("/") { url[0..url.len() - 1] } else { url }
+            exchange.stream = "$server/$bucket/${escaped(fitting(stream, MAX_PATH - bucket.len() - 1))}"
             exchange.offset = offset.clone() ?? START
-            if goal == .Append { [exchange.go(.Appending, now)] } else { [exchange.go(.Reading, now)] }
+            match goal {
+                .Append => [exchange.go(.Appending, now)]
+                // A writer that has read nothing is most often the stream's first.
+                .Write => if offset.is_none() { [exchange.go(.Creating, now)] } else { [exchange.go(.Appending, now)] }
+                .Read | .Follow => [exchange.go(.Reading, now)]
+            }
         }
-        .Answered { status, next_offset, is_up_to_date, text, now } => {
+        .Answered { status, start_offset, next_offset, is_up_to_date, text, now } => {
+            // Ursula keeps a limited number of writers for each stream, and forgets them when the
+            // stream is made again. What it refuses it has not written.
+            if exchange.is_numbered() && status >= 400 && status < 500 && status != 404 && status != 408 {
+                exchange.is_plain = true
+                return [exchange.go(.AppendingAgain, now)]
+            }
             let is_busy = status >= 500 || status == 429 || status == 408
-            if is_busy { [exchange.retry("Ursula answered $status: $text", now)] } else { exchange.answered(status, next_offset, is_up_to_date, text, now) }
+            if is_busy { [exchange.retry("Ursula answered $status: $text", now)] } else { exchange.answered(status, start_offset, next_offset, is_up_to_date, text, now) }
         }
         .Failed { message, now } => [exchange.retry(message, now)]
         .Woke(now) => if exchange.tries > 0 { [exchange.send()] } else { [exchange.go(.Reading, now)] }
@@ -124,12 +149,15 @@ priv fn Exchange.go(mut exchange: Exchange, phase: Phase, now: f64) -> Ask {
 priv fn Exchange.send(exchange: Exchange) -> Ask {
     let (method, url) = match exchange.phase {
         .Appending | .AppendingAgain => ("POST", exchange.stream.clone())
-        .CreatingBucket => ("PUT", exchange.bucket.clone())
-        .CreatingStream => ("PUT", exchange.stream.clone())
+        .Creating => ("PUT", exchange.stream.clone())
         // Only the leader is sure to include every finished append.
         .Reading | .Checking | .Listening => ("GET", "${exchange.stream}?offset=${escaped(exchange.offset)}&consistency=leader")
     }
-    .Send { method: method.clone(), url, has_body: method == "POST", limit_ms: REQUEST_MS }
+    .Send { method: method.clone(), url, has_body: method != "GET", is_numbered: exchange.is_numbered(), limit_ms: REQUEST_MS }
+}
+
+priv fn Exchange.is_numbered(exchange: Exchange) -> bool {
+    exchange.goal == .Write && !exchange.is_plain && (exchange.phase == .Appending || exchange.phase == .AppendingAgain)
 }
 
 priv fn Exchange.retry(mut exchange: Exchange, problem: str, now: f64) -> Ask {
@@ -138,17 +166,25 @@ priv fn Exchange.retry(mut exchange: Exchange, problem: str, now: f64) -> Ask {
     .Sleep(std.num.min(500.0, 20.0 * exchange.tries.to_f64()))
 }
 
-priv fn Exchange.answered(mut exchange: Exchange, status: u32, next_offset: Option<str>, is_up_to_date: bool, text: str, now: f64) -> Vec<Ask> {
+priv fn Exchange.answered(mut exchange: Exchange, status: u32, start_offset: Option<str>, next_offset: Option<str>, is_up_to_date: bool, text: str, now: f64) -> Vec<Ask> {
     let is_read = exchange.phase == .Reading || exchange.phase == .Checking
     if status == 404 {
         if is_read { return exchange.has_read(now) }
-        if exchange.phase == .Appending { return [exchange.go(.CreatingBucket, now)] }
+        if exchange.phase == .Appending { return [exchange.go(.Creating, now)] }
     }
+    // The stream is there already, and Ursula ignored the events. It answers 409 when someone made
+    // the stream with other settings.
+    if exchange.phase == .Creating && (status == 200 || status == 409) { return [exchange.go(.AppendingAgain, now)] }
     if status < 200 || status > 299 { return [.Fail("Ursula refused to ${exchange.action()} ($status): $text")] }
     match exchange.phase {
-        .CreatingBucket => [exchange.go(.CreatingStream, now)]
-        .CreatingStream => [exchange.go(.AppendingAgain, now)]
-        .Appending | .AppendingAgain => [.Done]
+        .Creating | .Appending | .AppendingAgain => {
+            if exchange.goal != .Write { return [.Done] }
+            let asks: Vec<Ask> = if start_offset.is_some() { [.Count] } else { [] }
+            let is_next = exchange.phase == .Creating || start_offset == .Some(exchange.offset.clone())
+            // Nobody else wrote in between, so there is nothing to read.
+            if is_next && next_offset is .Some(offset) { asks.append_move([.KeepSent, .Deliver(offset.clone()), .Done]) } else { asks.push(exchange.go(.Reading, now)) }
+            asks
+        }
         _ => {
             if next_offset is .Some(offset) { exchange.offset = offset.clone() }
             let asks: Vec<Ask> = [.Keep]
@@ -166,7 +202,7 @@ priv fn Exchange.answered(mut exchange: Exchange, status: u32, next_offset: Opti
 priv fn Exchange.has_read(mut exchange: Exchange, now: f64) -> Vec<Ask> {
     exchange.tries = 0
     let deliver: Ask = .Deliver(exchange.offset.clone())
-    if exchange.goal == .Read { return [deliver, .Done] }
+    if exchange.goal != .Follow { return [deliver, .Done] }
     let is_new = exchange.offset != exchange.kept_from
     if exchange.phase == .Checking && !is_new { return [.Wait] }
     // The stream does not exist yet.
@@ -214,8 +250,7 @@ priv fn Exchange.frame(mut exchange: Exchange, frame: str, mut asks: Vec<Ask>) {
 priv fn Exchange.action(exchange: Exchange) -> str {
     match exchange.phase {
         .Appending | .AppendingAgain => "append to ${exchange.name}"
-        .CreatingBucket => "create the bucket"
-        .CreatingStream => "create ${exchange.name}"
+        .Creating => "create ${exchange.name}"
         _ => "read ${exchange.name}"
     }
 }

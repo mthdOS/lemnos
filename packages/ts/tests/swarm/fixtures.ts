@@ -1,5 +1,5 @@
 import type { StandardSchemaV1 } from "../../src/schema.ts";
-import type { Streams } from "../../src/streams/streams.ts";
+import type { Streams, StreamWriter } from "../../src/streams/streams.ts";
 
 /** Accepts any object, so a test can use whatever input it needs. */
 export function anyObject<T extends object>(): StandardSchemaV1<T, T> {
@@ -39,6 +39,12 @@ export function machineOn(streams: Streams): { streams: Streams; kill: () => voi
           yield batch;
         }
       },
+      ...(streams.writer && {
+        writer: (stream: string): StreamWriter => {
+          const write = streams.writer!(stream);
+          return (events, offset) => alive(() => write(events, offset));
+        },
+      }),
     },
   };
 }

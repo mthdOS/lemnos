@@ -16,9 +16,26 @@ export type StreamBatch = {
  *   as empty.
  * - `follow` does the same and then keeps yielding new events until `signal`
  *   aborts. It must notice a dead connection and reconnect by itself.
+ * - `writer` is optional and saves requests. Without it, a swarm calls
+ *   `append` and then `read`.
  */
 export type Streams = {
   append(stream: string, events: readonly unknown[]): Promise<void>;
   read(stream: string, offset?: string): Promise<StreamBatch>;
   follow(stream: string, signal: AbortSignal): AsyncIterable<StreamBatch>;
+  writer?(stream: string): StreamWriter;
 };
+
+/**
+ * Appends to one stream, and returns everything after `offset` (or from the
+ * start) up to and including the new events.
+ */
+export type StreamWriter = (events: readonly unknown[], offset?: string) => Promise<StreamBatch>;
+
+export function writerOf(streams: Streams, stream: string): StreamWriter {
+  if (streams.writer !== undefined) return streams.writer(stream);
+  return async (events, offset) => {
+    await streams.append(stream, events);
+    return streams.read(stream, offset);
+  };
+}

@@ -18,7 +18,7 @@ Parade runs agents as well as actions. An agent's work is split into tasks, and 
 4. **An action is recorded before it runs.** After a crash, the capability's `recover` says what is safe: repeat it with the same key, or ask the service. Without `recover`, the outcome stays `unknown`.
 5. **Actions in a swarm use the execution path of `parade.execute()`.** There is no second path that could skip a check.
 6. **The budget is taken before a step starts,** so a run cannot overspend, even when workers die.
-7. **`Streams` has three operations.** In TypeScript it is an interface that an application can implement. The durable implementation that Parade ships is [Ursula](https://github.com/tonbo-io/ursula), an open-source stream server that can replicate every write to several machines.
+7. **`Streams` has three operations,** and an optional fourth, `writer`, that joins an append and the read after it. On Ursula it takes one request instead of two, because the receipt of a write says whether anyone else wrote in between. In TypeScript it is an interface that an application can implement. The durable implementation that Parade ships is [Ursula](https://github.com/tonbo-io/ursula), an open-source stream server that can replicate every write to several machines.
 
 ## Alternatives
 

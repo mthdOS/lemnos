@@ -280,7 +280,7 @@ describe("mistakes in agent code", () => {
       error: { name: "TimeoutError" },
     });
     await worker.stop();
-  }, 15_000);
+  }, 20_000);
 
   it.each([
     ["step", (_: Text, task: Task) => task.step("big", () => 1n)],

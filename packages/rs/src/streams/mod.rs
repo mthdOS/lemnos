@@ -6,15 +6,41 @@ pub(crate) mod ursula;
 use std::sync::Arc;
 
 use serde_json::Value;
+use tokio::sync::Mutex;
 
 use crate::Error;
 use memory::Memory;
-use ursula::Ursula;
+use ursula::{Producer, Ursula};
 
 /// Events read from one stream, and the offset to continue reading from.
 pub(crate) struct Batch {
     pub events: Vec<Value>,
     pub offset: String,
+}
+
+/// Appends to one stream. Its clones are the same writer.
+#[derive(Clone)]
+pub(crate) struct Writer {
+    streams: Streams,
+    stream: String,
+    /// Held for a whole write: Ursula takes two requests with the same number for a repeat.
+    producer: Arc<Mutex<Option<Producer>>>,
+}
+
+impl Writer {
+    /// Appends, and returns everything after `offset` up to and including the new events.
+    pub async fn write(&self, events: Vec<Value>, offset: Option<&str>) -> Result<Batch, Error> {
+        let mut producer = self.producer.lock().await;
+        match &self.streams.0 {
+            Kind::Memory(memory) => {
+                memory.append(&self.stream, events);
+                Ok(memory.read(&self.stream, offset))
+            }
+            Kind::Ursula(ursula) => {
+                ursula.write(&self.stream, &events, offset, &mut producer).await
+            }
+        }
+    }
 }
 
 /// Where a swarm keeps its state. Every worker of one swarm needs the same streams.
@@ -38,6 +64,10 @@ impl Streams {
     /// them, and a restart loses them.
     pub fn memory() -> Self {
         Self(Kind::Memory(Arc::new(Memory::default())))
+    }
+
+    pub(crate) fn writer(&self, stream: String) -> Writer {
+        Writer { streams: self.clone(), stream, producer: Arc::default() }
     }
 
     /// May write the events twice when an answer is lost.
