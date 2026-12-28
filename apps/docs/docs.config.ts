@@ -7,8 +7,8 @@ const site: Site = {
   logo: Parade,
   github: "mthdOS/parade",
   share: {
-    title: "A TypeScript framework for running agent swarms",
-    description: "If a server crashes, another continues from the saved state.",
+    title: "Build durable agent swarms",
+    description: "Every step is saved, so agents pick up where they left off.",
   },
   sections: {
     Start: ["index", "quickstart", "how-it-works"],
