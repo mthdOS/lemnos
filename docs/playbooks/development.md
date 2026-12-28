@@ -44,12 +44,12 @@ The tests of the store and the streams in Postgres need a server. Set `PARADE_PO
 The documentation site, in `apps/docs`, has its own `package.json` and lockfile, and uses Bun 1.4.4. `apps/docs/README.md` explains how to run it, check it and put it online. It compiles its examples against `packages/ts/src`, so run its check after you change the public API or an error message:
 
 ```bash
-bun run setup
+bun install
 bun run check
 bun run build
 ```
 
-Two checks need a running Ursula server that keeps its data on disk (`[raft.wal]` with a `path`). Set `PARADE_URSULA_URL` to its address, and the TypeScript and Rust tests also run against it. The crash test in `packages/ts/scripts/crash/test.ts` kills workers and the server, Ursula or Postgres, while a swarm is running, and explains its options at the top. `packages/ts/scripts/crash/ursula.toml` configures such a server, and the workflow `swarm.yml` runs both checks.
+Two checks need a running Ursula server that keeps its data on disk (`[raft.wal]` with a `path`). Set `PARADE_URSULA_URL` to its address, and the TypeScript and Rust tests also run against it. The crash test in `packages/ts/scripts/crash/test.ts` kills workers and the server, Ursula or Postgres, while a swarm is running, and explains its options at the top. `packages/ts/scripts/crash/ursula.toml` configures such a server, and the jobs `crash-ursula` and `crash-postgres` in `.circleci/config.yml` run it.
 
 `packages/ts/README.md` must match the root `README.md`. Run `bun run readme:check` after editing either one.
 

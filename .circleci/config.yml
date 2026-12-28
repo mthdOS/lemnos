@@ -1,0 +1,454 @@
+version: 2.1
+
+# Checks the rules, both packages, the swarm under crashes and the documentation site, and publishes the site from
+# main. Publishing to npm stays on GitHub (.github/workflows/publish.yml), whose provenance CircleCI cannot give.
+#
+# Every job first hashes the files it reads (`skip-if-passed`). When a run with the same files has already passed, on
+# any branch, it stops there. So a change only pays for what it touches, and main doesn't repeat what its pull request
+# just proved. A job that starts to read other files needs them in its `inputs`, or it will skip when it shouldn't.
+#
+# The compiled rules and the Rust test programs are built once and passed on through the cache, by the same kind of
+# hash. Also cached: the downloads of Bun and Cargo.
+
+executors:
+  node:
+    docker:
+      - image: cimg/node:24.21
+    resource_class: medium
+  node-postgres:
+    docker:
+      - image: cimg/node:24.21
+      - image: postgres:17-alpine
+        environment:
+          POSTGRES_PASSWORD: parade
+    resource_class: medium
+    environment:
+      PARADE_POSTGRES_URL: postgres://postgres:parade@127.0.0.1:5432/postgres
+  rust:
+    docker:
+      - image: cimg/rust:1.100
+    resource_class: large
+    environment: &rust
+      # Keeps the cached build small: no data for incremental builds, and only line numbers for debugging.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  rust-postgres:
+    docker:
+      - image: cimg/rust:1.100
+      - image: postgres:17-alpine
+        environment:
+          POSTGRES_PASSWORD: parade
+    resource_class: large
+    environment:
+      <<: *rust
+      PARADE_POSTGRES_URL: postgres://postgres:parade@127.0.0.1:5432/postgres
+
+commands:
+  skip-if-passed:
+    description: Ends the job when it already passed with the same files. Close such a job with `passed`.
+    parameters:
+      inputs:
+        type: string
+        description: The files the job reads, as Git pathspecs. This folder is always included.
+    steps:
+      - run:
+          name: Hash what this job reads
+          command: |
+            { echo "$CIRCLE_JOB"; git ls-files --stage -- .circleci << parameters.inputs >>; } > /tmp/inputs
+            wc -l < /tmp/inputs
+      - restore_cache:
+          keys:
+            - passed-v1-{{ checksum "/tmp/inputs" }}
+      - run:
+          name: Stop if this already passed
+          command: |
+            if [ -f /tmp/passed/by ]; then
+              echo "The same files passed in $(cat /tmp/passed/by)"
+              circleci-agent step halt
+            fi
+
+  passed:
+    steps:
+      - run: mkdir -p /tmp/passed && echo "$CIRCLE_BUILD_URL" > /tmp/passed/by
+      - save_cache:
+          key: passed-v1-{{ checksum "/tmp/inputs" }}
+          paths:
+            - /tmp/passed
+
+  restore-rules:
+    description: Puts the rules that the job `rules` compiled where both packages load them.
+    steps:
+      - run:
+          name: Hash the rules
+          command: git ls-files --stage -- .circleci packages/blood tooling/scripts/build-rules.mjs > /tmp/rules
+      - restore_cache:
+          keys:
+            - rules-v1-{{ checksum "/tmp/rules" }}
+
+  restore-programs:
+    description: Puts the Rust programs that the job `rust` built in ~/programs.
+    steps:
+      - run:
+          name: Hash the Rust package
+          command: >
+            git ls-files --stage -- .circleci packages/rs packages/blood tooling/scripts/build-rules.mjs
+            apps/docs/content/rust.mdx > /tmp/rust
+      - restore_cache:
+          keys:
+            - programs-v1-{{ checksum "/tmp/rust" }}
+
+  install:
+    parameters:
+      directory:
+        type: string
+        default: .
+      bun:
+        type: string
+        default: 1.3.11
+    steps:
+      - restore_cache:
+          keys:
+            - bun-v1-{{ arch }}-{{ checksum "<< parameters.directory >>/bun.lock" }}
+            - bun-v1-{{ arch }}-
+      - run:
+          name: Install Bun and the packages
+          working_directory: << parameters.directory >>
+          command: |
+            npm install --global --silent --prefix "$HOME/.bun" bun@<< parameters.bun >>
+            echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "$BASH_ENV"
+            "$HOME/.bun/bin/bun" install --frozen-lockfile
+      - save_cache:
+          key: bun-v1-{{ arch }}-{{ checksum "<< parameters.directory >>/bun.lock" }}
+          paths:
+            - ~/.bun/install/cache
+
+  restore-cargo:
+    description: Restores the dependencies that this job compiled before. Close such a job with `save-cargo`.
+    steps:
+      - run:
+          name: Hash the Rust dependencies
+          command: |
+            { echo "$CIRCLE_JOB"; rustc --version; cat packages/rs/Cargo.toml packages/rs/Cargo.lock; } > /tmp/cargo
+      - restore_cache:
+          keys:
+            - cargo-v1-{{ arch }}-{{ checksum "/tmp/cargo" }}
+
+  save-cargo:
+    steps:
+      - save_cache:
+          key: cargo-v1-{{ arch }}-{{ checksum "/tmp/cargo" }}
+          paths:
+            - ~/.cargo/registry
+            - packages/rs/target
+
+jobs:
+  # Compiles packages/blood, which both packages ship, and checks it. Its tests include every order in which the
+  # events of a small swarm can arrive.
+  rules:
+    executor: node
+    steps:
+      - checkout:
+          method: blobless
+      - restore-rules
+      - run:
+          name: Stop if the cache has these rules
+          command: test ! -d packages/ts/rules || circleci-agent step halt
+      # The checksum is pinned here, so a replaced download fails.
+      - run:
+          name: Install Blood 0.0.25
+          command: |
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+            curl -fsSL --retry 3 -o /tmp/blood.tar.gz \
+              https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+            echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  /tmp/blood.tar.gz" | sha256sum --check
+            mkdir -p ~/blood && tar -xzf /tmp/blood.tar.gz -C ~/blood
+            echo 'export PATH="$HOME/blood:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Compile the rules
+          command: node tooling/scripts/build-rules.mjs
+      - run:
+          name: Check, lint and test the rules
+          working_directory: packages/blood
+          command: blood check && blood lint && blood test --release
+      - save_cache:
+          key: rules-v1-{{ checksum "/tmp/rules" }}
+          paths:
+            - packages/ts/rules
+            - packages/rs/rules.wasm
+            - packages/rs/NOTICES.md
+
+  typescript:
+    executor: node-postgres
+    steps:
+      - checkout:
+          method: blobless
+      - skip-if-passed:
+          inputs: README.md LICENSE package.json bun.lock packages/ts packages/blood docs/api.md tooling/scripts/build-rules.mjs
+      - restore-rules
+      - install
+      - run: bun --filter=@mthd/parade run format:check
+      - run: bun --filter=@mthd/parade run lint
+      - run: bun --filter=@mthd/parade run typecheck
+      - run:
+          name: Run the tests
+          working_directory: packages/ts
+          command: bun run test --reporter=default --reporter=junit --outputFile.junit=/tmp/test-results/typescript.xml
+      - store_test_results:
+          path: /tmp/test-results
+      - run: bun run readme:check
+      # Both build the package first.
+      - run: bun --filter=@mthd/parade run package:check
+      - run: bun --filter=@mthd/parade run package:smoke
+      - passed
+
+  rust-lint:
+    executor: rust
+    steps:
+      - checkout:
+          method: blobless
+      - skip-if-passed:
+          inputs: packages/rs packages/blood tooling/scripts/build-rules.mjs
+      - restore-rules
+      - restore-cargo
+      - run:
+          working_directory: packages/rs
+          command: cargo fmt --check
+      - run:
+          working_directory: packages/rs
+          command: cargo clippy --locked --all-targets -- -D warnings
+      - run:
+          working_directory: packages/rs
+          command: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - save-cargo
+      - passed
+
+  # Also passes its test programs on to the jobs that run them against other servers. They are saved last, so when the
+  # cache has them, these files have passed.
+  rust:
+    executor: rust-postgres
+    steps:
+      - checkout:
+          method: blobless
+      - restore-programs
+      - run:
+          name: Stop if this already passed
+          command: test ! -d ~/programs || circleci-agent step halt
+      - restore-rules
+      - restore-cargo
+      - run:
+          name: Run the tests
+          working_directory: packages/rs
+          command: cargo test --locked --all-features
+      - run:
+          name: Collect the programs
+          working_directory: packages/rs
+          command: |
+            mkdir ~/programs
+            cargo build --locked --all-features --example store --example crash
+            cp target/debug/examples/{store,crash} ~/programs
+            cp "$(cargo test --locked --all-features --test swarm --no-run --message-format=json |
+              jq -r 'select(.executable != null and .target.name == "swarm") | .executable')" ~/programs/swarm-test
+      - save-cargo
+      - save_cache:
+          key: programs-v1-{{ checksum "/tmp/rust" }}
+          paths:
+            - ~/programs
+
+  # Sends the same requests to one store from both languages at the same moment.
+  shared-store:
+    executor: node-postgres
+    steps:
+      - checkout:
+          method: blobless
+      - skip-if-passed:
+          inputs: package.json bun.lock packages/ts packages/rs packages/blood tooling/scripts/build-rules.mjs
+      - restore-rules
+      - restore-programs
+      - install
+      - run:
+          name: Run the test with both languages
+          working_directory: packages/ts
+          command: PARADE_RUST_STORE=~/programs/store bun run test tests/store/rust.test.ts
+      - passed
+
+  # Kills TypeScript workers, Rust workers and the stream server while they share a swarm, and fails if an action
+  # happened twice or a reported success did not happen. It needs a machine, because it stops the server's container.
+  crash:
+    parameters:
+      server:
+        type: enum
+        enum: [ursula, postgres]
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout:
+          method: blobless
+      - skip-if-passed:
+          inputs: package.json bun.lock packages/ts packages/rs packages/blood docs/api.md tooling/scripts/build-rules.mjs
+      - restore-rules
+      - restore-programs
+      - when:
+          condition:
+            equal: [ursula, << parameters.server >>]
+          steps:
+            - run:
+                name: Start Ursula
+                command: |
+                  docker run -d --name ursula -p 4437:4437 \
+                    -v "$PWD/packages/ts/scripts/crash/ursula.toml:/etc/ursula/ursula.toml:ro" \
+                    ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1
+                  echo 'export SERVER_URL=http://127.0.0.1:4437' >> "$BASH_ENV"
+      - when:
+          condition:
+            equal: [postgres, << parameters.server >>]
+          steps:
+            - run:
+                name: Start Postgres
+                command: |
+                  docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=parade postgres:17-alpine
+                  echo 'export SERVER_URL=postgres://postgres:parade@127.0.0.1:5432/postgres' >> "$BASH_ENV"
+      - run:
+          name: Install Node 24.21
+          command: |
+            mkdir -p ~/node
+            curl -fsSL --retry 3 https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz |
+              tar -xJ -C ~/node --strip-components=1
+            echo 'export PATH="$HOME/node/bin:$PATH"' >> "$BASH_ENV"
+      - install
+      - when:
+          condition:
+            equal: [ursula, << parameters.server >>]
+          steps:
+            - run:
+                name: Run the stream and swarm tests against Ursula
+                command: |
+                  export PARADE_URSULA_URL=$SERVER_URL
+                  (cd packages/ts && bun run test tests/streams.test.ts)
+                  (cd packages/rs && ~/programs/swarm-test)
+      - run:
+          name: Kill workers and the server
+          working_directory: packages/ts
+          command: >
+            node scripts/crash/test.ts --url "$SERVER_URL" --container << parameters.server >>
+            --rust ~/programs/crash --size 40
+      - passed
+
+  # Checks and builds the site. From main, and after a release, it also publishes it to parade.method.computer.
+  docs:
+    parameters:
+      publish:
+        type: boolean
+        default: false
+    executor: node
+    environment:
+      ASTRO_TELEMETRY_DISABLED: "1"
+      CLOUDFLARE_ACCOUNT_ID: 4539a31e679685d4237a7bfe2dabcf0b
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - checkout:
+          method: blobless
+      - unless:
+          condition: << parameters.publish >>
+          steps:
+            - skip-if-passed:
+                inputs: apps/docs packages/ts packages/blood docs/api.md
+      # A release starts this with its tag, which may be older than the site on main.
+      - when:
+          condition: << pipeline.git.tag >>
+          steps:
+            - run:
+                name: Use main
+                command: git fetch --quiet origin main && git checkout --quiet FETCH_HEAD
+      - install:
+          directory: apps/docs
+          bun: 1.4.4
+      - run:
+          name: Check the docs
+          working_directory: apps/docs
+          command: bun run check
+      - run:
+          name: Build the docs
+          working_directory: apps/docs
+          command: bun run build
+      - when:
+          condition: << parameters.publish >>
+          steps:
+            - run:
+                name: Publish, unless main has a newer commit
+                working_directory: apps/docs
+                command: |
+                  if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$(git rev-parse HEAD)" ]; then
+                    echo "main has moved on, and the newer run publishes."
+                    exit
+                  fi
+                  npx --yes wrangler@4.177.0 deploy
+      - unless:
+          condition: << parameters.publish >>
+          steps:
+            - passed
+
+  # The site's footer shows the latest release, and the tag comes before it.
+  wait-for-release:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - run:
+          name: Wait up to 15 minutes for the release on GitHub
+          command: |
+            for _ in $(seq 60); do
+              curl -fsS -o /dev/null ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
+                "https://api.github.com/repos/mthdOS/parade/releases/tags/$CIRCLE_TAG" && exit
+              sleep 15
+            done
+            echo "There is no release for $CIRCLE_TAG yet. Rerun this workflow once there is." >&2
+            exit 1
+
+workflows:
+  ci:
+    when: not pipeline.git.tag
+    jobs:
+      - rules
+      - typescript:
+          requires: [rules]
+      - rust-lint:
+          requires: [rules]
+      - rust:
+          requires: [rules]
+      - shared-store:
+          requires: [rust]
+      - crash:
+          name: crash-<< matrix.server >>
+          matrix:
+            parameters:
+              server: [ursula, postgres]
+          requires: [rust]
+      - docs:
+          filters: pipeline.git.branch != "main"
+      # The context `docs` holds CLOUDFLARE_API_TOKEN, and a GITHUB_TOKEN without permissions: CircleCI's machines share
+      # addresses, so without one GitHub may refuse to give the footer its stars and release.
+      - docs:
+          name: publish-docs
+          publish: true
+          context: docs
+          serial-group: << pipeline.project.slug >>/publish
+          filters: pipeline.git.branch == "main"
+
+  release:
+    when: pipeline.git.tag starts-with "v"
+    jobs:
+      - wait-for-release:
+          context: docs
+          filters:
+            tags:
+              only: /^v.*/
+      - docs:
+          name: publish-docs
+          publish: true
+          context: docs
+          serial-group: << pipeline.project.slug >>/publish
+          requires: [wait-for-release]
+          filters:
+            tags:
+              only: /^v.*/

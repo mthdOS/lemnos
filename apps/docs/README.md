@@ -1,17 +1,17 @@
 # Parade docs
 
-The documentation of Parade, for [parade.method.computer](https://parade.method.computer). It is built with [Sapling](https://sapling.method.computer), a docs framework that lives in the submodule `sapling`.
+The documentation of Parade, for [parade.method.computer](https://parade.method.computer). It is built with [Sapling](https://sapling.method.computer), a docs framework, from the npm package [`@mthd/sapling`](https://www.npmjs.com/package/@mthd/sapling).
 
 ## Run it
 
 You need Bun 1.4.4 and Node.js 24 or later. In this folder:
 
 ```bash
-bun run setup
+bun install
 bun run dev
 ```
 
-The site is at `localhost:4500` and shows your changes as you save them. `localhost:4500/stageshow` shows it in a browser window and on a phone.
+The site is at `localhost:4500` and shows your changes as you save them.
 
 ## Write a page
 
@@ -38,4 +38,4 @@ The build stops at a link to a page or heading that does not exist. The examples
 
 ## Put it online
 
-A push to `main` that changes the docs runs `.github/workflows/docs-site.yml`, which deploys the site when the repository has a `CLOUDFLARE_API_TOKEN` secret. A new GitHub release runs it too, because the footer shows the latest release. `wrangler.jsonc` has the address. `public/_redirects` leads addresses that others link to, such as `/docs`, to the right page.
+A push to `main` publishes the site with the job `publish-docs` in `.circleci/config.yml`. It needs a Cloudflare API token as `CLOUDFLARE_API_TOKEN` in the CircleCI context `docs`. A release tag publishes it too, because the footer shows the latest release. `wrangler.jsonc` has the address. `public/_redirects` leads addresses that others link to, such as `/docs`, to the right page.
