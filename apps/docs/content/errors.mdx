@@ -4,7 +4,7 @@ The most common messages from Parade, and what to do about them.
 
 Press <Kbd>⌘K</Kbd> and type a few words from a message to find it. A `…` stands for a value from your program.
 
-## In a result
+## Action results
 
 You find these in `outcome.error`. With `parade.execute()`, the result is usually saved under the key. After you've fixed the cause of a `denied`, `rejected` or `failed`, send the request with a new key.
 
@@ -24,7 +24,7 @@ Pass `approve` to `createParade()`, and to `createSwarm()` if an agent runs the 
 
 `approve` said no. In a swarm, this can also mean that nobody answered in time, or that the input is no longer the one that the person saw.
 
-If the status is `unknown`, the action may have run before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#actions-that-need-approval), because the yes was for other input, or because the action didn't need approval the first time.
+If the status is `unknown`, the action may have run before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#approved-actions), because the yes was for other input, or because the action didn't need approval the first time.
 
 ### `approve() returned an invalid decision; expected { approved: boolean }.`
 
@@ -32,7 +32,7 @@ Return `{ approved: true }` or `{ approved: false }`. Only the `approve` of a sw
 
 ### `Execution was cancelled before it began.`
 
-Your signal aborted or `timeoutMs` ran out. This request ran nothing, but an earlier one with the same key may have. [Try the same key again](/cancel#what-you-get) before you choose a new one.
+Your signal aborted or `timeoutMs` ran out. This request ran nothing, but an earlier one with the same key may have. [Try the same key again](/cancel#results) before you choose a new one.
 
 ### `Idempotency key "…" was already used for a different request.`
 
@@ -48,11 +48,11 @@ The first request has no saved result yet. Send this one again later, with the s
 
 ### `An earlier attempt started this action and its outcome was lost. Check whether it happened.`
 
-A worker died during the action, the action ran out of time, or its result couldn't be saved. If `recover` is set, it found no answer in five tries. Look the action up at the provider. If `recover` isn't set, [set it](/crashes#tell-parade-what-to-do) to let Parade look the action up or repeat it next time.
+A worker died during the action, the action ran out of time, or its result couldn't be saved. If `recover` is set, it found no answer in five tries. Look the action up at the provider. If `recover` isn't set, [set it](/crashes#set-recover) to let Parade look the action up or repeat it next time.
 
 ### `The outcome of this action was not saved. …`
 
-The process that ran the action died, or your database couldn't be read for half a minute. [Find out what happened](/database#when-a-process-dies) before you try again.
+The process that ran the action died, or your database couldn't be read for half a minute. [Find out what happened](/database#crashed-processes) before you try again.
 
 ### `The action ran, but its result cannot be saved as JSON.`
 
@@ -62,19 +62,19 @@ The status is `unknown`, but the action did happen. Return plain data from `exec
 
 The action did happen, but an agent got `unknown` for it. Return plain data from `execute`.
 
-## When you call parade.execute()
+## Thrown by parade.execute()
 
 ### `Cannot fingerprint input: …`
 
-The input holds something that Parade can't compare, such as a `Map` or `NaN`. [Convert it in your schema](/keys#what-the-input-may-hold).
+The input holds something that Parade can't compare, such as a `Map` or `NaN`. [Convert it in your schema](/keys#supported-input).
 
 ### `Execution store failed to claim the operation.`
 
 Your database refused or didn't answer. `error.cause` has its error. Nothing ran. Send the request again with the same key.
 
-If that returns `unknown` after a wait, the request may have been saved although the answer got lost. [Settle it](/database#when-a-process-dies) by hand.
+If that returns `unknown` after a wait, the request may have been saved although the answer got lost. [Settle it](/database#crashed-processes) by hand.
 
-## When your program starts
+## Startup
 
 ### `… requires input to be a Standard Schema (missing "~standard" property).`
 
@@ -82,13 +82,13 @@ Pass a schema from Zod 3.24 or newer, Valibot 1 or newer, or ArkType 2 or newer.
 
 ### `ursulaStreams() bucket must be 4 to 64 lowercase letters, digits, - or _.`
 
-[Choose another name](/ursula#connect-to-it) for the bucket. Capital letters, dots and spaces aren't allowed.
+[Choose another name](/ursula#connect-your-swarm) for the bucket. Capital letters, dots and spaces aren't allowed.
 
 ### `createSwarm() agents must have different names.`
 
 If you're adding a new version of an agent, [give it a new name](/deploy#change-an-agents-steps).
 
-## When you start or approve a run
+## Runs and approvals
 
 ### `Run "…" was already started with a different request.`
 
@@ -102,7 +102,7 @@ The `runId` belongs to a run with another agent, input, user or budget. Choose a
 
 Pass `approvalId` on as it is. The idempotency key looks similar, but doesn't work here.
 
-## When a task fails
+## Failed tasks
 
 You find these in the outcome of the run, or in what `task.delegate()` returns.
 
@@ -120,7 +120,7 @@ Two steps ran at once, for example in `Promise.all`. Use `task.delegate()` to wo
 
 ### `Step … took longer than … ms.`
 
-The step failed three times, and ran out of time on the last try. Raise [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes), or make the step smaller.
+The step failed three times, and ran out of time on the last try. Raise [`stepTimeoutMs`](/run-workers#set-a-time-limit), or make the step smaller.
 
 ### `… workers went silent while running ….`
 
@@ -136,9 +136,9 @@ What you passed to `task.delegate()` doesn't fit the agent's schema, or you depl
 
 ### `The result of step "…" is not JSON: …`
 
-The step returned something like a `bigint`, or an object that contains itself. Return plain data.
+The step returned a value that JSON can't hold, such as a `bigint` or an object that contains itself. Return plain data.
 
-## From a worker
+## Worker errors
 
 These go to `onError`. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw the ones about Ursula too.
 

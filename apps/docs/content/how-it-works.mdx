@@ -29,7 +29,7 @@ A lead agent doesn't keep a worker busy while it waits for the others. Its task 
 
 Actions in a swarm take the path above, with a few differences. Their results are saved on the Ursula server and not in your database. Input that doesn't fit the schema gives the agent the status `failed` instead of an error. `approve` can [answer later](/ask-a-person#ask-from-a-swarm), and [`recover`](/crashes) decides what happens when Parade can't tell whether the action ran.
 
-## When something goes wrong
+## Failures
 
 | What happens                                 | What Parade does                                                                                                    |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |

@@ -45,7 +45,7 @@ Parade can't list your runs, so save each `runId` in your own database.
 
 Every action in the run is checked against `principalId`.
 
-`outcome` has the `status`, the `result` or the `error`, and two more fields. `spent` is how much of the budget is gone. `unknownActions` lists the keys of actions that [someone has to check](/crashes#find-the-actions-to-check). It can have entries even if the run succeeded.
+`outcome` has the `status`, the `result` or the `error`, and two more fields. `spent` is how much of the budget is gone. `unknownActions` lists the keys of actions that [someone has to check](/crashes#unknown-actions). It can have entries even if the run succeeded.
 
 ## Set a budget
 
@@ -65,19 +65,19 @@ A step that is tried again costs the same again. Saved steps cost nothing. Leave
 
 When a step costs more than what's left, its task fails. Other tasks go on while they can pay.
 
-## Do more at once
+## Set the concurrency
 
 `concurrency` is how many tasks a worker does at the same time. It's 10 unless you set it. An agent that waits for a model uses little of your server, so you can often raise it a lot. Watch your model provider's rate limit.
 
 Work that keeps the processor busy is different. A worker shows every few seconds that it's alive, and it can't while your code blocks the process. After 10 to 15 seconds, others take its tasks. Move such work to a [worker thread](https://nodejs.org/api/worker_threads.html), or raise `silentAfterMs` on every worker.
 
-## Limit how long a step takes
+## Set a time limit
 
 A step that takes longer than `stepTimeoutMs` counts as a failure, and the task starts again from its last saved step. The limit is 10 minutes unless you set it. It should be longer than the slowest answer from your model.
 
 For an action, the limit covers `authorize`, `approve` and `execute` together. If `approve` doesn't return until the person has answered, the limit ends the wait. Return [`pending`](/ask-a-person#ask-from-a-swarm) instead, which has no such limit.
 
-An action that ran out of time may still finish. What Parade does next is up to [`recover`](/crashes#tell-parade-what-to-do).
+An action that ran out of time may still finish. What Parade does next is up to [`recover`](/crashes#set-recover).
 
 ## Stop a worker
 

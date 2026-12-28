@@ -4,7 +4,7 @@ When a server dies, another worker continues its tasks from their last saved ste
 
 Its call may have gone through. Parade can't tell, because the process that would have saved the result is gone. It also can't tell when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
 
-## Tell Parade what to do
+## Set `recover`
 
 Set `recover` on each action that a swarm uses:
 
@@ -48,13 +48,13 @@ const sendInvoice = capability({
 
 `"repeat"` also stops after five tries. `parade.execute()` doesn't use `recover` at all, because your own code is there to handle the `unknown`.
 
-## Actions that need approval
+## Approved actions
 
 With `"repeat"`, Parade uses the yes that the action already got, and doesn't ask again. It makes no difference whether `approve` said yes at once or the answer came through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
 
 The yes only covers the input that was approved. If your schema returns something else after the crash, for example because you deployed a change, Parade doesn't repeat the action and the result is `unknown`.
 
-## Find the actions to check
+## Unknown actions
 
 An agent sees `unknown` as the result of `task.act()`, and can tell someone or go on. When the run ends, its outcome lists all of them:
 
