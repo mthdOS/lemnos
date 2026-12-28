@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { memoryStreams, ursulaStreams, type Streams } from "../src/index.ts";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { memoryStreams, postgresStreams, ursulaStreams, type Streams } from "../src/index.ts";
 import { writerOf } from "../src/streams/streams.ts";
+import { createDatabase, postgresUrl } from "./database.ts";
+
+const database = postgresUrl === undefined ? undefined : await createDatabase();
+afterAll(() => database?.drop());
 
 /** Set to a running Ursula server, for example http://127.0.0.1:4437. */
 declare const process: { env: Record<string, string | undefined> };
@@ -10,6 +14,9 @@ const implementations: [string, () => Streams][] = [["memoryStreams", memoryStre
 if (ursulaUrl !== undefined) {
   const bucket = `parade-test-${Date.now()}`;
   implementations.push(["ursulaStreams", () => ursulaStreams({ url: ursulaUrl, bucket })]);
+}
+if (database !== undefined) {
+  implementations.push(["postgresStreams", () => postgresStreams({ pool: database.pool })]);
 }
 
 const numbers = (from: number, count: number) =>
@@ -190,6 +197,105 @@ describe.runIf(ursulaUrl !== undefined)("requests to Ursula", () => {
     await write(numbers(8, 1), offset);
     await write(numbers(9, 1), offset);
     expect((await streams.read(stream)).events).toEqual(numbers(4, 6));
+  });
+});
+
+describe.runIf(database !== undefined)("queries to Postgres", () => {
+  type Rows = { readonly rows: readonly unknown[] };
+  /** Counts queries, and lets a test break some of them, before or after they are carried out. */
+  const open = (run = (send: () => Promise<Rows>, _count: number) => send()) => {
+    const sent: string[] = [];
+    const query = (text: string, values: (string | null)[]) => {
+      sent.push(text.includes("insert") ? "append" : "read");
+      return run(() => database!.pool.query(text, values), sent.length);
+    };
+    return { streams: postgresStreams({ pool: { query } }), sent, stream: crypto.randomUUID() };
+  };
+  const cut = () => Object.assign(new Error("Connection terminated"), { code: "EPIPE" });
+
+  it("sends one for each write while nobody else writes", async () => {
+    const { streams, sent, stream } = open();
+    const write = writerOf(streams, stream);
+    let offset: string | undefined;
+    for (let i = 0; i < 4; i += 1) ({ offset } = await write(numbers(i, 1), offset));
+    expect(sent).toEqual(["append", "append", "append", "append"]);
+  });
+
+  it("tries again when a query fails, also when it was carried out", async () => {
+    const { streams, sent, stream } = open(async (send, count) => {
+      if (count === 1) throw cut();
+      const answer = await send();
+      if (count === 2) throw cut();
+      return answer;
+    });
+    expect((await writerOf(streams, stream)(numbers(0, 1))).events).toEqual([{ n: 0 }, { n: 0 }]);
+    expect(sent).toEqual(["append", "append", "append", "read"]);
+  });
+
+  it("reports a mistake at once, to followers too", async () => {
+    const mistake = Object.assign(new Error("no such table"), { code: "42P01" });
+    const { streams, sent, stream } = open(() => Promise.reject(mistake));
+    await expect(streams.append(stream, numbers(0, 1))).rejects.toBe(mistake);
+    await expect(followUntil(streams, stream, 1)).rejects.toBe(mistake);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("goes on following after an outage", async () => {
+    const { streams, stream } = open((send, count) =>
+      count > 1 && count < 5 ? Promise.reject(cut()) : send(),
+    );
+    const seen = followUntil(streams, stream, 1);
+    await postgresStreams({ pool: database!.pool }).append(stream, numbers(0, 1));
+    expect(await seen).toEqual(numbers(0, 1));
+  });
+
+  it("looks for many streams with one query, and rests when nobody follows", async () => {
+    const { streams, sent } = open();
+    const names = Array.from({ length: 50 }, () => crypto.randomUUID());
+    const seen = names.map((name) => followUntil(streams, name, 1));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(sent.length).toBeLessThan(9);
+    const other = postgresStreams({ pool: database!.pool });
+    await Promise.all(names.map((name, n) => other.append(name, numbers(n, 1))));
+    expect((await Promise.all(seen)).flat()).toEqual(numbers(0, 50));
+    const count = sent.length;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sent).toHaveLength(count);
+  });
+
+  it("sees the first event of a stream that another process made again", async () => {
+    const { streams, stream } = open();
+    const other = postgresStreams({ pool: database!.pool });
+    await other.append(stream, numbers(0, 1));
+    const seen = followUntil(streams, stream, 2);
+    const { offset } = await streams.read(stream);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await database!.pool.query("delete from parade_streams where name = $1", [stream]);
+    await database!.pool.query("delete from parade_events where stream = $1", [stream]);
+    await other.append(stream, numbers(1, 1));
+    expect((await streams.read(stream, offset)).events).toEqual(numbers(1, 1));
+    expect(await seen).toEqual(numbers(0, 2));
+  });
+
+  it("goes on in a stream that was deleted and made again", async () => {
+    const { streams, stream } = open();
+    const write = writerOf(streams, stream);
+    let { offset } = await write(numbers(0, 1));
+    for (let i = 1; i < 4; i += 1) ({ offset } = await write(numbers(i, 1), offset));
+    const stop = new AbortController();
+    const seen: unknown[] = [];
+    const following = (async () => {
+      for await (const { events } of streams.follow(stream, stop.signal)) seen.push(...events);
+    })();
+    await vi.waitFor(() => expect(seen).toEqual(numbers(0, 4)));
+
+    await database!.pool.query("delete from parade_streams where name = $1", [stream]);
+    await database!.pool.query("delete from parade_events where stream = $1", [stream]);
+    await write(numbers(4, 1), offset);
+    expect((await streams.read(stream, offset)).events).toEqual(numbers(4, 1));
+    await vi.waitFor(() => expect(seen).toEqual(numbers(0, 5)));
+    stop.abort();
+    await following;
   });
 });
 

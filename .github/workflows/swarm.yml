@@ -7,10 +7,13 @@ on:
     paths: &paths
       - "packages/blood/swarm/**"
       - "packages/blood/ursula.blood"
+      - "packages/blood/postgres/**"
+      - "packages/ts/src/postgres.ts"
       - "packages/ts/src/streams/**"
       - "packages/ts/src/swarm/**"
       - "packages/ts/scripts/crash/**"
       - "packages/rs/**"
+      - "docs/api.md"
       - ".github/workflows/swarm.yml"
   push:
     branches:
@@ -30,8 +33,11 @@ jobs:
     timeout-minutes: 20
     env:
       PARADE_URSULA_URL: http://127.0.0.1:4437
+      PARADE_POSTGRES_URL: postgres://postgres:parade@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
+      - name: Start Postgres
+        run: docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=parade postgres:17-alpine
       - name: Start Ursula
         run: |
           docker run -d --name ursula -p 4437:4437 \
@@ -50,9 +56,13 @@ jobs:
         working-directory: packages/ts
       - run: cargo test --locked --test swarm
         working-directory: packages/rs
-      - run: cargo build --locked --example crash
+      - run: cargo build --locked --features postgres --example crash
         working-directory: packages/rs
       - run: >
           node scripts/crash/test.ts --url "$PARADE_URSULA_URL" --container ursula
+          --rust ../rs/target/debug/examples/crash --size 40
+        working-directory: packages/ts
+      - run: >
+          node scripts/crash/test.ts --url "$PARADE_POSTGRES_URL" --container postgres
           --rust ../rs/target/debug/examples/crash --size 40
         working-directory: packages/ts

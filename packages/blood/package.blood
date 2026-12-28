@@ -5,6 +5,6 @@ Package {
     ffi: Ffi { symbols: ["parade_*"] }
     batches: [
         Batch { name: "tests", marks: [.Test, .Leaf], include: ["tests"] }
-        Batch { name: "rules", include: ["*.blood", "swarm"], exclude: ["tests"] }
+        Batch { name: "rules", include: ["*.blood", "postgres", "swarm"], exclude: ["tests"] }
     ]
 }

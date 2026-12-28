@@ -221,6 +221,48 @@ test "an action that waits for a person is not an unknown one, until it starts a
     assert last.attempt.history.unknown_actions() == [0]
 }
 
+test "a new version with another input does not ask under the same id" {
+    for print in ["print", "changed"] {
+        let world = world()
+        let asking = freeze_in_action(mut world, .None)
+        let .AskPerson(approval) = asking.tell(mut world, .Approving)[0] else { assert false; return }
+        // The worker dies before it has saved the wait. The person was shown "print".
+        let next = join(mut world, "b", .Some("a"))
+        let _ = next.tell(mut world, send("first", .None))
+        let _ = next.tell(mut world, .Claiming(print.clone()))
+        let asks = next.tell(mut world, .Approving)
+        assert asks == [if print == "print" { Ask.AskPerson(approval.clone()) } else { Ask.Decided(false) }]
+    }
+}
+
+test "a copy of the first line does not make a waiting action look started" {
+    let world = world()
+    let approval = ask_person(mut world)
+    assert world.task[1] is .ActionStart { .. }
+    world.task.push(world.task[1].clone())
+    decide(mut world, approval, true, 5.0)
+    let next = join(mut world, "b", .None)
+    assert next.attempt.history.unknown_actions().is_empty()
+    assert next.tell(mut world, send("first", .None))[0] is .Execute { .. }
+}
+
+test "an answer that came before the wait was saved counts as it was given" {
+    for approved in [true, false] {
+        let world = world()
+        let player = freeze_in_action(mut world, .None)
+        let .AskPerson(approval) = player.tell(mut world, .Approving)[0] else { assert false; return }
+        decide(mut world, approval, approved, 5000.0)
+        let told = parade.run.approval(parade.run.Asked { approval_id: approval.clone(), lines: world.run.clone() }).approved
+        assert told == .Some(approved)
+        let _ = player.tell(mut world, .Pending(1000.0))
+        assert parade.run.approval(parade.run.Asked { approval_id: approval.clone(), lines: world.run.clone() }).approved == told
+        let next = join(mut world, "b", .None)
+        let _ = next.tell(mut world, send("first", .None))
+        let _ = next.tell(mut world, .Claiming("print"))
+        assert next.tell(mut world, .Approving) == [Ask.Decided(approved)]
+    }
+}
+
 /// Freezes a worker while it asks, or just after it got a yes, and lets another repeat the action.
 priv fn repeat_after_asking(print: str, approved: bool) -> Vec<Ask> {
     let world = world()
@@ -238,7 +280,9 @@ priv fn repeat_after_asking(print: str, approved: bool) -> Vec<Ask> {
 test "a yes that was given at once covers a repeat with the same input, and nothing else does" {
     assert repeat_after_asking("print", true) == [Ask.Decided(true)]
     assert repeat_after_asking("changed", true) == [Ask.Decided(false)]
-    assert repeat_after_asking("print", false) == [Ask.Decided(false)]
+    assert repeat_after_asking("changed", false) == [Ask.Decided(false)]
+    // Nobody has answered and nothing has started, so the person is asked again.
+    assert repeat_after_asking("print", false)[0] is .AskPerson(_)
 }
 
 test "a time limit while asking is not a person's no" {

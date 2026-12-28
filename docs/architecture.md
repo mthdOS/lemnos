@@ -3,7 +3,7 @@
 Parade is a TypeScript framework for running agent swarms, with a Rust version. It is a library that runs inside your process. It has two entry points, named here as in TypeScript:
 
 - `createParade()` runs one action. It needs no server.
-- `createSwarm()` runs agents in any number of processes. It keeps its state in streams on a server such as Ursula, and runs each action the same way as `createParade()`.
+- `createSwarm()` runs agents in any number of processes. It keeps its state in streams, in Postgres or on an Ursula server, and runs each action the same way as `createParade()`.
 
 ## One action
 
@@ -148,7 +148,8 @@ The hosts, in `packages/ts/src/` and `packages/rs/src/`:
 | `errors.ts`, `execution/` | `execute.rs`, `outcome.rs` | Calls the application's functions for one request, and its result |
 | `store/` | `store/`, `input.rs` | Outcomes in memory and in Postgres, and input fingerprints. In TypeScript also the store contract. |
 | `rules.ts` | `rules.rs` | Loads and calls the module |
-| `streams/` | `streams/` | Streams in memory and on Ursula |
+| `streams/` | `streams/` | Streams in memory, in Postgres and on Ursula |
+| `postgres.ts` | `postgres.rs` | Runs one query for the store and the streams, with a time limit |
 | `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |
 | `swarm/agent.ts` | `swarm/agent.rs` | An agent, and the `Task` it works through |
 | `swarm/worker.ts` | `swarm/worker.rs` | Does what the worker's rules ask |

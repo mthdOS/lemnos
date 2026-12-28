@@ -4,13 +4,15 @@ A worker takes tasks and does them. Start one in each process that should share 
 
 ```ts
 // swarm.ts
-import { createSwarm, ursulaStreams } from "@mthd/parade";
+import { createSwarm, postgresStreams } from "@mthd/parade";
 
 export const swarm = createSwarm({
-  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "support" }),
+  streams: postgresStreams({ pool }),
   agents: [lead, clerk],
 });
 ```
+
+`pool` is a connection pool for the database that has [the swarm's tables](/postgres). A swarm can also keep its state [on Ursula](/ursula).
 
 ```ts
 // worker.ts
@@ -87,7 +89,7 @@ An action that ran out of time may still finish, so [`recover`](/crashes#set-rec
 
 ## Log errors
 
-Parade calls `onError` when it has a problem with the Ursula server, or when it finds a run that this version of Parade [can't read](/deploy#update-parade). It doesn't call it for errors that your agents throw. A failed task has only the last of those errors in its outcome, so log inside the step to see every try:
+Parade calls `onError` when it has a problem with Postgres or Ursula, or when it finds a run that this version of Parade [can't read](/deploy#update-parade). It doesn't call it for errors that your agents throw. A failed task has only the last of those errors in its outcome, so log inside the step to see every try:
 
 ```ts
 const answer = await task.step("ask", async () => {

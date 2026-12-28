@@ -1,5 +1,5 @@
-//! Requests in a Postgres table, seen through the public API. The tests need a server, and are
-//! skipped without `PARADE_POSTGRES_URL`. `packages/blood/tests/postgres.blood` covers the rules.
+//! Requests and swarms in Postgres, seen through the public API. The tests need a server, and are
+//! skipped without `PARADE_POSTGRES_URL`. `packages/blood/tests/postgres` covers the rules.
 
 use std::{
     sync::{
@@ -9,14 +9,17 @@ use std::{
     time::Duration,
 };
 
-use parade::{ActionError, Capability, Outcome, Parade, Request, Status, Store};
+use parade::{
+    ActionError, Agent, Capability, Outcome, Parade, Request, RunRequest, Status, Store, Streams,
+    Swarm, Task, WorkerOptions,
+};
 use sqlx::{
     AssertSqlSafe, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use tokio::time::{sleep, timeout};
 
-/// A schema of its own, with the table from docs/api.md.
+/// A schema of its own, with the tables from docs/api.md.
 struct Database {
     pool: PgPool,
     schema: String,
@@ -30,11 +33,12 @@ impl Database {
         let options = options.options([("search_path", &schema)]);
         let pool = PgPoolOptions::new().max_connections(4).connect_with(options).await.unwrap();
         let docs = include_str!("../../../docs/api.md");
-        let table = &docs[docs.find("create table parade_executions").unwrap()..];
-        let table = &table[..=table.find(';').unwrap()];
         let database = Self { pool, schema };
         database.run(&format!("create schema {}", database.schema)).await;
-        database.run(table).await;
+        for table in docs.split("create table parade_").skip(1) {
+            let table = &table[..=table.find(';').unwrap()];
+            database.run(&format!("create table parade_{table}")).await;
+        }
         Some(database)
     }
 
@@ -187,6 +191,34 @@ async fn nothing_runs_when_the_claim_cannot_be_saved() {
     database.drop().await;
 }
 
+/// A trigger makes the first claim wait, and by then its connection is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_survives_a_lost_connection() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    database
+        .run(
+            "create function hold() returns trigger language plpgsql as
+               $$ begin perform pg_sleep(0.5); return new; end $$;
+             create trigger hold before insert on parade_executions
+               for each row execute function hold()",
+        )
+        .await;
+    let (parade, action) = (database.parade(), refund(&runs, 0));
+    let running = tokio::spawn(async move { parade.execute(&action, request("k", 4)).await });
+    sleep(Duration::from_millis(250)).await;
+    database
+        .run(
+            "select pg_terminate_backend(pid) from pg_stat_activity
+             where query like '%insert into parade_executions%' and wait_event = 'PgSleep'
+               and pid <> pg_backend_pid()",
+        )
+        .await;
+    assert_eq!(running.await.unwrap().unwrap().result.unwrap(), "re_4");
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outcome_survives_a_short_outage() {
     let Some(database) = Database::create().await else { return };
@@ -203,5 +235,57 @@ async fn an_outcome_survives_a_short_outage() {
     let repeat = database.parade().execute(&refund(&runs, 0), request("k", 4)).await.unwrap();
     assert_eq!(repeat.result.unwrap(), "re_4");
     assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workers_share_a_run() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let refund = refund(&runs, 5);
+    let clerk = Agent::new("clerk", move |amount: u64, task: Task| {
+        let refund = refund.clone();
+        async move { Ok(task.act(&refund, amount).await?.result?) }
+    });
+    let clerks = clerk.clone();
+    let lead = Agent::new("lead", move |size: u64, task: Task| {
+        let clerk = clerks.clone();
+        async move {
+            let drafts = task.delegate(&clerk, (0..size).map(|n| n * 2)).await?;
+            Ok(drafts.into_iter().filter(Result::is_ok).count())
+        }
+    });
+    // Each has streams of its own, like another process.
+    let swarms = [(); 3].map(|()| {
+        let streams = Streams::postgres(database.pool.clone());
+        Swarm::builder(streams).agent(&lead).agent(&clerk).build().unwrap()
+    });
+    let options = || WorkerOptions { concurrency: 5, ..WorkerOptions::default() };
+    let workers = [swarms[0].work(options()).unwrap(), swarms[1].work(options()).unwrap()];
+
+    let request =
+        RunRequest { run_id: "run".into(), input: 40, principal_id: "ana".into(), budget: 1_000.0 };
+    let run = swarms[2].start(&lead, request).await.unwrap();
+    let outcome = timeout(Duration::from_secs(20), run.outcome()).await.unwrap().unwrap();
+    assert_eq!(outcome.result.unwrap(), 40);
+    assert_eq!(runs.load(SeqCst), 40);
+    for worker in workers {
+        timeout(Duration::from_secs(5), worker.stop()).await.unwrap();
+    }
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn a_missing_table_is_reported_at_once() {
+    let Some(database) = Database::create().await else { return };
+    database.run("drop table parade_events").await;
+    let agent = Agent::new("clerk", |_: u64, _| async { Ok(1) });
+    let streams = Streams::postgres(database.pool.clone());
+    let swarm = Swarm::builder(streams).agent(&agent).build().unwrap();
+    let request =
+        RunRequest { run_id: "run".into(), input: 1, principal_id: "ana".into(), budget: 10.0 };
+    let started = timeout(Duration::from_secs(5), swarm.start(&agent, request)).await.unwrap();
+    let error = started.err().expect("the run did not start").to_string();
+    assert!(error.contains("parade_events"), "{error}");
     database.drop().await;
 }

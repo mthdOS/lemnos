@@ -12,17 +12,20 @@ import { anyObject, machineOn, pause } from "./fixtures.ts";
 type Refund = { amount: number };
 
 /** A swarm whose only action needs approval, and everything it did. */
-function refunds(approve?: SwarmApproveHandler, streams: Streams = memoryStreams()) {
+function refunds(
+  approve?: SwarmApproveHandler,
+  streams: Streams = memoryStreams(),
+  canRepeat = true,
+) {
   const authorize = vi.fn(() => true);
   const execute = vi.fn(({ amount }: Refund) => ({ refunded: amount }));
-  const recover = "repeat";
   const refund = capability({
     name: "payments.refund",
     input: anyObject<Refund>(),
     authorize,
     approval: () => true,
     execute,
-    recover,
+    ...(canRepeat ? { recover: "repeat" as const } : {}),
   });
   const clerk = agent({
     name: "clerk",
@@ -158,6 +161,106 @@ describe("approval in a swarm", () => {
     const worker = swarm.work({ silentAfterMs: 200 });
     await vi.waitFor(() => expect(ids).toHaveLength(2), 5_000);
     expect(ids[1]).toBe(ids[0]);
+    await swarm.decide({ approvalId: ids[0]!, approved: true });
+    expect(await run.outcome(soon())).toMatchObject({ result: "succeeded", unknownActions: [] });
+    expect(execute).toHaveBeenCalledTimes(1);
+    await worker.stop();
+  });
+
+  it("does not use a yes for an input that a new version of the schema made", async () => {
+    const streams = memoryStreams();
+    const machine = machineOn(streams);
+    const { approve, ids } = pendingApprover();
+    const execute = vi.fn();
+    const version = (factor: number, on: Streams, ask: SwarmApproveHandler) => {
+      const refund = capability({
+        name: "payments.refund",
+        input: {
+          "~standard": {
+            version: 1 as const,
+            vendor: "test",
+            validate: (value: unknown) => ({
+              value: { amount: (value as Refund).amount * factor },
+            }),
+            types: undefined as unknown as { input: Refund; output: Refund },
+          },
+        },
+        authorize: () => true,
+        approval: () => true,
+        execute,
+      });
+      const clerk = agent({
+        name: "clerk",
+        input: anyObject<Refund>(),
+        run: async (input, task) => (await task.act(refund, input)).status,
+      });
+      return { clerk, swarm: createSwarm({ streams: on, agents: [clerk], approve: ask }) };
+    };
+    const old = version(1, machine.streams, ({ approvalId }) => {
+      ids.push(approvalId);
+      machine.kill();
+      return { pending: true };
+    });
+    old.swarm.work({ silentAfterMs: 200 });
+    const { clerk, swarm } = version(100, streams, approve);
+    const request = { runId: "run", input: { amount: 5 }, principalId: "ana", budget: 5 };
+    const run = await swarm.start(clerk, request);
+    await vi.waitFor(() => expect(ids).toHaveLength(1));
+    const worker = swarm.work({ silentAfterMs: 200 });
+    expect(await run.outcome(soon())).toMatchObject({ result: "rejected", unknownActions: [] });
+    expect(ids).toHaveLength(1);
+    expect(execute).not.toHaveBeenCalled();
+    await worker.stop();
+  });
+
+  it.each([true, false])("keeps an answer of %s that came before the wait", async (approved) => {
+    const streams = memoryStreams();
+    const { approve, ids } = pendingApprover(50);
+    let save = () => {};
+    const slow: Streams = {
+      append: async (stream, events) => {
+        if ((events[0] as { type: string }).type === "wait") {
+          await new Promise<void>((resolve) => (save = resolve));
+        }
+        await streams.append(stream, events);
+      },
+      read: streams.read,
+      follow: streams.follow,
+    };
+    const { swarm, start, execute } = refunds(approve, slow);
+    const worker = swarm.work();
+    const run = await start();
+    await vi.waitFor(() => expect(ids).toHaveLength(1));
+    const [approvalId] = ids as [string];
+    await pause(100);
+    expect(await swarm.decide({ approvalId, approved })).toEqual({ approved });
+    save();
+    const result = approved ? "succeeded" : "rejected";
+    expect(await run.outcome(soon())).toMatchObject({ result });
+    expect(await swarm.decide({ approvalId, approved: !approved })).toEqual({ approved });
+    expect(execute).toHaveBeenCalledTimes(approved ? 1 : 0);
+    await worker.stop();
+  });
+
+  it("runs after a yes when the line that started the action is saved twice", async () => {
+    const streams = memoryStreams();
+    const { approve, ids } = pendingApprover();
+    let copy: (() => Promise<void>) | undefined;
+    const twice: Streams = {
+      append: async (stream, events) => {
+        await streams.append(stream, events);
+        if ((events[0] as { type: string }).type === "action-start") {
+          copy ??= () => streams.append(stream, events);
+        }
+      },
+      read: streams.read,
+      follow: streams.follow,
+    };
+    const { swarm, start, execute } = refunds(approve, twice, false);
+    const worker = swarm.work();
+    const run = await start();
+    await vi.waitFor(() => expect(ids).toHaveLength(1));
+    await copy!();
     await swarm.decide({ approvalId: ids[0]!, approved: true });
     expect(await run.outcome(soon())).toMatchObject({ result: "succeeded", unknownActions: [] });
     expect(execute).toHaveBeenCalledTimes(1);

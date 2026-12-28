@@ -6,29 +6,30 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgPool, Row as _};
 use tokio::{
     sync::watch,
     task::JoinHandle,
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep},
 };
 
 use super::{Claim, Saved};
 use crate::{
     Error, Evidence, Outcome, Status, Stopped,
     outcome::Ending,
+    postgres::{code, millis, optional, query},
     rules::{Kind, Machine, lock},
 };
 
-/// The events and replies of `packages/blood/postgres.blood`.
+/// The events and replies of `packages/blood/postgres/store.blood`.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Event<'a> {
-    Claim { evidence: &'a Evidence },
+    Claim { evidence: &'a Evidence, now: f64 },
     Record { execution_id: &'a str, status: Ending, now: f64 },
     Stay { running: Vec<String> },
     Answered { rows: Vec<Row>, now: f64 },
-    Failed { now: f64 },
+    Failed { code: Option<String>, now: f64 },
     Woke,
 }
 
@@ -83,7 +84,8 @@ impl PostgresStore {
 
     pub(super) async fn claim(&self, mut evidence: Evidence) -> Result<Claim, Error> {
         evidence.execution_id = uuid::Uuid::new_v4().to_string();
-        let mut exchange = Exchange::new(&self.pool, &Event::Claim { evidence: &evidence }, None)?;
+        let event = Event::Claim { evidence: &evidence, now: 0.0 };
+        let mut exchange = Exchange::new(&self.pool, &event, None)?;
         match exchange.next().await? {
             Ask::Claimed { execution_id, stay_every_ms } => {
                 self.begin(execution_id.clone(), millis(stay_every_ms));
@@ -182,7 +184,7 @@ struct Exchange {
 
 impl Exchange {
     fn new(pool: &PgPool, event: &Event<'_>, value: Option<String>) -> Result<Self, Error> {
-        let mut rules = Machine::new(Kind::Postgres)?;
+        let mut rules = Machine::new(Kind::Store)?;
         let asks = rules.step(event)?;
         let (pool, started) = (pool.clone(), Instant::now());
         Ok(Self { pool, rules, asks, started, value, found: None, problem: None })
@@ -198,8 +200,9 @@ impl Exchange {
                     match answer {
                         Ok(rows) => Event::Answered { rows, now },
                         Err(error) => {
+                            let code = code(&error);
                             self.problem = Some(error);
-                            Event::Failed { now }
+                            Event::Failed { code, now }
                         }
                     }
                 }
@@ -222,18 +225,11 @@ impl Exchange {
         has_value: bool,
         limit_ms: f64,
     ) -> Result<Vec<Row>, Error> {
-        // The text comes from the rules, and everything that callers send is in the values.
-        let mut query = sqlx::query(AssertSqlSafe(text));
-        for value in values {
-            query = query.bind(value);
-        }
+        let mut values: Vec<_> = values.into_iter().map(Some).collect();
         if has_value {
-            query = query.bind(self.value.clone());
+            values.push(self.value.clone());
         }
-        let rows =
-            timeout(millis(limit_ms), query.fetch_all(&self.pool)).await.map_err(|_| {
-                format!("Postgres did not answer within {} seconds.", limit_ms / 1000.0)
-            })??;
+        let rows = query(&self.pool, text, values, limit_ms).await?;
         self.found = rows.first().and_then(|row| optional(row, "value"));
         rows.iter()
             .map(|row| {
@@ -262,14 +258,6 @@ impl Exchange {
     }
 }
 
-/// `None` also when the query does not return this column.
-fn optional<'r, Column>(row: &'r PgRow, name: &str) -> Option<Column>
-where
-    Column: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
-{
-    row.try_get(name).ok()
-}
-
 fn load(status: Ending, value: Option<&str>) -> serde_json::Result<Result<Value, Stopped>> {
     Ok(match status {
         // TypeScript saves nothing for a function that returns nothing.
@@ -281,8 +269,4 @@ fn load(status: Ending, value: Option<&str>) -> serde_json::Result<Result<Value,
             Err(Stopped { status, message })
         }
     })
-}
-
-fn millis(ms: f64) -> Duration {
-    Duration::from_secs_f64(ms / 1000.0)
 }

@@ -1,6 +1,6 @@
 # Test your app
 
-You can test actions and swarms in one process, without a database or an Ursula server.
+You can test actions and swarms in one process, without a database.
 
 ## Test an action
 
@@ -89,12 +89,12 @@ After a run, `reads` is 1 and `writes` is 2. To test an agent of your own, make 
 
 ## Test a crash
 
-Before you go live, break a swarm on purpose. Use a real Ursula server, and your providers in test mode:
+Before you go live, break a swarm on purpose. Use a real database or Ursula server, and your providers in test mode:
 
 | Do this                                                                        | You should see                                                                                  |
 | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | Kill a worker with `kill -9` during a step                                     | After 10 to 15 seconds, another worker does that step again.                                    |
 | Kill a worker during an action                                                 | One refund at the provider, or an `unknown`. If you see two, the key didn't reach the provider. |
 | Kill every worker, and start one an hour later                                 | The runs continue.                                                                              |
-| Restart the Ursula server                                                      | The runs continue. If they're gone, [`path` isn't set](/ursula#start-a-server).                 |
+| Restart Postgres or Ursula                                                     | The runs continue. If they're gone from Ursula, [`path` isn't set](/ursula#start-a-server).     |
 | Freeze a worker for a minute with `kill -STOP`, then wake it with `kill -CONT` | Others have taken its tasks, and it doesn't finish them a second time.                          |
