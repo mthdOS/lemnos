@@ -10,3 +10,6 @@ coverage/
 
 # chunk local pool state
 .chunk/*-pool.json
+
+# Pi agent session logs
+.pi/
