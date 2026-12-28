@@ -1,4 +1,4 @@
-# claude/docs-site-rebuild-b1baf5
+# docs/site-rebuild
 
 State: REVIEW
 Base SHA: `41f51cf` (`main`)
