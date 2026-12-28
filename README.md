@@ -1,22 +1,20 @@
 # Parade
 
-**A framework for running agent swarms.**
+**A TypeScript framework for running agent swarms.**
 
-Split a job between many agents, on one server or several. If a server crashes, another one carries on from the last saved step. Agents can only take the actions you allow, and Parade never repeats one by accident.
+An agent is a function you write that uses a language model to do a task. A swarm is many agents working on one job. A lead agent splits the job into tasks, and the others work on them at the same time, on one server or many.
 
-- **Swarms:** one agent hands out tasks to others, and a budget limits the whole job.
-- **Crash recovery:** every finished step is saved.
-- **Permissions:** you decide who may take each action.
-- **Approvals:** an agent can wait days for a person to say yes, without holding up other work.
-- **No repeats:** the same request runs once, however often it is sent.
+Parade hands out the tasks and saves the result of every step, such as a call to the model. If a server crashes, another one continues from the last saved step.
 
-Parade is a TypeScript library. It works with any language model and any agent code, because you write the agents as normal functions.
+You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade doesn't call again. It marks the call as `unknown`, so that someone can check.
 
 ## What you can build
 
-- A support team of agents that refunds small amounts by itself and asks a manager about large ones
-- A code migration where each agent changes one file, and nothing is lost when a server restarts
-- A single assistant that can cancel a booking, but only for the customer it is talking to
+- **Customer support, with one agent per ticket.** Small refunds go out right away, and large ones wait for a manager.
+- **A code migration, with one agent per file.** A restart halfway through loses none of the finished files.
+- **Research, with one agent per source.** The lead agent turns their notes into one report.
+
+You choose the language model and call it yourself. Parade doesn't include one, and it has no hosted service.
 
 ## Try it
 
@@ -30,7 +28,7 @@ npm install @mthd/parade zod
 
 ### 1. Make an action safe
 
-Save this as `refund.mjs`. It uses a pretend refund, so no money moves.
+An action is one of your functions, plus the rules for calling it. This one is a pretend refund, so no money moves. You can use this part on its own, without a swarm. Save it as `refund.mjs`:
 
 ```js
 import { capability, createParade, memoryStore } from "@mthd/parade";
