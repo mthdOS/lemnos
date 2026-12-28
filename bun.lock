@@ -7,7 +7,7 @@
     },
     "packages/ts": {
       "name": "@mthd/parade",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "devDependencies": {
         "@arethetypeswrong/cli": "^0.18.2",
         "@types/pg": "^8.23.1",
