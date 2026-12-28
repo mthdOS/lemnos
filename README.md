@@ -1,141 +1,195 @@
 # Parade
 
-Parade runs application actions, like refunding a payment or cancelling a booking, when an agent, automation, or API caller asks for them.
+**Parade lets AI agents do real things in your app, like refunding a payment, without doing them twice or without permission.**
 
-It checks the input, checks that the caller is allowed, asks for approval when needed, runs your function at most once per request, and tells you what happened. It can also run many agents at once across several machines, and carry on when one of them fails.
+It is a TypeScript library that sits between the agent and your code:
 
-It is a TypeScript library with no dependencies. It runs inside your app, and needs a server only to share work between machines.
+```text
+agent asks for a refund  →  Parade checks the request  →  your refund function runs
+```
 
-## Install
+## Why you need it
+
+Say you give an AI support agent your `refundPayment()` function. Sooner or later:
+
+- the agent asks for the same refund twice
+- it refunds $5,000 when someone should have looked at it first
+- it acts for a user who isn't allowed to do that
+- the server crashes halfway, and nobody knows whether the money was sent
+
+Parade handles these cases in one place, so you don't write the same checks for every function.
+
+## What you can build
+
+- A support agent that refunds small amounts by itself and asks a manager about large ones
+- A booking assistant that can cancel a trip, but only for the customer it is talking to
+- A job where hundreds of agents each work through one document, and carry on after a server crashes
+
+You bring the AI model and your own functions. Parade doesn't call a model, write prompts, or host anything for you.
+
+## Try it
+
+> **Not on npm yet.** The install command below works once the first version is published.
+
+You need Node.js 22 or newer.
 
 ```bash
 npm install @mthd/parade zod
 ```
 
-Input validation works with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType.
+Save this as `refund.mjs`. It uses a pretend refund, so no money moves.
 
-## Usage
-
-```ts
+```js
 import { capability, createParade, memoryStore } from "@mthd/parade";
 import { z } from "zod";
 
+// 1. Describe the action and its rules.
 const refundPayment = capability({
   name: "payments.refund",
-  input: z.object({
-    paymentId: z.string().min(1),
-    amount: z.number().positive(),
-  }),
-  authorize: ({ principalId }) => principalId.startsWith("user_"),
-  execute: async ({ paymentId, amount }, context) => {
-    // Call your payment provider here.
-    return { refundId: `refund:${context.idempotencyKey}`, amount };
+  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
+
+  // Who may do this?
+  authorize: ({ principalId }) => principalId.startsWith("support_"),
+
+  // When does a person have to say yes first?
+  approval: ({ input }) => input.amount > 100,
+
+  // The real work. Call your payment provider here.
+  execute: async ({ paymentId, amount }) => {
+    console.log(`  (sending back $${amount})`);
+    return { refundId: `refund_${paymentId}` };
   },
 });
 
-const parade = createParade({ store: memoryStore() });
-
-const outcome = await parade.execute(refundPayment, {
-  input: { paymentId: "pay_123", amount: 50 },
-  principalId: "user_123",
-  idempotencyKey: "refund_pay_123_v1",
+// 2. Set up Parade.
+const parade = createParade({
+  store: memoryStore(),
+  approve: async () => ({ approved: false }), // Ask a person here. This one always says no.
 });
 
-if (outcome.status === "succeeded") {
-  console.log(outcome.result.refundId);
+// 3. Send it requests, as an agent would.
+async function refund(principalId, idempotencyKey, input) {
+  const outcome = await parade.execute(refundPayment, { principalId, idempotencyKey, input });
+  console.log(`${idempotencyKey}: ${outcome.status}`);
 }
+
+await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 });
+await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 }); // the same request again
+await refund("support_ana", "request-2", { paymentId: "pay_2", amount: 5000 }); // too large
+await refund("visitor_bob", "request-3", { paymentId: "pay_3", amount: 50 }); // not allowed
 ```
 
-`memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, pass a store that saves to a database (see [Stores](https://parade.method.computer/docs/concepts/stores)).
+Run it with `node refund.mjs`:
+
+```text
+  (sending back $50)
+request-1: succeeded
+request-1: succeeded
+request-2: rejected
+request-3: denied
+```
+
+There were four requests, but the refund ran once. The repeated request got the first answer back.
+
+Two names to know:
+
+- **`principalId`** is who the request is for. Take it from your own login, never from the agent.
+- **`idempotencyKey`** is how Parade knows that two requests are the same one. Build it from what is being done, such as `refund-order-123`. Don't let the agent make it up: with a new key each time, a repeat looks like a new request.
+
+## What you get back
+
+| Status | What happened | What to do |
+| --- | --- | --- |
+| `succeeded` | Your function ran. | Use `outcome.result`. |
+| `denied` | `authorize` said no. Nothing ran. | Tell the caller. |
+| `rejected` | It needed approval and didn't get it. Nothing ran. | Tell the caller. |
+| `cancelled` | It was cancelled before it started. Nothing ran. | To try again, use a new key. |
+| `failed` | It is certain that this request did not go through. | Read `outcome.error`. |
+| `unknown` | It started, but may or may not have finished. | **Check first.** Only then try again, with a new key. |
+
+If your function throws an error, you get `unknown`, because the money may already have left. If you are sure that nothing happened, throw `knownFailure(error)` and you get `failed`.
+
+If the input has the wrong shape, `execute()` throws an `InvalidInputError` and nothing runs.
 
 ## Run many agents
 
-`createSwarm()` runs agents in any number of processes. Each finished step is saved, so if a process dies, another one carries on from there.
+A **swarm** spreads work over many agents, on one server or several. Every finished step is saved. If a server dies, another one carries on from the last saved step.
 
-```ts
+Add this to the end of `refund.mjs`:
+
+```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
-import { z } from "zod";
 
-const reader = agent({
-  name: "reader",
-  input: z.object({ file: z.string() }),
-  run: ({ file }, task) => task.step("summarize", () => summarize(file)),
-});
+// Handles one support ticket.
+const clerk = agent({
+  name: "clerk",
+  input: z.object({ paymentId: z.string(), message: z.string() }),
+  run: async ({ paymentId, message }, task) => {
+    // step() saves its result. Do anything that can vary, like calling your AI model, inside one.
+    const amount = await task.step("decide", () => (message.includes("broken") ? 20 : 0));
+    if (amount === 0) return "no refund";
 
-const lead = agent({
-  name: "lead",
-  input: z.object({ files: z.array(z.string()) }),
-  run: async ({ files }, task) => {
-    const notes = await task.delegate(reader, files.map((file) => ({ file })));
-    return await task.step("combine", () => combine(notes));
+    // act() runs an action with all of its rules.
+    const outcome = await task.act(refundPayment, { paymentId, amount });
+    return outcome.status;
   },
 });
 
-const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, reader] });
-swarm.work({ concurrency: 20 });
+// Gives each ticket to its own clerk.
+const lead = agent({
+  name: "lead",
+  input: z.object({ tickets: z.array(z.object({ paymentId: z.string(), message: z.string() })) }),
+  run: ({ tickets }, task) => task.delegate(clerk, tickets),
+});
+
+const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, clerk] });
+const worker = swarm.work({ concurrency: 20 }); // up to 20 tasks at once
 
 const run = await swarm.start(lead, {
-  runId: "review-42",
-  input: { files: ["a.md", "b.md"] },
-  principalId: "user_123",
-  budget: 100, // at most 100 steps for the whole run
+  runId: "tickets-monday",
+  principalId: "support_bot",
+  budget: 100, // stop after 100 steps, so a run can't go on forever
+  input: {
+    tickets: [
+      { paymentId: "pay_8", message: "It arrived broken" },
+      { paymentId: "pay_9", message: "Thanks, all good!" },
+    ],
+  },
 });
-const outcome = await run.outcome();
+
+const { result } = await run.outcome();
+console.log(result.map((ticket) => ticket.result));
+await worker.stop();
 ```
 
-`summarize` and `combine` stand for your own model calls. To share work between processes, replace `memoryStreams()` with `ursulaStreams()`, which needs an [Ursula](https://github.com/tonbo-io/ursula) server.
+It adds two lines to the output:
 
-Agents run actions with `task.act(refundPayment, input)`. If a process dies during an action, Parade does not repeat it unless the capability's `recover` says that this is safe.
-
-## Results
-
-`parade.execute()` resolves with a `status`:
-
-| Status      | Meaning                                                                                       |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| `succeeded` | The action ran and returned a result.                                                         |
-| `denied`    | `authorize` did not return `true`, or threw. The action did not run.                             |
-| `rejected`  | Approval was required and not given. The action did not run.                                  |
-| `failed`    | The request failed because a key was reused with different input, or you threw `knownFailure()`. |
-| `cancelled` | The request was cancelled before the action started.                                          |
-| `unknown`   | The action started, but Parade cannot tell whether it finished. Check before you retry.        |
-
-Input that fails validation rejects `execute()` with an `InvalidInputError` instead.
-
-## Retries
-
-Calling `execute()` again with the same capability, `principalId`, `idempotencyKey`, and input returns the saved result without running the action again. Reusing the key with different input returns `failed`.
-
-## When the action throws
-
-If your function throws after it starts, Parade returns `unknown`, because the side effect may already have happened. If you know that nothing happened, throw `knownFailure(cause)` and Parade returns `failed`.
-
-```ts
-import { knownFailure } from "@mthd/parade";
-
-try {
-  return await provider.refund(input, {
-    idempotencyKey: context.idempotencyKey,
-    signal: context.signal,
-  });
-} catch (cause) {
-  if (providerRejectedBeforeCommit(cause)) throw knownFailure(cause);
-  throw cause;
-}
+```text
+  (sending back $20)
+[ 'succeeded', 'no refund' ]
 ```
 
-Pass `context.idempotencyKey` to your provider when it supports one, so a retry cannot charge or refund twice.
+A swarm can also wait days for a person's approval without holding up other work. See [approval in a swarm](https://github.com/mthdOS/parade/blob/main/docs/api.md#approval-in-a-swarm).
 
-## Documentation
+## Before you go live
 
-- [Getting started](https://parade.method.computer/docs/getting-started)
-- [Capabilities](https://parade.method.computer/docs/concepts/capability)
-- [Outcomes](https://parade.method.computer/docs/concepts/outcomes)
-- [Stores](https://parade.method.computer/docs/concepts/stores)
-- [API reference](https://parade.method.computer/docs/reference/api)
+The examples keep everything in memory, so **a restart forgets every request, and a repeated one would run again**. Change these first:
 
-To work on Parade itself, see [development](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md).
+1. **Save requests in your database.** Replace `memoryStore()` with a store you write. It has two functions, `claim` and `record`. Parade doesn't include a database store yet. See [execution store](https://github.com/mthdOS/parade/blob/main/docs/api.md#execution-store).
+2. **Save swarms on a server.** Replace `memoryStreams()` with `ursulaStreams({ url, bucket })`. It needs an [Ursula](https://github.com/tonbo-io/ursula) server that is set to keep its data on disk, which is not its default, and that only your own servers can reach. See [streams](https://github.com/mthdOS/parade/blob/main/docs/api.md#streams).
+3. **Pass the key on.** Give `context.idempotencyKey`, from the second argument of your `execute` function, to your payment or email provider if it accepts one. Then the provider also ignores repeats.
+4. **Ask a real person.** Connect `approve` to your chat or admin page. Give it to `createSwarm()` too, or swarms reject every action that needs approval.
+5. **Handle `unknown`.** Decide who checks these, and how. In a swarm, also set [`recover`](https://github.com/mthdOS/parade/blob/main/docs/api.md#recovery-of-an-action) on each action, so that it can be checked or repeated after a crash.
+
+You only need steps 1 or 2 for the part you use: `createParade()` uses the store, and swarms use the server.
+
+## Learn more
+
+- [API reference](https://github.com/mthdOS/parade/blob/main/docs/api.md): every function and option
+- [What Parade does and doesn't do](https://github.com/mthdOS/parade/blob/main/docs/product.md)
+- [Rust version](https://github.com/mthdOS/parade/blob/main/docs/api.md#rust): follows the same rules and can share a swarm with TypeScript, not published yet
+- [Working on Parade itself](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md)
 
 ## License
 
-[FSL-1.1-ALv2](https://github.com/mthdOS/parade/blob/main/LICENSE)
+[FSL-1.1-ALv2](https://github.com/mthdOS/parade/blob/main/LICENSE). You can use Parade in your own products, including commercial ones, but not to build a competing product. Each version becomes Apache 2.0 two years after its release.
