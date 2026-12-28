@@ -1,0 +1,211 @@
+/// Keeps the requests of single actions in a Postgres table, which all of a service's processes share.
+///
+/// A host runs the queries, and keeps the results of actions: they never pass through here. This
+/// says which query comes next, when to try again, and what a row means. docs/api.md has the SQL
+/// that creates the table.
+namespace parade.postgres
+
+/// A dropped connection can leave a query without any answer.
+const QUERY_MS: f64 = 10000.0
+/// How often a process says that it still runs its actions. The queries give it 30 seconds.
+const STAY_EVERY_MS: f64 = 10000.0
+/// How long to go on trying when the database fails and an outcome is at stake.
+const PATIENCE_MS: f64 = 30000.0
+/// The pause before the first look or try again. It doubles each time.
+const PAUSE_MS: f64 = 50.0
+const MAX_PAUSE_MS: f64 = 1000.0
+
+const CLAIM: str = """
+    insert into parade_executions
+      (execution_id, capability, principal_id, idempotency_key, input_hash, alive_until)
+    values ($1, $2, $3, $4, $5, now() + interval '30 seconds')
+    on conflict (capability, principal_id, idempotency_key) do nothing
+    returning execution_id
+    """
+
+const FIND: str = """
+    select execution_id, input_hash, status, value,
+      status is null and alive_until < now() as is_silent
+    from parade_executions
+    where capability = $1 and principal_id = $2 and idempotency_key = $3
+    """
+
+/// Saving the same outcome again is fine, because the reply to the first try can get lost.
+const RECORD: str = """
+    update parade_executions set status = $2, value = $3::text
+    where execution_id = $1
+      and (status is null or (status = $2 and value is not distinct from $3::text))
+    returning execution_id
+    """
+
+/// The ids travel as one JSON text, because drivers disagree on how to send a list.
+const STAY: str = """
+    update parade_executions set alive_until = now() + interval '30 seconds'
+    where status is null
+      and execution_id in (select id::uuid from json_array_elements_text($1::text::json) as id)
+    """
+
+/// Times are in milliseconds, from a clock that never jumps.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Event {
+    /// `evidence` carries the id that this request gets if it is the first.
+    Claim { evidence: parade.claims.Evidence }
+    Record { execution_id: str, status: str, now: f64 }
+    /// The actions that this process is running.
+    Stay { running: Vec<str> }
+    Answered { rows: Vec<Row>, now: f64 }
+    Failed { now: f64 }
+    Woke
+}
+
+/// What a query returned. The host keeps the `value` column, and only `FIND` returns more than the id.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Row {
+    pub execution_id: str
+    pub input_hash: Option<str>
+    pub status: Option<str>
+    pub is_silent: Option<bool>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Ask {
+    /// `hasValue` when the result or error to save goes along as the last value.
+    Query { text: str, values: Vec<str>, has_value: bool, limit_ms: f64 }
+    Sleep { ms: f64 }
+    /// The request is new. While its action runs, the host sends `Stay` this often.
+    Claimed { execution_id: str, stay_every_ms: f64 }
+    /// The request came before, and what follows waits for its outcome. One wait is enough for all
+    /// the callers of a process.
+    Existing { execution_id: str }
+    Conflict { execution_id: str }
+    /// The outcome is in the last row.
+    Settled { status: str }
+    /// The outcome is `unknown`, for this reason.
+    Lost { message: str }
+    Done
+    Fail { message: str }
+    /// Fails with the error of the last query.
+    GiveUp
+}
+
+@derive(Copy, std.Eq)
+enum Phase { Claiming, Finding, Waiting, Recording, Staying }
+
+pub struct Exchange {
+    phase: Phase
+    /// The query to run next, or again.
+    text: str
+    values: Vec<str>
+    /// The three names that identify the request.
+    names: Vec<str>
+    execution_id: str
+    input_hash: str
+    pause_ms: f64
+    /// Since when the database has failed, as far as this exchange knows.
+    answered_at: f64
+}
+
+pub fn Exchange.new() -> Exchange {
+    Exchange { phase: .Claiming, text: "", values: [], names: [], execution_id: "", input_hash: "", pause_ms: PAUSE_MS, answered_at: 0.0 }
+}
+
+pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
+    match event {
+        .Claim(evidence) => {
+            exchange.execution_id = evidence.execution_id.clone()
+            exchange.names = [evidence.capability.clone(), evidence.principal_id.clone(), evidence.idempotency_key.clone()]
+            exchange.input_hash = hash_of(evidence.input_fingerprint)
+            [exchange.claim()]
+        }
+        .Record { execution_id, status, now } => {
+            exchange.execution_id = execution_id.clone()
+            exchange.answered_at = now
+            [exchange.go(.Recording, RECORD, [execution_id.clone(), status.clone()])]
+        }
+        .Stay(running) => [exchange.go(.Staying, STAY, [std.json.encode(running)])]
+        .Answered { rows, now } => {
+            exchange.answered_at = now
+            exchange.answered(rows)
+        }
+        .Failed(now) => match exchange.phase {
+            // Nothing has run yet, so the caller can send the request again.
+            .Claiming | .Finding => [.GiveUp]
+            // The next sign of life is due soon. Until then, others may report `unknown`.
+            .Staying => [.Done]
+            .Recording => if now - exchange.answered_at > PATIENCE_MS { [.GiveUp] } else { [exchange.sleep()] }
+            .Waiting => if now - exchange.answered_at > PATIENCE_MS { [lost("The database cannot be read.")] } else { [exchange.sleep()] }
+        }
+        .Woke => [exchange.query()]
+    }
+}
+
+priv fn Exchange.answered(mut exchange: Exchange, rows: Vec<Row>) -> Vec<Ask> {
+    match exchange.phase {
+        .Claiming => if rows.is_empty() { [exchange.find()] } else { [.Claimed { execution_id: exchange.execution_id.clone(), stay_every_ms: STAY_EVERY_MS }] }
+        .Finding => {
+            // Deleted since the insert, so the key is free again.
+            if rows.is_empty() { return [exchange.claim()] }
+            let row = rows[0]
+            if row.input_hash != .Some(exchange.input_hash.clone()) { return [.Conflict(row.execution_id.clone())] }
+            exchange.phase = .Waiting
+            exchange.execution_id = row.execution_id.clone()
+            [.Existing(row.execution_id.clone()), exchange.outcome(rows)]
+        }
+        .Waiting => [exchange.outcome(rows)]
+        .Recording => {
+            if !rows.is_empty() { return [.Done] }
+            [.Fail("Execution \"${exchange.execution_id}\" was never claimed, or is already recorded.")]
+        }
+        .Staying => [.Done]
+    }
+}
+
+/// What is known about the request that this exchange waits for.
+priv fn Exchange.outcome(mut exchange: Exchange, rows: Vec<Row>) -> Ask {
+    if rows.is_empty() || rows[0].execution_id != exchange.execution_id { return lost("Its record was deleted.") }
+    if rows[0].status is .Some(status) { return .Settled(status.clone()) }
+    if rows[0].is_silent == .Some(true) { return lost("The process that runs it has not been heard from for 30 seconds.") }
+    exchange.sleep()
+}
+
+priv fn Exchange.claim(mut exchange: Exchange) -> Ask {
+    let values: Vec<str> = [exchange.execution_id.clone()]
+    values.append_cloned(exchange.names)
+    values.push(exchange.input_hash.clone())
+    exchange.go(.Claiming, CLAIM, values)
+}
+
+priv fn Exchange.find(mut exchange: Exchange) -> Ask {
+    exchange.go(.Finding, FIND, exchange.names.clone())
+}
+
+priv fn Exchange.go(mut exchange: Exchange, phase: Phase, text: str, values: Vec<str>) -> Ask {
+    exchange.phase = phase
+    exchange.text = text.clone()
+    exchange.values = values.clone()
+    exchange.query()
+}
+
+priv fn Exchange.query(exchange: Exchange) -> Ask {
+    .Query { text: exchange.text.clone(), values: exchange.values.clone(), has_value: exchange.phase == .Recording, limit_ms: QUERY_MS }
+}
+
+priv fn Exchange.sleep(mut exchange: Exchange) -> Ask {
+    let ms = exchange.pause_ms
+    exchange.pause_ms = std.num.min(MAX_PAUSE_MS, ms * 2.0)
+    .Sleep(ms)
+}
+
+/// The fingerprint holds the input as plain text, which has no place in the table. Tables of
+/// earlier versions hold the hash of its JSON, so this must stay as it is.
+priv fn hash_of(fingerprint: str) -> str {
+    let hash = ""
+    std.enc.push_hex(mut hash, std.crypto.sha256(std.bytes.of_str(std.json.encode(fingerprint))), 32)
+    hash
+}
+
+priv fn lost(reason: str) -> Ask {
+    .Lost("The outcome of this action was not saved. $reason The action may have happened, or may still happen if that process is only slow. Check before you try again with a new idempotencyKey.")
+}

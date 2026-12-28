@@ -1,0 +1,105 @@
+namespace parade.postgres
+
+priv fn claim(mut exchange: Exchange) -> Vec<Ask> {
+    exchange.step(.Claim(parade.claims.Evidence { execution_id: "1", capability: "refund", principal_id: "ana", idempotency_key: "k", input_fingerprint: "refund:50" }))
+}
+
+priv fn found(id: str, status: Option<str>, is_silent: bool) -> Vec<Row> {
+    [Row { execution_id: id.clone(), input_hash: .Some(hash_of("refund:50")), status: status.clone(), is_silent: .Some(is_silent) }]
+}
+
+priv fn inserted(id: str) -> Vec<Row> { [Row { execution_id: id.clone(), input_hash: .None, status: .None, is_silent: .None }] }
+
+priv fn at(now: f64, rows: Vec<Row>) -> Event { .Answered { rows: rows.clone(), now } }
+
+priv fn is_query(asks: Vec<Ask>, expected: str) -> bool {
+    asks.len() == 1 && asks[0] is .Query { text, .. } && text == expected
+}
+
+/// A request that came before, whose action still runs.
+priv fn waiting() -> Exchange {
+    let exchange = Exchange.new()
+    let _ = claim(mut exchange)
+    let _ = exchange.step(at(0.0, []))
+    assert exchange.step(at(0.0, found("0", .None, false))) == [Ask.Existing("0"), Ask.Sleep(50.0)]
+    exchange
+}
+
+test "a new request is claimed with one query" {
+    let exchange = Exchange.new()
+    assert claim(mut exchange) == [Ask.Query { text: CLAIM, values: ["1", "refund", "ana", "k", hash_of("refund:50")], has_value: false, limit_ms: 10000.0 }]
+    assert exchange.step(at(0.0, inserted("1"))) == [Ask.Claimed { execution_id: "1", stay_every_ms: 10000.0 }]
+}
+
+test "a repeat gets the saved outcome, and other input conflicts" {
+    let exchange = Exchange.new()
+    let _ = claim(mut exchange)
+    assert is_query(exchange.step(at(0.0, [])), FIND)
+    assert exchange.step(at(0.0, found("0", .Some("failed"), false))) == [Ask.Existing("0"), Ask.Settled("failed")]
+
+    let other = Exchange.new()
+    let _ = claim(mut other)
+    let _ = other.step(at(0.0, []))
+    let row = Row { execution_id: "0", input_hash: .Some(hash_of("refund:80")), status: .None, is_silent: .Some(false) }
+    assert other.step(at(0.0, [row])) == [Ask.Conflict("0")]
+}
+
+test "a request whose record was deleted in between is claimed again" {
+    let exchange = Exchange.new()
+    let _ = claim(mut exchange)
+    let _ = exchange.step(at(0.0, []))
+    assert is_query(exchange.step(at(0.0, [])), CLAIM)
+}
+
+test "a claim that fails is not tried again" {
+    let exchange = Exchange.new()
+    let _ = claim(mut exchange)
+    assert exchange.step(.Failed(1.0)) == [Ask.GiveUp]
+}
+
+test "a wait looks less and less often, and ends with the outcome" {
+    let exchange = waiting()
+    for ms in [100.0f64, 200.0, 400.0, 800.0, 1000.0, 1000.0] {
+        assert is_query(exchange.step(.Woke), FIND)
+        assert exchange.step(at(0.0, found("0", .None, false))) == [Ask.Sleep(ms)]
+    }
+    let _ = exchange.step(.Woke)
+    assert exchange.step(at(0.0, found("0", .Some("succeeded"), false))) == [Ask.Settled("succeeded")]
+}
+
+test "a wait ends as unknown when the process is silent or the record is another one" {
+    let silent = waiting()
+    assert silent.step(at(0.0, found("0", .None, true))) == [lost("The process that runs it has not been heard from for 30 seconds.")]
+    let deleted = waiting()
+    assert deleted.step(at(0.0, [])) == [lost("Its record was deleted.")]
+    let replaced = waiting()
+    assert replaced.step(at(0.0, found("2", .Some("succeeded"), false))) == [lost("Its record was deleted.")]
+}
+
+test "a wait survives an outage of 30 seconds, counted from the last answer" {
+    let exchange = waiting()
+    assert exchange.step(at(20000.0, found("0", .None, false))) == [Ask.Sleep(100.0)]
+    assert exchange.step(.Failed(50000.0)) == [Ask.Sleep(200.0)]
+    assert exchange.step(.Failed(50001.0)) == [lost("The database cannot be read.")]
+}
+
+test "an outcome is tried again for 30 seconds, and never replaced" {
+    let exchange = Exchange.new()
+    let record: Ask = .Query { text: RECORD, values: ["1", "succeeded"], has_value: true, limit_ms: 10000.0 }
+    assert exchange.step(.Record { execution_id: "1", status: "succeeded", now: 5.0 }) == [record.clone()]
+    assert exchange.step(.Failed(30005.0)) == [Ask.Sleep(50.0)]
+    assert exchange.step(.Woke) == [record.clone()]
+    assert exchange.step(.Failed(30006.0)) == [Ask.GiveUp]
+    assert exchange.step(at(30007.0, inserted("1"))) == [Ask.Done]
+    assert exchange.step(at(30007.0, [])) == [Ask.Fail("Execution \"1\" was never claimed, or is already recorded.")]
+}
+
+test "a sign of life names the running actions, and may fail" {
+    let exchange = Exchange.new()
+    assert exchange.step(.Stay(["1", "2"])) == [Ask.Query { text: STAY, values: ["[\"1\",\"2\"]"], has_value: false, limit_ms: 10000.0 }]
+    assert exchange.step(.Failed(1.0)) == [Ask.Done]
+}
+
+test "a fingerprint has the hash that earlier versions saved" {
+    assert hash_of("q\" b\\ s/ \u{1}\u{1f}\u{7f}\u{8}\u{c}\n\r\t \u{2028}\u{2029} é😀 <>&") == "c83799fe7582140dfe2aa4adcd0bda1d11b2e3c35c2049051d8b901bbb43e08a"
+}
