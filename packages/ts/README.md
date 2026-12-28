@@ -1,30 +1,22 @@
 # Parade
 
-**Parade checks every action an agent wants to take in your app, and runs each one at most once.**
+**A framework for running agent swarms.**
 
-An agent is a program that decides for itself what to do next, usually by asking a language model. An action is any function in your app that you let it call. Parade is a TypeScript library that sits between the two:
+Split a job between many agents, on one server or several. If a server crashes, another one carries on from the last saved step. Agents can only take the actions you allow, and Parade never repeats one by accident.
 
-```text
-agent asks for an action  →  Parade checks it  →  your function runs
-```
+- **Swarms:** one agent hands out tasks to others, and a budget limits the whole job.
+- **Crash recovery:** every finished step is saved.
+- **Permissions:** you decide who may take each action.
+- **Approvals:** an agent can wait days for a person to say yes, without holding up other work.
+- **No repeats:** the same request runs once, however often it is sent.
 
-For every request, Parade:
-
-1. checks that the input is valid
-2. checks that this user is allowed to do it
-3. asks a person first, if you want that
-4. runs your function, or returns the earlier answer if the request is a repeat
-5. tells you what happened, even when that is "it may or may not have finished"
-
-You write the rules once for each action, and they apply to every agent that uses it.
+Parade is a TypeScript library. It works with any language model and any agent code, because you write the agents as normal functions.
 
 ## What you can build
 
-- A support agent that refunds small amounts by itself and asks a manager about large ones
-- A booking assistant that can cancel a trip, but only for the customer it is talking to
-- A job where hundreds of agents each work through one document, and carry on after a server crashes
-
-You bring the language model and your own functions. Parade doesn't call a model, write prompts, or host anything for you.
+- A support team of agents that refunds small amounts by itself and asks a manager about large ones
+- A code migration where each agent changes one file, and nothing is lost when a server restarts
+- A single assistant that can cancel a booking, but only for the customer it is talking to
 
 ## Try it
 
@@ -35,6 +27,8 @@ You need Node.js 22 or newer.
 ```bash
 npm install @mthd/parade zod
 ```
+
+### 1. Make an action safe
 
 Save this as `refund.mjs`. It uses a pretend refund, so no money moves.
 
@@ -95,7 +89,7 @@ Two names to know:
 - **`principalId`** is who the request is for. Take it from your own login, never from the agent.
 - **`idempotencyKey`** is how Parade knows that two requests are the same one. Build it from what is being done, such as `refund-order-123`. Don't let the agent make it up: with a new key each time, a repeat looks like a new request.
 
-## What you get back
+### What you get back
 
 | Status | What happened | What to do |
 | --- | --- | --- |
@@ -110,11 +104,9 @@ If your function throws an error, you get `unknown`, because the money may alrea
 
 If the input has the wrong shape, `execute()` throws an `InvalidInputError` and nothing runs.
 
-## Run many agents
+### 2. Give it to a swarm
 
-A **swarm** spreads work over many agents, on one server or several. Every finished step is saved. If a server dies, another one carries on from the last saved step.
-
-Add this to the end of `refund.mjs`:
+Here a lead agent gives each support ticket to its own clerk, and the clerks use the refund from step 1. Add this to the end of `refund.mjs`:
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";

@@ -1,7 +1,7 @@
 {
   "name": "@mthd/parade",
   "version": "0.3.2",
-  "description": "Checks every action an agent wants to take in your app, and runs each one at most once.",
+  "description": "A framework for running agent swarms, with crash recovery, permissions, and approvals.",
   "homepage": "https://parade.method.computer",
   "bugs": {
     "url": "https://github.com/mthdOS/parade/issues"
