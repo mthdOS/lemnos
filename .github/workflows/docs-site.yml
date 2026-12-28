@@ -16,12 +16,16 @@ on:
     branches:
       - main
     paths: *paths
+  # The footer shows the latest release, which is read when the site is built.
+  release:
+    types: [released]
 
 permissions:
   contents: read
 
+# A release deploys main too, so it shares main's group and two deployments never overlap.
 concurrency:
-  group: docs-site-${{ github.ref }}
+  group: docs-site-${{ github.event_name == 'release' && 'refs/heads/main' || github.ref }}
   cancel-in-progress: true
 
 # The deploy step is skipped until the repository has this secret.
@@ -38,6 +42,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # A release would check out its tag, which may be older than the site on main.
+          ref: ${{ github.event_name == 'release' && 'main' || '' }}
           submodules: recursive
       - uses: oven-sh/setup-bun@v2
         with:
@@ -50,12 +56,12 @@ jobs:
       - run: bun run check
       - run: bun run build
         env:
-          # The footer shows the repository's stars. Runners share addresses, so without a token
-          # GitHub may refuse to give the number.
+          # The footer shows the repository's stars and latest release. Runners share addresses, so
+          # without a token GitHub may refuse to give them.
           GITHUB_TOKEN: ${{ github.token }}
       - name: Deploy to Cloudflare
         if: >-
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'release' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
           env.CLOUDFLARE_API_TOKEN != ''
         run: bunx wrangler@4.177.0 deploy
