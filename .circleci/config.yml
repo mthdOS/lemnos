@@ -407,7 +407,7 @@ jobs:
 
 workflows:
   ci:
-    when: not pipeline.git.tag
+    when: not (pipeline.git.tag starts-with "v")
     jobs:
       - rules
       - typescript:
