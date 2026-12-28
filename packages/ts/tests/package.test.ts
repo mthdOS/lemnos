@@ -10,6 +10,7 @@ describe("package entry", () => {
       "knownFailure",
       "memoryStore",
       "memoryStreams",
+      "postgresStore",
       "ursulaStreams",
     ]);
   });

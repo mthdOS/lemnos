@@ -50,3 +50,26 @@ export class KnownFailure extends Error {
 export function knownFailure(cause: unknown): KnownFailure {
   return new KnownFailure(cause);
 }
+
+/** An error in the form that can be stored. */
+export type SavedError = { readonly name: string; readonly message: string };
+
+export function saveError(error: unknown): SavedError {
+  if (error instanceof Error) return { name: textOf(error.name), message: textOf(error.message) };
+  return { name: "Error", message: textOf(error) };
+}
+
+/** Anything can be thrown, even a value that has no text. */
+function textOf(value: unknown): string {
+  try {
+    return String(value).toWellFormed();
+  } catch {
+    return "The error has no text.";
+  }
+}
+
+export function loadError({ name, message }: SavedError): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}

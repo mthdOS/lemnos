@@ -1,10 +1,11 @@
+import { loadError, saveError } from "../errors.ts";
 import { Machine } from "../rules.ts";
 import type { StandardSchemaV1 } from "../schema.ts";
 import type { Streams } from "../streams/streams.ts";
 import type { AgentDefinition } from "./agent.ts";
 import type { SwarmApproveHandler } from "./approval.ts";
 import { Attempt } from "./attempt.ts";
-import { loadError, RUNS_STREAM, saveError, type WorkerAsk, type WorkerEvent } from "./protocol.ts";
+import { RUNS_STREAM, type WorkerAsk, type WorkerEvent } from "./protocol.ts";
 
 export type WorkerOptions = {
   /** How many tasks this worker runs at the same time. 10 unless given. */

@@ -12,7 +12,8 @@
 Nobody works on these yet.
 
 - The Rust crate is not published. It has no store contract, and `execute` cannot notice that its time limit has passed.
-- Streams are never deleted.
+- Streams are never deleted, and neither are rows in the Postgres store.
+- The Postgres store is not tested behind a connection pooler such as PgBouncer.
 - Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
 - Swarms are not tested with workers on separate machines, or under power loss.
 - The documentation site does not mention swarms, approvals, or Rust.
