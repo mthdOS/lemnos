@@ -15,16 +15,18 @@ const PATIENCE_MS: f64 = 30000.0
 const PAUSE_MS: f64 = 50.0
 const MAX_PAUSE_MS: f64 = 1000.0
 
+/// Every value travels as text, so that a driver which does not ask Postgres for the types can send
+/// it too.
 const CLAIM: str = """
     insert into parade_executions
       (execution_id, capability, principal_id, idempotency_key, input_hash, alive_until)
-    values ($1, $2, $3, $4, $5, now() + interval '30 seconds')
+    values ($1::uuid, $2, $3, $4, $5, now() + interval '30 seconds')
     on conflict (capability, principal_id, idempotency_key) do nothing
-    returning execution_id
+    returning execution_id::text
     """
 
 const FIND: str = """
-    select execution_id, input_hash, status, value,
+    select execution_id::text, input_hash, status, value,
       status is null and alive_until < now() as is_silent
     from parade_executions
     where capability = $1 and principal_id = $2 and idempotency_key = $3
@@ -33,9 +35,9 @@ const FIND: str = """
 /// Saving the same outcome again is fine, because the reply to the first try can get lost.
 const RECORD: str = """
     update parade_executions set status = $2, value = $3::text
-    where execution_id = $1
+    where execution_id = $1::uuid
       and (status is null or (status = $2 and value is not distinct from $3::text))
-    returning execution_id
+    returning execution_id::text
     """
 
 /// The ids travel as one JSON text, because drivers disagree on how to send a list.

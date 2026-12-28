@@ -16,9 +16,10 @@ use crate::{
     Request, Status, Stopped,
     capability::ActionError,
     input::spell,
-    memory::{Claim, Saved},
+    outcome::Ending,
     parade::refused,
     rules::{Kind, Machine},
+    store::{Claim, Saved},
 };
 
 /// The events and replies of `packages/blood/action.blood`.
@@ -94,16 +95,8 @@ enum Ask {
 
 #[derive(Deserialize)]
 struct RuleOutcome {
-    status: RuleStatus,
+    status: Ending,
     error: Option<RuleError>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum RuleStatus {
-    Succeeded,
-    #[serde(untagged)]
-    Stopped(Status),
 }
 
 #[derive(Deserialize)]
@@ -286,8 +279,8 @@ struct Held {
 impl Held {
     fn outcome(&self, RuleOutcome { status, error }: RuleOutcome) -> Saved {
         let result = match status {
-            RuleStatus::Succeeded => Ok(self.result.clone()),
-            RuleStatus::Stopped(status) => {
+            Ending::Succeeded => Ok(self.result.clone()),
+            Ending::Stopped(status) => {
                 Err(Stopped { status, message: self.message(error.unwrap_or(RuleError::Thrown)) })
             }
         };

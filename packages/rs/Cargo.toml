@@ -9,6 +9,10 @@ repository = "https://github.com/mthdOS/parade"
 license-file = "../../LICENSE"
 include = ["src", "build.rs", "rules.wasm", "NOTICES.md"]
 
+[features]
+# Keeps single actions in Postgres. The application chooses how sqlx encrypts connections.
+postgres = ["dep:sqlx"]
+
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
@@ -16,6 +20,7 @@ ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
 # Without `float_roundtrip`, reading back a number can change its last digit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"], optional = true }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 wasmtime = { version = "52", default-features = false, features = ["runtime", "std"] }
@@ -25,3 +30,11 @@ wasmtime = { version = "52", default-features = false, features = ["cranelift", 
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[[example]]
+name = "store"
+required-features = ["postgres"]
+
+[[test]]
+name = "postgres"
+required-features = ["postgres"]

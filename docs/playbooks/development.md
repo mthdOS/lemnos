@@ -35,11 +35,11 @@ Rust, in `packages/rs`:
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --all-features --all-targets -- -D warnings
+cargo test --all-features
 ```
 
-The tests of the Postgres store need a server. Set `PARADE_POSTGRES_URL` to its address, or they are skipped. They create a schema of their own and delete it afterwards.
+The tests of the Postgres store need a server. Set `PARADE_POSTGRES_URL` to its address, or they are skipped. They create a schema of their own and delete it afterwards. The test that sends the same requests from both languages also needs `PARADE_RUST_STORE`, with the path of the example that `cargo build --all-features --example store` builds.
 
 The documentation site, in `apps/docs`, has its own `package.json` and lockfile, and uses Bun 1.4.4. `apps/docs/README.md` explains how to run it, check it and put it online. It compiles its examples against `packages/ts/src`, so run its check after you change the public API or an error message:
 

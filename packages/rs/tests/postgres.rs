@@ -1,0 +1,207 @@
+//! Requests in a Postgres table, seen through the public API. The tests need a server, and are
+//! skipped without `PARADE_POSTGRES_URL`. `packages/blood/tests/postgres.blood` covers the rules.
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use parade::{ActionError, Capability, Outcome, Parade, Request, Status, Store};
+use sqlx::{
+    AssertSqlSafe, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use tokio::time::{sleep, timeout};
+
+/// A schema of its own, with the table from docs/api.md.
+struct Database {
+    pool: PgPool,
+    schema: String,
+}
+
+impl Database {
+    async fn create() -> Option<Self> {
+        let url = std::env::var("PARADE_POSTGRES_URL").ok()?;
+        let schema = format!("parade_test_{}", uuid::Uuid::new_v4().simple());
+        let options = url.parse::<PgConnectOptions>().unwrap();
+        let options = options.options([("search_path", &schema)]);
+        let pool = PgPoolOptions::new().max_connections(4).connect_with(options).await.unwrap();
+        let docs = include_str!("../../../docs/api.md");
+        let table = &docs[docs.find("create table parade_executions").unwrap()..];
+        let table = &table[..=table.find(';').unwrap()];
+        let database = Self { pool, schema };
+        database.run(&format!("create schema {}", database.schema)).await;
+        database.run(table).await;
+        Some(database)
+    }
+
+    async fn run(&self, sql: &str) {
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(&self.pool).await.unwrap();
+    }
+
+    /// What another process would build.
+    fn parade(&self) -> Parade {
+        Parade::builder().store(Store::postgres(self.pool.clone())).build().unwrap()
+    }
+
+    async fn drop(self) {
+        self.run(&format!("drop schema {} cascade", self.schema)).await;
+    }
+}
+
+/// Waits this many milliseconds, and counts how often it runs. An odd amount fails.
+fn refund(runs: &Arc<AtomicUsize>, ms: u64) -> Capability<u64, String> {
+    let runs = runs.clone();
+    Capability::builder("payments.refund")
+        .authorize(|_: Request<u64>| async { true })
+        .execute(move |amount: u64, _| {
+            runs.fetch_add(1, SeqCst);
+            async move {
+                sleep(Duration::from_millis(ms)).await;
+                match amount % 2 {
+                    0 => Ok(format!("re_{amount}")),
+                    _ => Err(ActionError::known("card declined")),
+                }
+            }
+        })
+        .build()
+        .unwrap()
+}
+
+fn request(key: &str, input: u64) -> Request<u64> {
+    Request { input, principal_id: "ana".into(), idempotency_key: key.into() }
+}
+
+fn stopped<Output>(outcome: Outcome<Output>) -> (Status, String) {
+    let stopped = outcome.result.err().expect("the action did not succeed");
+    (stopped.status, stopped.message)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn processes_that_ask_at_once_run_an_action_once() {
+    let Some(database) = Database::create().await else { return };
+    let (runs, parades) = (Arc::default(), [(); 4].map(|()| database.parade()));
+    let refund = refund(&runs, 50);
+
+    let repeats = (0..80).map(|n| parades[n % 4].execute(&refund, request("k", 4)));
+    let outcomes = futures_util::future::join_all(repeats).await;
+    let first = outcomes[0].as_ref().unwrap().evidence.clone();
+    for outcome in outcomes {
+        let outcome = outcome.unwrap();
+        assert_eq!((outcome.result.unwrap(), outcome.evidence), ("re_4".into(), first.clone()));
+    }
+
+    let changed = database.parade().execute(&refund, request("k", 6)).await.unwrap();
+    assert_eq!(stopped(changed).0, Status::Failed);
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn a_repeat_gets_the_saved_error() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    for _repeat in 0..2 {
+        let outcome = database.parade().execute(&refund(&runs, 0), request("k", 5)).await.unwrap();
+        assert_eq!(stopped(outcome), (Status::Failed, "card declined".into()));
+    }
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_process_leaves_an_unknown_outcome_until_it_saves_its_own() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let (slow, other) = (database.parade(), database.parade());
+    let action = refund(&runs, 1_500);
+    let first = tokio::spawn({
+        let action = action.clone();
+        async move { slow.execute(&action, request("k", 4)).await }
+    });
+    sleep(Duration::from_millis(300)).await;
+
+    let waiting = other.execute(&action, request("k", 4));
+    assert!(timeout(Duration::from_millis(200), waiting).await.is_err());
+    database.run("update parade_executions set alive_until = now() - interval '1 second'").await;
+    let (status, message) = stopped(other.execute(&action, request("k", 4)).await.unwrap());
+    assert_eq!(status, Status::Unknown);
+    assert!(message.contains("may have happened"), "{message}");
+
+    assert_eq!(first.await.unwrap().unwrap().result.unwrap(), "re_4");
+    let repeat = other.execute(&action, request("k", 4)).await.unwrap();
+    assert_eq!(repeat.result.unwrap(), "re_4");
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_action_says_that_it_still_runs() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let parade = database.parade();
+    let action = refund(&runs, 11_000);
+    let long = tokio::spawn(async move { parade.execute(&action, request("k", 4)).await });
+    sleep(Duration::from_secs(1)).await;
+    database.run("update parade_executions set alive_until = now() + interval '1 second'").await;
+    sleep(Duration::from_millis(9_500)).await;
+
+    let left = "select (alive_until > now() + interval '25 seconds') from parade_executions";
+    let is_alive: bool = sqlx::query_scalar(left).fetch_one(&database.pool).await.unwrap();
+    assert!(is_alive);
+    assert!(long.await.unwrap().unwrap().result.is_ok());
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn an_answer_that_a_person_saved_counts() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let action = refund(&runs, 0);
+    let _ = database.parade().execute(&action, request("k", 5)).await.unwrap();
+
+    database.run("update parade_executions set status = 'succeeded', value = '\"re_9\"'").await;
+    let settled = database.parade().execute(&action, request("k", 5)).await.unwrap();
+    assert_eq!(settled.result.unwrap(), "re_9");
+    database.run("update parade_executions set status = 'failed', value = null").await;
+    let settled = database.parade().execute(&action, request("k", 5)).await.unwrap();
+    assert_eq!(stopped(settled), (Status::Failed, "No error was saved.".into()));
+    database.run("update parade_executions set status = 'succeeded', value = 'broken'").await;
+    let broken = database.parade().execute(&action, request("k", 5)).await.unwrap();
+    assert_eq!(stopped(broken).0, Status::Unknown);
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn nothing_runs_when_the_claim_cannot_be_saved() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let odd = Request { principal_id: "a\0".into(), ..request("k", 4) };
+    assert!(database.parade().execute(&refund(&runs, 0), odd).await.is_err());
+    database.run("alter table parade_executions rename to moved").await;
+    assert!(database.parade().execute(&refund(&runs, 0), request("k", 4)).await.is_err());
+    assert_eq!(runs.load(SeqCst), 0);
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outcome_survives_a_short_outage() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    let parade = database.parade();
+    let action = refund(&runs, 300);
+    let running = tokio::spawn(async move { parade.execute(&action, request("k", 4)).await });
+    sleep(Duration::from_millis(150)).await;
+    database.run("alter table parade_executions rename to moved").await;
+    sleep(Duration::from_millis(1_000)).await;
+    database.run("alter table moved rename to parade_executions").await;
+
+    assert_eq!(running.await.unwrap().unwrap().result.unwrap(), "re_4");
+    let repeat = database.parade().execute(&refund(&runs, 0), request("k", 4)).await.unwrap();
+    assert_eq!(repeat.result.unwrap(), "re_4");
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}

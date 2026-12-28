@@ -4,16 +4,17 @@
 mod capability;
 mod execute;
 mod input;
-mod memory;
 mod outcome;
 mod parade;
 mod rules;
+mod store;
 mod streams;
 mod swarm;
 
 pub use capability::{ActionError, Capability, CapabilityBuilder, Context, Request};
 pub use outcome::{ConfigurationError, Evidence, Outcome, Status, Stopped};
 pub use parade::{ApprovalRequest, Decision, Parade, ParadeBuilder};
+pub use store::Store;
 pub use streams::{Streams, ursula::Ursula};
 pub use swarm::{
     Approved, Run, RunOutcome, RunRequest, Swarm, SwarmBuilder,
@@ -25,6 +26,6 @@ pub use swarm::{
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// Compiles the examples of the documentation site's Rust page.
-#[cfg(doctest)]
+#[cfg(all(doctest, feature = "postgres"))]
 #[doc = include_str!("../../../apps/docs/content/rust.mdx")]
 struct DocsPage;

@@ -1,16 +1,13 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::sync::watch;
 
+use super::{Claim, Saved};
 use crate::{
-    Evidence, Outcome,
+    Evidence,
     rules::{Kind, Machine, lock},
 };
-
-/// An outcome of any capability, with its result as JSON.
-pub(crate) type Saved = Outcome<Value>;
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -29,14 +26,8 @@ enum Reply {
     Refused { message: String },
 }
 
-pub(crate) enum Claim {
-    Claimed(String),
-    Existing(watch::Receiver<Option<Saved>>),
-    Conflict(String),
-}
-
 /// Which requests this process has seen, and how they ended. A restart forgets them.
-pub(crate) struct MemoryStore(Mutex<State>);
+pub(super) struct MemoryStore(Mutex<State>);
 
 struct State {
     claims: Machine,
@@ -44,12 +35,12 @@ struct State {
 }
 
 impl MemoryStore {
-    pub(crate) fn new() -> wasmtime::Result<Self> {
+    pub(super) fn new() -> wasmtime::Result<Self> {
         let claims = Machine::new(Kind::Claims)?;
         Ok(Self(Mutex::new(State { claims, outcomes: HashMap::new() })))
     }
 
-    pub(crate) fn claim(&self, mut evidence: Evidence) -> wasmtime::Result<Claim> {
+    pub(super) fn claim(&self, mut evidence: Evidence) -> wasmtime::Result<Claim> {
         evidence.execution_id = uuid::Uuid::new_v4().to_string();
         let mut state = lock(&self.0);
         match state.claims.step(&Event::Claim { evidence: &evidence })? {
@@ -66,7 +57,7 @@ impl MemoryStore {
         }
     }
 
-    pub(crate) fn record(&self, outcome: Saved) -> wasmtime::Result<()> {
+    pub(super) fn record(&self, outcome: Saved) -> wasmtime::Result<()> {
         let mut state = lock(&self.0);
         if let Reply::Refused { message } =
             state.claims.step(&Event::Record { evidence: &outcome.evidence })?

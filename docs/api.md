@@ -643,12 +643,14 @@ swarm.decide(&approval_id, Approved::Yes).await?;
 let outcome = run.outcome().await?;
 ```
 
-`Parade::builder().build()?` runs single actions, as `createParade()` does. What differs from TypeScript:
+`Parade::builder().store(Store::postgres(pool)).build()?` runs single actions, as `createParade()` does. `pool` is a `PgPool` from `sqlx` 0.9, and the crate needs the feature `postgres`. The table is the one of `postgresStore()`, and both languages can share it. Without `store`, requests are kept in memory. What differs from TypeScript:
 
 - Types take the place of the input schema.
 - An error that `execute` returns through `?` is `unknown`. `ActionError::known(error)` states that the action did not happen, as `knownFailure()` does. A panic is `unknown`.
 - There is no `signal`. When an attempt ends early, its agent is dropped at the next `await`. An action that has begun always runs to its end, in a Tokio task of its own, and is recorded.
-- Outcomes of single actions are kept in memory only. There is no store contract and no `timeoutMs`. Use `tokio::time::timeout` inside `execute`.
+- `Store` cannot be implemented by the application. `Store::memory()` and `Store::postgres(pool)` are the two that exist.
+- Only the message of an error is kept, not its name.
+- There is no `timeoutMs`. Use `tokio::time::timeout` inside `execute`.
 - `Streams` cannot be implemented by the application. `Streams::memory()` and `Ursula` are the two that exist.
 - `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.
