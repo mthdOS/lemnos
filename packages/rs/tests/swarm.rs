@@ -1,0 +1,282 @@
+//! What a swarm promises, seen through the public API. `packages/blood/tests/swarm` covers the
+//! rules themselves.
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use parade::{
+    ActionError, Agent, Approved, Capability, Context, Decision, Failure, Request, RunOutcome,
+    RunRequest, Status, Streams, Swarm, Task, WorkerOptions,
+};
+use tokio::time::{sleep, timeout};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn request<Input>(input: Input) -> RunRequest<Input> {
+    RunRequest { run_id: "run".into(), input, principal_id: "ana".into(), budget: 100.0 }
+}
+
+fn quick() -> WorkerOptions {
+    WorkerOptions { silent_after: Duration::from_millis(200), ..WorkerOptions::default() }
+}
+
+/// Counts how often it runs. Amounts from 500 need approval.
+fn refund(runs: &Arc<AtomicUsize>) -> Capability<u64, String> {
+    let runs = runs.clone();
+    Capability::builder("payments.refund")
+        .authorize(|request: Request<u64>| async move { request.principal_id == "ana" })
+        .approval(|request| request.input >= 500)
+        .execute(move |amount: u64, context: Context| {
+            runs.fetch_add(1, SeqCst);
+            async move {
+                match amount {
+                    0 => Err(ActionError::known("nothing to refund")),
+                    1 => Err(std::io::Error::other("connection lost").into()),
+                    _ => Ok(format!("{amount} for {}", context.idempotency_key)),
+                }
+            }
+        })
+        .build()
+        .unwrap()
+}
+
+/// An agent that makes one refund and says how it ended.
+fn clerk(runs: &Arc<AtomicUsize>) -> Agent<u64, Result<String, Status>> {
+    let refund = refund(runs);
+    Agent::new("clerk", move |amount: u64, task: Task| {
+        let refund = refund.clone();
+        async move {
+            let outcome = task.act(&refund, amount).await?;
+            Ok(outcome.result.map_err(|stopped| stopped.status))
+        }
+    })
+}
+
+async fn run_to_end<Input, Output>(
+    swarm: &Swarm,
+    agent: &Agent<Input, Output>,
+    input: Input,
+) -> RunOutcome<Output>
+where
+    Input: serde::Serialize,
+    Output: serde::de::DeserializeOwned,
+{
+    let run = swarm.start(agent, request(input)).await.unwrap();
+    timeout(Duration::from_secs(8), run.outcome()).await.expect("the run ends").unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_gathers_what_others_did() {
+    let shout = Agent::new("shout", |word: String, task: Task| async move {
+        Ok(task.step("shout", || async { Ok(word.to_uppercase()) }).await?)
+    });
+    let shouts = shout.clone();
+    let lead = Agent::new("lead", move |text: String, task: Task| {
+        let shout = shouts.clone();
+        async move {
+            let words: Vec<String> = text.split(' ').map(String::from).collect();
+            let loud = task.delegate(&shout, words).await?;
+            Ok(loud.into_iter().collect::<Result<Vec<String>, Failure>>()?.join(" "))
+        }
+    });
+    let swarm = Swarm::builder(Streams::memory()).agent(&lead).agent(&shout).build().unwrap();
+    let worker = swarm.work(quick()).unwrap();
+    let outcome = run_to_end(&swarm, &lead, "one two three".into()).await;
+    assert_eq!(outcome.result.unwrap(), "ONE TWO THREE");
+    assert_eq!(outcome.spent, 6.0);
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn an_action_reports_how_it_ended() {
+    for (amount, expected, unknown) in [
+        (20, Ok("20 for run/0/0".to_string()), 0),
+        (0, Err(Status::Failed), 0),
+        (1, Err(Status::Unknown), 1),
+        (700, Err(Status::Rejected), 0),
+    ] {
+        let agent = clerk(&Arc::default());
+        let swarm = Swarm::builder(Streams::memory()).agent(&agent).build().unwrap();
+        let worker = swarm.work(quick()).unwrap();
+        let outcome = run_to_end(&swarm, &agent, amount).await;
+        assert_eq!(outcome.result.unwrap(), expected);
+        assert_eq!(outcome.unknown_actions.len(), unknown);
+        worker.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn an_approval_waits_without_a_worker() {
+    let runs = Arc::default();
+    let agent = clerk(&runs);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let ids = asked.clone();
+    let swarm = Swarm::builder(Streams::memory())
+        .agent(&agent)
+        .approve(move |request| {
+            ids.lock().unwrap().push(request.approval_id.unwrap());
+            async { Ok(Decision::Pending) }
+        })
+        .build()
+        .unwrap();
+    let first = swarm.work(quick()).unwrap();
+    let run = swarm.start(&agent, request(700)).await.unwrap();
+    while asked.lock().unwrap().is_empty() {
+        sleep(Duration::from_millis(5)).await;
+    }
+    timeout(Duration::from_secs(2), first.stop()).await.expect("nothing holds the worker");
+
+    let id = asked.lock().unwrap()[0].clone();
+    assert_eq!(swarm.decide(&id, Approved::Yes).await.unwrap(), Approved::Yes);
+    assert_eq!(swarm.decide(&id, Approved::No).await.unwrap(), Approved::Yes);
+    assert_eq!(runs.load(SeqCst), 0);
+    let second = swarm.work(quick()).unwrap();
+    let outcome = timeout(Duration::from_secs(8), run.outcome()).await.unwrap().unwrap();
+    assert_eq!(outcome.result.unwrap().unwrap(), "700 for run/0/0");
+    assert_eq!((runs.load(SeqCst), asked.lock().unwrap().len()), (1, 1));
+    second.stop().await;
+}
+
+#[tokio::test]
+async fn an_approval_given_at_once_or_never() {
+    for (decision, expected, times) in [
+        (Decision::Approved, Ok("700 for run/0/0".to_string()), 1),
+        (Decision::Rejected, Err(Status::Rejected), 0),
+        (Decision::PendingFor(Duration::from_millis(100)), Err(Status::Rejected), 0),
+    ] {
+        let runs = Arc::default();
+        let agent = clerk(&runs);
+        let swarm = Swarm::builder(Streams::memory())
+            .agent(&agent)
+            .approve(move |_| async move { Ok(decision) })
+            .build()
+            .unwrap();
+        let worker = swarm.work(quick()).unwrap();
+        assert_eq!(run_to_end(&swarm, &agent, 700).await.result.unwrap(), expected);
+        assert_eq!(runs.load(SeqCst), times);
+        worker.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_step_that_fails_is_tried_again_and_a_saved_one_is_not() {
+    let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let seen = counts.clone();
+    let agent = Agent::new("flaky", move |(): (), task: Task| {
+        let counts = seen.clone();
+        async move {
+            let first = task.step("first", || async { Ok(counts[0].fetch_add(1, SeqCst)) });
+            let first = first.await?;
+            let second = task.step("second", || async {
+                match counts[1].fetch_add(1, SeqCst) {
+                    0 => Err::<usize, Error>("not yet".into()),
+                    1 => panic!("not yet either"),
+                    times => Ok(times),
+                }
+            });
+            Ok((first, second.await?))
+        }
+    });
+    let swarm = Swarm::builder(Streams::memory()).agent(&agent).build().unwrap();
+    let worker = swarm.work(quick()).unwrap();
+    assert_eq!(run_to_end(&swarm, &agent, ()).await.result.unwrap(), (0, 2));
+    assert_eq!(counts[0].load(SeqCst), 1);
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_step_that_takes_too_long_is_stopped() {
+    let tries = Arc::new(AtomicUsize::new(0));
+    let seen = tries.clone();
+    let agent = Agent::new("slow", move |(): (), task: Task| {
+        let tries = seen.clone();
+        async move {
+            let wait = task.step("wait", || async {
+                if tries.fetch_add(1, SeqCst) == 0 {
+                    sleep(Duration::from_secs(60)).await;
+                }
+                Ok(())
+            });
+            Ok(wait.await?)
+        }
+    });
+    let swarm = Swarm::builder(Streams::memory()).agent(&agent).build().unwrap();
+    let options = WorkerOptions { step_timeout: Duration::from_millis(100), ..quick() };
+    let worker = swarm.work(options).unwrap();
+    run_to_end(&swarm, &agent, ()).await.result.unwrap();
+    assert_eq!(tries.load(SeqCst), 2);
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_run_starts_once() {
+    let agent = clerk(&Arc::default());
+    let swarm = Swarm::builder(Streams::memory()).agent(&agent).build().unwrap();
+    swarm.start(&agent, request(20)).await.unwrap();
+    swarm.start(&agent, request(20)).await.unwrap();
+    let error = swarm.start(&agent, request(30)).await.err().unwrap();
+    assert_eq!(error.to_string(), "Run \"run\" was already started with a different request.");
+    assert!(swarm.decide("other/0/0/x", Approved::Yes).await.is_err());
+}
+
+/// Set `PARADE_URSULA_URL` to a running server, for example `http://127.0.0.1:4437`.
+#[tokio::test]
+async fn a_run_on_ursula() {
+    let Ok(url) = std::env::var("PARADE_URSULA_URL") else { return };
+    let agent = clerk(&Arc::default());
+    let bucket = format!("parade-test-{}", std::process::id());
+    let ursula = parade::Ursula::new(url, bucket).unwrap();
+    let swarm = Swarm::builder(ursula).agent(&agent).build().unwrap();
+    let worker = swarm.work(WorkerOptions::default()).unwrap();
+    let outcome = run_to_end(&swarm, &agent, 20).await;
+    assert_eq!(outcome.result.unwrap().unwrap(), "20 for run/0/0");
+    worker.stop().await;
+}
+
+/// A run named like the list of runs must not be confused with it, and `stop` leaves nothing.
+#[tokio::test]
+async fn stop_leaves_nothing_behind() {
+    for name in ["run", "runs"] {
+        let agent = clerk(&Arc::default());
+        let swarm = Swarm::builder(Streams::memory()).agent(&agent).build().unwrap();
+        let held = Arc::new(());
+        let holds = held.clone();
+        let on_error = Arc::new(move |_| drop(holds.clone()));
+        let worker = swarm.work(WorkerOptions { on_error, ..quick() }).unwrap();
+        let request = RunRequest { run_id: name.into(), ..request(20) };
+        swarm.start(&agent, request).await.unwrap().outcome().await.unwrap();
+        worker.stop().await;
+        sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(Arc::strong_count(&held), 1, "after a run named {name}");
+    }
+}
+
+/// As from a later version of Parade. Needs a server, because memory streams cannot be written
+/// from outside.
+#[tokio::test]
+async fn a_line_it_cannot_read_stops_only_that_run() {
+    let Ok(url) = std::env::var("PARADE_URSULA_URL") else { return };
+    let agent = clerk(&Arc::default());
+    let bucket = format!("parade-lines-{}", std::process::id());
+    let swarm =
+        Swarm::builder(parade::Ursula::new(&url, &bucket).unwrap()).agent(&agent).build().unwrap();
+    let odd = RunRequest { run_id: "odd".into(), ..request(20) };
+    swarm.start(&agent, odd).await.unwrap();
+    let line = r#"[{"type":"from-later","op":"x"}]"#;
+    let post = reqwest::Client::new().post(format!("{url}/{bucket}/run-odd")).body(line);
+    let answer = post.header("content-type", "application/json").send().await.unwrap();
+    assert!(answer.status().is_success());
+
+    let problems = Arc::new(Mutex::new(Vec::new()));
+    let seen = problems.clone();
+    let on_error = Arc::new(move |error: Failure| seen.lock().unwrap().push(error.name));
+    let worker = swarm.work(WorkerOptions { on_error, ..WorkerOptions::default() }).unwrap();
+    run_to_end(&swarm, &agent, 20).await.result.unwrap().unwrap();
+    assert_eq!(*problems.lock().unwrap(), ["UnreadableStreamError"]);
+    timeout(Duration::from_secs(5), worker.stop()).await.unwrap();
+}

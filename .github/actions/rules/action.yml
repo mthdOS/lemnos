@@ -1,0 +1,23 @@
+name: Build the rules
+description: Installs the Blood compiler and compiles packages/blood, which both packages ship.
+
+runs:
+  using: composite
+  steps:
+    # The checksum is pinned here, so a replaced download fails.
+    - name: Install Blood 0.0.25
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y clang lld
+        archive="$RUNNER_TEMP/blood.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+        echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/blood"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+        echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+    - name: Compile the rules
+      shell: bash
+      run: node tooling/scripts/build-rules.mjs

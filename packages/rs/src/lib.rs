@@ -1,0 +1,25 @@
+//! Runs application actions, like refunding a payment, safely when an agent, automation or API
+//! asks for them. See <https://parade.method.computer>.
+
+mod capability;
+mod execute;
+mod input;
+mod memory;
+mod outcome;
+mod parade;
+mod rules;
+mod streams;
+mod swarm;
+
+pub use capability::{ActionError, Capability, CapabilityBuilder, Context, Request};
+pub use outcome::{ConfigurationError, Evidence, Outcome, Status, Stopped};
+pub use parade::{ApprovalRequest, Decision, Parade, ParadeBuilder};
+pub use streams::{Streams, ursula::Ursula};
+pub use swarm::{
+    Approved, Run, RunOutcome, RunRequest, Swarm, SwarmBuilder,
+    agent::{Agent, Failure, Task},
+    worker::{Worker, WorkerOptions},
+};
+
+/// Any error of your own code. `?` turns every error type into it.
+pub type Error = Box<dyn std::error::Error + Send + Sync>;

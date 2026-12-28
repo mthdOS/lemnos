@@ -14,6 +14,11 @@ export type {
 export { memoryStore } from "./store/memory.ts";
 export { agent } from "./swarm/agent.ts";
 export type { Agent, Task, TaskOutcome } from "./swarm/agent.ts";
+export type {
+  SwarmApprovalDecision,
+  SwarmApproveHandler,
+  SwarmDecision,
+} from "./swarm/approval.ts";
 export { createSwarm } from "./swarm/swarm.ts";
 export type { RunOutcome, RunRequest, Swarm, SwarmOptions } from "./swarm/swarm.ts";
 export type { Worker, WorkerOptions } from "./swarm/worker.ts";

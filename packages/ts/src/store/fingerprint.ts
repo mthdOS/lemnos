@@ -1,3 +1,5 @@
+import { Machine } from "../rules.ts";
+
 /**
  * Thrown when a value falls outside the durable value domain — plain
  * JSON-shaped data — and cannot be fingerprinted deterministically.
@@ -13,18 +15,23 @@ export class UnfingerprintableValueError extends Error {
 }
 
 /**
- * Produces a deterministic string for one capability's validated input.
- *
- * Object key order must not affect the result — two semantically identical
- * inputs must fingerprint identically regardless of how their keys were
- * constructed — so this canonicalizes objects by sorting keys before
- * serializing, rather than relying on `JSON.stringify`'s insertion order.
+ * One string for one input, whatever order its keys were added in. Swarms use
+ * it directly; for a single action the rules do the same.
  */
 export function fingerprintInput(capability: string, input: unknown): string {
-  return `${capability}:${canonicalize(input)}`;
+  const rules = new Machine<string, string>("input");
+  try {
+    return `${capability}:${rules.step(spellInput(input))}`;
+  } finally {
+    rules.free();
+  }
 }
 
-function canonicalize(value: unknown, ancestors: Set<object> = new Set()): string {
+/**
+ * Writes a value as the text that packages/blood/input.blood reads: JSON, plus
+ * `12n` for a bigint and `Date(..)` for a date. The rules sort the keys.
+ */
+export function spellInput(value: unknown, ancestors: Set<object> = new Set()): string {
   if (value === null) {
     return "null";
   }
@@ -61,7 +68,7 @@ function canonicalize(value: unknown, ancestors: Set<object> = new Set()): strin
     return `Date(${new Date(time).toISOString()})`;
   }
   // Built-ins keep their state in internal slots, not enumerable own
-  // properties, so canonicalizing them as objects would collapse different
+  // properties, so writing them as objects would collapse different
   // values to `{}` and make different inputs look identical. They are
   // detected by brand check (immune to a spoofed toStringTag or a swapped
   // prototype) and by tag.
@@ -92,17 +99,13 @@ function canonicalize(value: unknown, ancestors: Set<object> = new Set()): strin
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      return `[${value.map((item) => canonicalize(item, ancestors)).join(",")}]`;
+      return `[${value.map((item) => spellInput(item, ancestors)).join(",")}]`;
     }
     // An `undefined` property is treated as absent, matching how JSON and
     // most schema libraries treat an omitted optional field.
-    const keys = Object.keys(value)
-      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-      .sort();
-    const entries = keys.map(
-      (key) =>
-        `${JSON.stringify(key)}:${canonicalize((value as Record<string, unknown>)[key], ancestors)}`,
-    );
+    const entries = Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => `${JSON.stringify(key)}:${spellInput(item, ancestors)}`);
     return `{${entries.join(",")}}`;
   } finally {
     ancestors.delete(value);

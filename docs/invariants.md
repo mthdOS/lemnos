@@ -66,6 +66,17 @@ Missing, invalid, rejected, or failed approval cannot authorize a side effect.
 Failure example:
 Parade executes a high-value refund because the approval provider timed out.
 
+## An approval covers one exact action
+
+Rule:
+In a swarm, the first answer to an approval must be the only one that counts, and a yes must count only for the input that was shown to the person. Parade must save that an action waits before it asks. An approval without an answer must expire as rejected.
+
+Why:
+The person can answer days later, when another worker continues the task. What runs then must be what they saw.
+
+Failure example:
+A person approves a refund of $700, the agent computes $900 on its next attempt, and the old yes covers it.
+
 ## Application owns approval evidence
 
 Rule:
@@ -168,6 +179,17 @@ A frozen worker can wake up long after another took its task. All workers must r
 
 Failure example:
 Two workers with different clocks each decide that the other's claim has expired.
+
+## A worker never guesses what a line means
+
+Rule:
+A worker must not apply part of a stream that holds a line it cannot read. It must leave that run to other workers, and go on with the rest.
+
+Why:
+All workers must reach the same state from the same lines. One that skips a line would disagree with the others about who holds a task.
+
+Failure example:
+A new version writes a line that pauses a run. An old worker skips it and goes on sending emails.
 
 ## One task has one history
 

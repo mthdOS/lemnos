@@ -2,8 +2,16 @@
 
 Commands for working on Parade itself. This repository uses Bun 1.3.11.
 
+The rules in `packages/blood` are written in [Blood](https://github.com/anomalyco/blood) 0.0.25, which also needs `clang` and `wasm-ld`. Compile them first, and again after every change to them:
+
 ```bash
 bun install --frozen-lockfile
+bun run rules
+```
+
+TypeScript:
+
+```bash
 bun run format:check
 bun run lint
 bun run typecheck
@@ -12,6 +20,24 @@ bun run build
 bun run package:check
 bun run package:smoke
 ```
+
+The rules, in `packages/blood`:
+
+```bash
+blood check
+blood lint
+blood test --release
+```
+
+Rust, in `packages/rs`:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Two checks need a running Ursula server that keeps its data on disk (`[raft.wal]` with a `path`). Set `PARADE_URSULA_URL` to its address, and the TypeScript and Rust tests also run against it. The crash test in `packages/ts/scripts/crash/test.ts` kills workers and the server while a swarm is running, and explains its options at the top. `packages/ts/scripts/crash/ursula.toml` configures such a server, and the workflow `swarm.yml` runs both checks.
 
 `packages/ts/README.md` must match the root `README.md`. Run `bun run readme:check` after editing either one.
 

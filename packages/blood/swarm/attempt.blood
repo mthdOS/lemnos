@@ -1,0 +1,392 @@
+/// One worker's attempt at one task: claims it, runs the agent, saves its steps and reports how
+/// it ended.
+///
+/// The agent's code can outlive the attempt, for example when a time limit passes. After the
+/// attempt has ended, nothing the agent does has any effect, except that an action it had
+/// started still records its outcome.
+namespace parade.attempt
+
+/// After this many silent workers at one step, the next worker reports the task as failed
+/// instead of running it. The task itself may be what stops them.
+const MAX_LOST_WORKERS: u64 = 10
+/// How often a lost outcome is asked for or repeated before a person must look.
+const RECOVERY_TRIES: u64 = 5
+/// Trying again at once would fail in the same way, thousands of times a second.
+const PAUSE_MS: f64 = 1000.0
+
+/// What a capability allows when nobody knows whether its action happened.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Recovery { None, Repeat, Ask }
+
+/// What the agent asks for. `problem` says why a value is not JSON.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase")
+pub enum Call {
+    Step { name: str, cost: f64 }
+    Act { name: str, recovery: Recovery, @std.Json(raw: true, omit_empty: true) input: str = "", problem: Option<str> }
+    Delegate { agent: str, children: Vec<parade.run.Child>, problem: Option<str> }
+}
+
+/// Why a line went to the task's stream. It comes back with the answer.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Reason { Begin, CaughtError, Result, ActionStart, ActionWait, ActionOutcome, LostOutcome, FoundOutcome }
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Wake { Release, ReportFailure, RecoverAction }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase")
+pub enum Event {
+    /// The run's stream has shown whether the last line counted.
+    Written { counted: bool }
+    NotWritten { error: parade.run.Failure }
+    /// Everything in the task's stream after the last offset, up to and including the line.
+    Logged { reason: Reason, lines: parade.lines.Lines<parade.history.Line>, offset: str }
+    NotLogged { reason: Reason, error: parade.run.Failure }
+    Woke { wake: Wake }
+
+    Called { call: Call }
+    Returned { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str> }
+    /// The agent threw, or cannot run at all, in which case `isFinal`.
+    Crashed { error: parade.run.Failure, @std.Json(rename: "isFinal") is_final: bool }
+    TimedOut { ms: f64 }
+
+    Worked { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str> }
+    Threw { error: parade.run.Failure }
+
+    /// The execution wants to claim its key, or to record its outcome.
+    Claiming { @std.Json(rename: "inputFingerprint") input_fingerprint: str }
+    /// The execution needs a person's approval.
+    Approving
+    /// The person will answer later, but not after `expiresAt`. If they answer at once, the
+    /// execution comes back with `Claiming`, because it is about to run.
+    Pending { @std.Json(rename: "expiresAt") expires_at: f64 }
+    Recording { outcome: parade.history.Outcome, problem: Option<str> }
+    Executed
+    /// The input can never be accepted.
+    Refused { error: parade.run.Failure }
+    Found { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str>, @std.Json(rename: "inputFingerprint") input_fingerprint: str }
+    NotFound
+
+    /// Another worker has the task, or the run has ended.
+    Lost
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Ask {
+    Write { line: parade.run.Line }
+    Log { reason: Reason, stream: str, @std.Json(omit_empty: true) offset: Option<str>, line: parade.history.Line }
+    Sleep { wake: Wake, ms: f64 }
+    /// Validates the input and calls the agent.
+    Run { run: str, task: str, principal_id: str, agent: str, @std.Json(raw: true, omit_empty: true) input: str = "" }
+    /// Does the work of the current step.
+    Work
+    /// Runs the capability, with its claim and outcome kept here.
+    Execute { @std.Json(raw: true, omit_empty: true) input: str = "", idempotency_key: str }
+    /// Asks the capability whether the action happened.
+    Recover { @std.Json(raw: true, omit_empty: true) input: str = "", idempotency_key: str }
+    Claimed { execution_id: str }
+    Recorded
+    /// Asks the application for a decision, which it may give later by this id.
+    AskPerson { approval_id: str }
+    Decided { approved: bool }
+    StoreFailed { error: parade.run.Failure }
+    Answer { @std.Json(raw: true, omit_empty: true) result: str = "", @std.Json(omit_empty: true) error: Option<parade.run.Failure> }
+    /// The agent's call throws what its work threw.
+    Rethrow
+    Abort { error: parade.run.Failure }
+    Report { error: parade.run.Failure }
+    /// The worker has room for another task.
+    Release
+    /// Nothing more can happen here.
+    Forget
+}
+
+/// Which line of the attempt the run's stream has not shown yet.
+@derive(Copy, std.Eq)
+enum Writing { Nothing, Spend, Delegate, Wait, HandBack, End }
+
+@derive(Copy, std.Eq)
+enum Phase { Claiming, Opening, Running, Finishing, Failing, Ended }
+
+/// `final` when another attempt could not end differently.
+struct Failed { error: parade.run.Failure, is_final: bool }
+
+/// A step that threw. Only when the agent carries on is its error part of the history.
+struct Thrown { name: str, error: parade.run.Failure }
+
+pub struct Attempt {
+    pub run: str
+    pub task: str
+    pub claim: str
+    phase: Phase
+    writing: Writing
+    number: u64
+    ops: u64
+    history: parade.history.History
+    offset: Option<str>
+    next: u64
+    call: Option<Call>
+    thrown: Option<Thrown>
+    failed: Option<Failed>
+    tries: u64
+    is_repeat: bool
+    /// Of the input that the current execution has validated.
+    input_fingerprint: str
+    is_executing: bool
+    /// The worker takes no new steps.
+    is_stopping: bool
+    random: f64
+}
+
+pub fn Attempt.new(run: str, task: str, claim: str) -> Attempt {
+    Attempt {
+        run: run.clone(), task: task.clone(), claim: claim.clone(), phase: .Claiming, writing: .Nothing, number: 0, ops: 0
+        history: parade.history.History.new(), offset: .None, next: 0, call: .None, thrown: .None, failed: .None
+        tries: 0, is_repeat: false, input_fingerprint: "", is_executing: false, is_stopping: false, random: 0.0
+    }
+}
+
+/// Nothing more can happen: the task is gone, and no action is still on its way.
+pub fn Attempt.is_over(attempt: Attempt) -> bool { attempt.phase == .Ended && !attempt.is_executing }
+
+/// Whether the attempt has a claim that no longer holds the task.
+pub fn Attempt.is_lost(attempt: Attempt, run: parade.run.Run) -> bool {
+    match attempt.phase { .Claiming | .Ended => false, _ => run.held(attempt.task, attempt.claim).is_none() }
+}
+
+/// `random` is anywhere from 0 to 1.
+pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_stopping: bool, random: f64) -> Vec<Ask> {
+    attempt.is_stopping = is_stopping
+    attempt.random = random
+    let asks: Vec<Ask> = []
+    match event {
+        .Written(counted) => attempt.written(counted, run, mut asks)
+        .NotWritten(error) => match attempt.phase {
+            .Claiming | .Failing => attempt.pause(error, mut asks)
+            _ => attempt.fail(error, false, run, mut asks)
+        }
+        .Logged { reason, lines, offset } => {
+            let .Read(known) = lines else { return attempt.step(.NotLogged { reason, error: parade.lines.unreadable(attempt.stream()) }, run, is_stopping, random) }
+            attempt.offset = .Some(offset.clone())
+            for line in known { attempt.history.apply(line) }
+            if attempt.history.latest_attempt == attempt.number { attempt.logged(reason, run, mut asks) } else {
+                if is_for_store(reason) { asks.push(.StoreFailed(plain(SUPERSEDED))) }
+                attempt.leave(SUPERSEDED, mut asks)
+            }
+        }
+        .NotLogged { reason, error } => {
+            if is_for_store(reason) { asks.push(.StoreFailed(error.clone())) }
+            // Without the stream, nobody can say which actions are unknown. The worker gives the
+            // task back instead of reporting a failure.
+            if attempt.phase == .Opening { attempt.pause(error, mut asks) } else { attempt.fail(error, false, run, mut asks) }
+        }
+        .Woke(wake) => match wake {
+            .Release => attempt.leave("The worker lets the task go.", mut asks)
+            .ReportFailure => attempt.report_failure(mut asks)
+            .RecoverAction => attempt.recover(mut asks)
+        }
+        .Called(call) => attempt.called(call, run, mut asks)
+        .Returned { result, problem } => attempt.returned(result, problem, run, mut asks)
+        .Crashed { error, is_final } => attempt.fail(error, is_final, run, mut asks)
+        .TimedOut(ms) => {
+            let error = parade.run.Failure { name: "TimeoutError", message: "Step ${attempt.next} took longer than ${number(ms)} ms." }
+            attempt.fail(error, false, run, mut asks)
+        }
+        .Worked { result, problem } => match problem {
+            .None => attempt.save(result, mut asks)
+            .Some(why) => attempt.fail(plain("The result of step \"${name_of(attempt.call)}\" is not JSON: $why"), true, run, mut asks)
+        }
+        .Threw(error) => {
+            attempt.is_executing = false
+            attempt.throw(error, mut asks)
+        }
+        .Claiming(input_fingerprint) => {
+            attempt.is_executing = attempt.phase == .Running
+            attempt.input_fingerprint = input_fingerprint.clone()
+            attempt.claim_action(mut asks)
+        }
+        .Approving => attempt.approve(run, mut asks)
+        .Pending(expires_at) => if attempt.phase == .Running && attempt.history.action(attempt.next) is .Some(action) {
+            attempt.writing = .Wait
+            asks.push(.Write(.Wait { op: attempt.new_id(), task: attempt.task.clone(), claim: attempt.claim.clone(), approval: attempt.approval_id(action), expires_at }))
+        }
+        .Recording { outcome, problem } => attempt.record_action(outcome, problem, mut asks)
+        .Executed => {
+            attempt.is_executing = false
+            attempt.tries += 1
+            attempt.act(run, mut asks)
+        }
+        .Refused(error) => {
+            attempt.is_executing = false
+            // What was refused before it started is an answer that the agent can act on.
+            if attempt.history.action(attempt.next).is_some() { attempt.throw(error, mut asks) } else { attempt.refuse(error, run, mut asks) }
+        }
+        .Found { result, problem, input_fingerprint } => if attempt.history.action(attempt.next) is .Some(action) {
+            let evidence = attempt.evidence(action.execution_id, input_fingerprint, run)
+            attempt.log_outcome(.FoundOutcome, parade.history.Outcome { status: .Succeeded, result: result.clone(), error: .None, evidence }, problem, mut asks)
+        }
+        .NotFound => {
+            attempt.tries += 1
+            attempt.act(run, mut asks)
+        }
+        .Lost => attempt.leave("The task has moved to another worker.", mut asks)
+    }
+    if attempt.is_over() { asks.push(.Forget) }
+    asks
+}
+
+// Claiming, ending
+
+priv fn Attempt.written(mut attempt: Attempt, counted: bool, run: parade.run.Run, mut asks: Vec<Ask>) {
+    let held = run.held(attempt.task, attempt.claim)
+    let writing = std.mem.replace(mut attempt.writing, .Nothing)
+    match attempt.phase {
+        // The next claim may already have arrived in the same batch of lines.
+        .Claiming => {
+            let .Some(at) = held else { return attempt.end(mut asks) }
+            attempt.phase = .Opening
+            attempt.number = run.tasks[at].attempts
+            attempt.log(.Begin, .Attempt(attempt.number), mut asks)
+        }
+        // A step that the agent did not wait for can still be on its way.
+        .Finishing | .Failing => if writing == .End || held.is_none() { attempt.leave("The attempt has ended.", mut asks) }
+        .Running => match writing {
+            .HandBack => attempt.leave("The worker is shutting down.", mut asks)
+            _ if held.is_none() && !(counted && (writing == .Delegate || writing == .Wait)) => attempt.leave("The task has moved to another worker.", mut asks)
+            _ if !counted => {
+                attempt.fail(plain("The run's budget is spent: ${number(run.spent)} of ${number(run.budget)} used, and this step needs ${number(cost_of(attempt.call))}."), true, run, mut asks)
+            }
+            .Delegate => attempt.leave("The task waits for the tasks it delegated.", mut asks)
+            .Wait => attempt.leave("The task waits for a person's approval.", mut asks)
+            _ => if attempt.call is .Some(.Act { .. }) { attempt.act(run, mut asks) } else { asks.push(.Work) }
+        }
+        _ => {}
+    }
+}
+
+/// Ends the attempt with an error, unless it has ended already.
+fn Attempt.fail(mut attempt: Attempt, error: parade.run.Failure, is_final: bool, run: parade.run.Run, mut asks: Vec<Ask>) {
+    match attempt.phase { .Failing | .Ended => return, _ => {} }
+    attempt.phase = .Failing
+    attempt.failed = .Some(Failed { error: error.clone(), is_final })
+    asks.push(.Abort(error.clone()))
+    if is_final { return attempt.report_failure(mut asks) }
+    // Whatever failed may need a moment, for example a model's rate limit.
+    let failures = if run.held(attempt.task, attempt.claim) is .Some(at) { run.tasks[at].failures } else { 0 }
+    asks.push(.Sleep { wake: .ReportFailure, ms: std.num.min(30000.0, grown(500.0, 4.0, failures)) * (0.5 + attempt.random) })
+}
+
+priv fn Attempt.report_failure(mut attempt: Attempt, mut asks: Vec<Ask>) {
+    let .Some(failed) = attempt.failed.clone() else { return }
+    if attempt.phase != .Failing { return }
+    attempt.writing = .End
+    asks.push(.Write(.Fail {
+        op: attempt.new_id(), task: attempt.task.clone(), claim: attempt.claim.clone(), error: failed.error.clone()
+        is_final: failed.is_final, unknown_actions: attempt.unknown_actions()
+    }))
+}
+
+/// A write can fail here and still reach the store. The worker therefore hands back every task
+/// that it holds and does not work on.
+priv fn Attempt.pause(mut attempt: Attempt, error: parade.run.Failure, mut asks: Vec<Ask>) {
+    asks.push(.Report(error.clone()))
+    asks.push(.Sleep { wake: .Release, ms: PAUSE_MS })
+}
+
+/// Stops without failing. The agent's code never learns why its call does not answer.
+fn Attempt.leave(mut attempt: Attempt, why: str, mut asks: Vec<Ask>) {
+    if attempt.phase == .Ended { return }
+    asks.push(.Abort(plain(why)))
+    attempt.end(mut asks)
+}
+
+priv fn Attempt.end(mut attempt: Attempt, mut asks: Vec<Ask>) {
+    attempt.phase = .Ended
+    asks.push(.Release)
+}
+
+// The task's stream
+
+fn Attempt.log(mut attempt: Attempt, reason: Reason, move line: parade.history.Line, mut asks: Vec<Ask>) {
+    asks.push(.Log { reason, stream: attempt.stream(), offset: attempt.offset.clone(), line })
+}
+
+priv fn Attempt.logged(mut attempt: Attempt, reason: Reason, run: parade.run.Run, mut asks: Vec<Ask>) {
+    match reason {
+        .Begin => attempt.start(run, mut asks)
+        .CaughtError => {
+            attempt.next += 1
+            attempt.begin_step(run, mut asks)
+        }
+        .Result => attempt.answer(run, mut asks)
+        .ActionStart => attempt.claim_action(mut asks)
+        .ActionWait => if attempt.phase == .Running && attempt.history.action(attempt.next) is .Some(action) { asks.push(.AskPerson(attempt.approval_id(action))) }
+        .ActionOutcome => asks.push(.Recorded)
+        .LostOutcome | .FoundOutcome => attempt.act(run, mut asks)
+    }
+}
+
+priv fn Attempt.stream(attempt: Attempt) -> str { "task-${attempt.run}-${attempt.task}" }
+
+fn Attempt.unknown_actions(attempt: Attempt) -> Vec<str> {
+    let keys: Vec<str> = []
+    for index in attempt.history.unknown_actions() { keys.push(attempt.key(index)) }
+    keys
+}
+
+/// Stays the same in every attempt, so that a service recognizes a repeat.
+fn Attempt.key(attempt: Attempt, step: u64) -> str { "${attempt.run}/${attempt.task}/$step" }
+
+fn Attempt.new_id(mut attempt: Attempt) -> str {
+    attempt.ops += 1
+    "${attempt.claim}.${attempt.ops}"
+}
+
+const SUPERSEDED: str = "A later attempt has taken over this task."
+const CHANGED: str = "Do work that can change between attempts inside task.step()."
+
+priv fn is_for_store(reason: Reason) -> bool { reason == .ActionStart || reason == .ActionOutcome }
+
+fn plain(message: str) -> parade.run.Failure { parade.run.Failure { name: "Error", message: message.clone() } }
+
+fn name_of(call: Option<Call>) -> str {
+    match call {
+        .Some(.Step { name, .. }) | .Some(.Act { name, .. }) => name.clone()
+        .Some(.Delegate { agent, .. }) => "delegate to $agent"
+        .None => ""
+    }
+}
+
+fn cost_of(call: Option<Call>) -> f64 {
+    match call {
+        .Some(.Step { cost, .. }) => cost
+        .Some(.Delegate { children, .. }) => children.len().to_f64()
+        _ => 1.0
+    }
+}
+
+fn settled_children(run: parade.run.Run, task: str, step: u64) -> Option<Vec<parade.run.Settled>> {
+    let outcomes: Vec<parade.run.Settled> = []
+    while run.find(parade.run.child_id(task, step, outcomes.len())) is .Some(at) {
+        let .Some(outcome) = run.tasks[at].outcome.clone() else { return .None }
+        outcomes.push(outcome)
+    }
+    if outcomes.is_empty() { .None } else { .Some(outcomes) }
+}
+
+fn grown(start: f64, factor: f64, times: u64) -> f64 {
+    let ms = start
+    for _ in 0u64..times { ms *= factor }
+    ms
+}
+
+/// Whole numbers without the `.0`.
+priv fn number(value: f64) -> str {
+    let text = std.json.encode(value)
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}

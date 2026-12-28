@@ -1,11 +1,12 @@
 import { ParadeConfigurationError } from "../errors.ts";
+import { Machine } from "../rules.ts";
 import { validateInput } from "../schema.ts";
 import { fingerprintInput } from "../store/fingerprint.ts";
 import type { Streams } from "../streams/streams.ts";
 import { agentDefinition, type Agent, type TaskOutcome } from "./agent.ts";
-import { RUNS_STREAM, runStream, type RunListEvent } from "./live-run.ts";
-import { RunState, type RunEvent } from "./run.ts";
-import { loadError } from "./task-log.ts";
+import { decide, type SwarmApproveHandler, type SwarmDecision } from "./approval.ts";
+import { loadOutcome } from "./attempt.ts";
+import { RUNS_STREAM, runStream, stringify } from "./protocol.ts";
 import { startWorker, type Worker, type WorkerOptions } from "./worker.ts";
 
 /** The largest delay `setTimeout` honors; larger values fire immediately. */
@@ -15,6 +16,8 @@ export type SwarmOptions = {
   readonly streams: Streams;
   /** The agents this process knows. Its workers take only their tasks. */
   readonly agents: readonly Agent<unknown, unknown>[];
+  /** Decides on every action that needs approval, now or later. Without it, they are rejected. */
+  readonly approve?: SwarmApproveHandler;
 };
 
 export type RunRequest<Input> = {
@@ -51,6 +54,11 @@ export type Swarm = {
      */
     outcome(options?: { readonly signal?: AbortSignal }): Promise<RunOutcome<Result>>;
   }>;
+  /**
+   * Answers an approval that `approve` left pending. The first answer counts, and
+   * the returned one is that. Asking again after an error is safe.
+   */
+  decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
   /** Starts working on tasks in this process. */
   work(options?: WorkerOptions): Worker;
 };
@@ -82,10 +90,10 @@ export function createSwarm(options: SwarmOptions): Swarm {
         throw new ParadeConfigurationError("budget must be a number greater than 0.");
       }
       // Workers get the input as JSON, so that is the form to check and compare.
-      const json = JSON.stringify({ agent: agent.name, input: request.input });
+      const json = stringify({ agent: agent.name, input: request.input })!;
       const task = JSON.parse(json) as { agent: string; input: unknown };
       await validateInput(agentDefinition(agent).input, task.input);
-      const start: RunEvent = {
+      const start: RunStart = {
         type: "start",
         op: crypto.randomUUID(),
         principalId,
@@ -95,13 +103,15 @@ export function createSwarm(options: SwarmOptions): Swarm {
       const description = describeStart(start);
       const stream = runStream(runId);
       await streams.append(stream, [start]);
-      const [first] = (await streams.read(stream)).events as (typeof start)[];
+      const [first] = (await streams.read(stream)).events as RunStart[];
       if (describeStart(first!) !== description) {
         throw new Error(`Run "${runId}" was already started with a different request.`);
       }
-      await streams.append(RUNS_STREAM, [{ type: "started", run: runId } satisfies RunListEvent]);
+      await streams.append(RUNS_STREAM, [{ type: "started", run: runId }]);
       return { outcome: ({ signal } = {}) => waitForOutcome(streams, runId, signal) };
     },
+
+    decide: (decision) => decide(streams, decision),
 
     work({
       concurrency = 10,
@@ -119,13 +129,33 @@ export function createSwarm(options: SwarmOptions): Swarm {
           );
         }
       }
-      return startWorker(streams, agents, { concurrency, stepTimeoutMs, silentAfterMs, onError });
+      return startWorker(streams, agents, options.approve, {
+        concurrency,
+        stepTimeoutMs,
+        silentAfterMs,
+        onError,
+      });
     },
   };
 }
 
-function describeStart(event: RunEvent): string {
-  if (event.type !== "start") return "";
+/** The first line of a run's stream. */
+type RunStart = {
+  readonly type: "start";
+  readonly op: string;
+  readonly principalId: string;
+  readonly budget: number;
+  readonly task: { readonly agent: string; readonly input: unknown };
+};
+
+/** What packages/blood/swarm/run.blood says once a run has ended. */
+type Ended<Result> = {
+  readonly outcome: TaskOutcome<Result>;
+  readonly spent: number;
+  readonly unknownActions: readonly string[];
+};
+
+function describeStart(event: RunStart): string {
   const { principalId, budget, task } = event;
   return fingerprintInput(task.agent, { principalId, budget, input: task.input });
 }
@@ -135,21 +165,19 @@ async function waitForOutcome<Result>(
   runId: string,
   signal: AbortSignal | undefined,
 ): Promise<RunOutcome<Result>> {
-  const state = new RunState();
+  const rules = new Machine<readonly unknown[], Ended<Result> | null>("run");
   const done = new AbortController();
   const stop = signal === undefined ? done.signal : AbortSignal.any([signal, done.signal]);
   try {
     for await (const { events } of streams.follow(runStream(runId), stop)) {
-      for (const event of events as RunEvent[]) state.apply(event);
-      const { outcome, spent } = state;
-      if (outcome === undefined) continue;
-      const unknownActions = [...state.unknownActions];
-      return outcome.status === "succeeded"
-        ? { ...outcome, result: outcome.result as Result, spent, unknownActions }
-        : { ...outcome, error: loadError(outcome.error), spent, unknownActions };
+      const ended = rules.step(events);
+      if (ended === null) continue;
+      const { outcome, spent, unknownActions } = ended;
+      return { ...loadOutcome(outcome), spent, unknownActions };
     }
     throw signal?.reason;
   } finally {
     done.abort();
+    rules.free();
   }
 }

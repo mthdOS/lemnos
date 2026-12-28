@@ -1,0 +1,18 @@
+# One server that keeps its data when it is killed. Without `raft.wal`, it would come back empty.
+[server]
+listen = "0.0.0.0:4437"
+cluster_id = "parade-crash"
+
+[runtime]
+core_count = 1
+
+[raft]
+node_id = 1
+group_count = 8
+
+[raft.wal]
+path = "/var/lib/ursula"
+
+[[raft.peers]]
+node_id = 1
+url = "http://127.0.0.1:4437"

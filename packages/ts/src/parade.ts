@@ -1,6 +1,9 @@
-import type { ApproveHandler } from "./execution/approval.ts";
 import type { Capability } from "./capability.ts";
-import { executeCapability, type ExecuteDependencies } from "./execution/execute.ts";
+import {
+  executeCapability,
+  type ApproveHandler,
+  type ExecuteDependencies,
+} from "./execution/execute.ts";
 import type { ExecutionRequest } from "./execution/request.ts";
 import type { ExecutionResult } from "./execution/result.ts";
 import type { ExecutionStore } from "./store/store.ts";

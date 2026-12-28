@@ -10,3 +10,9 @@ coverage/
 
 # chunk local pool state
 .chunk/*-pool.json
+
+# Built from packages/blood by tooling/scripts/build-rules.mjs
+packages/ts/rules/
+packages/rs/rules.wasm
+packages/rs/NOTICES.md
+target/
