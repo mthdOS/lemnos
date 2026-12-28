@@ -1,4 +1,4 @@
-import type { Site } from "@method/sapling";
+import type { Site } from "@mthd/sapling";
 import { Parade } from "./logo/parade";
 
 /** Each name under `sections` is a file in `content/`. `index` is the first page, at `/`. */
