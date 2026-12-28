@@ -31,13 +31,15 @@ struct Swarm {
     approved: Set<str>
     /// Set once accidents stop, so that the run can end.
     is_calm: bool
+    /// What `pay` allows once its outcome is lost.
+    recovery: parade.attempt.Recovery
 }
 
-priv fn Swarm.new(seed: u64) -> Swarm {
+priv fn Swarm.new(seed: u64, recovery: parade.attempt.Recovery) -> Swarm {
     let start = parade.run.Line.Start { op: "start", principal_id: "ana", budget: 1000.0, task: parade.run.Child { agent: "agent" } }
     Swarm {
         random: std.rand.seeded(seed), now: 0.0, list: [parade.worker.Listed { change: .Started, run: "r" }], run: [start], tasks: Map.new()
-        signs: Map.new(), members: [], joined: 0, ops: 0, effects: Map.new(), asked: [], approved: Set.new(), is_calm: false
+        signs: Map.new(), members: [], joined: 0, ops: 0, effects: Map.new(), asked: [], approved: Set.new(), is_calm: false, recovery
     }
 }
 
@@ -137,11 +139,14 @@ priv fn Swarm.play(mut swarm: Swarm, mut member: Member, claim: str, ask: parade
             let step = member.step.get_cloned(claim) ?? 0
             member.step.insert(claim.clone(), step + 1)
             let event: parade.attempt.Event = if step < ACTIONS.len() {
-                .Called(.Act { name: ACTIONS[step].clone(), recovery: .None, problem: .None })
+                .Called(.Act { name: ACTIONS[step].clone(), recovery: if step == 1 { swarm.recovery } else { .None }, problem: .None })
             } else { .Returned { problem: .None } }
             member.tell_attempt(claim, event)
         }
-        .Execute { .. } => member.jobs.push(.Tell { claim: claim.clone(), event: .Claiming("print") })
+        .Execute { .. } => {
+            let _ = member.approved.remove(claim)
+            member.jobs.push(.Tell { claim: claim.clone(), event: .Claiming("print") })
+        }
         .Claimed(_) => {
             let needs_person = member.step.get_cloned(claim) == .Some(2) && !member.approved.contains(claim)
             if needs_person { member.jobs.push(.Tell { claim: claim.clone(), event: .Approving }) } else { swarm.act(mut member, claim) }
@@ -151,7 +156,7 @@ priv fn Swarm.play(mut swarm: Swarm, mut member: Member, claim: str, ask: parade
             if swarm.random.below(5) == 0 {
                 swarm.approved.insert(approval_id.clone())
                 member.approved.insert(claim.clone())
-                return member.jobs.push(.Tell { claim: claim.clone(), event: .Claiming("print") })
+                return member.jobs.push(.Tell { claim: claim.clone(), event: .Approved })
             }
             swarm.asked.push(approval_id.clone())
             member.jobs.push(.Tell { claim: claim.clone(), event: .Pending(swarm.now + 20000.0) })
@@ -189,9 +194,10 @@ priv fn Swarm.believed(swarm: Swarm, step: u64) -> Option<parade.history.Action>
 }
 
 test "no accident makes an action happen twice, without approval, or without anyone knowing" {
-    let (finished, approved, unknown) = (0u64, 0u64, 0u64)
+    let (finished, approved, unknown, repeated) = (0u64, 0u64, 0u64, 0u64)
     for seed in 1u64..=400 {
-        let swarm = Swarm.new(seed)
+        let can_repeat = seed % 2 == 0
+        let swarm = Swarm.new(seed, if can_repeat { .Repeat } else { .None })
         let steps: u64 = 0
         while swarm.ended().is_none() && steps < 20000 {
             for _ in 0u64..50 { swarm.advance() }
@@ -203,25 +209,26 @@ test "no accident makes an action happen twice, without approval, or without any
         for step in 0..ACTIONS.len() {
             let key = "r/0/$step"
             let happened = swarm.effects.get_cloned(key) ?? 0
-            assert happened <= 1
+            assert happened <= 1 || (step == 1 && can_repeat)
             let action = swarm.believed(step)
             let status: Option<parade.action.Status> = if action is .Some(known) && known.outcome is .Some(outcome) { .Some(outcome.status) } else { .None }
             let is_listed = ended.unknown_actions.contains(key)
-            if status == .Some(.Succeeded) { assert happened == 1 }
+            if status == .Some(.Succeeded) { assert happened > 0 }
             if status == .Some(.Rejected) { assert happened == 0 }
             // Whatever happened is either recorded as a success or listed for a person to check.
-            if happened == 1 && status != .Some(.Succeeded) { assert is_listed }
+            if happened > 0 && status != .Some(.Succeeded) { assert is_listed }
             if is_listed { unknown += 1 }
-            if step == 1 && happened == 1 {
+            if step == 1 && happened > 0 {
                 let .Some(paid) = action else { assert false; return }
                 let run = parade.run.Run.new()
                 let _ = run.follow(swarm.run)
                 let approval = "$key/${paid.execution_id}"
                 assert swarm.approved.contains(approval) || run.decision(approval) == .Some(true)
                 approved += 1
+                if happened > 1 && swarm.approved.contains(approval) { repeated += 1 }
             }
         }
     }
     // The accidents must not be so many that nothing else is tested.
-    assert finished > 200 && approved > 100 && unknown > 20
+    assert finished > 200 && approved > 100 && unknown > 20 && repeated > 5
 }

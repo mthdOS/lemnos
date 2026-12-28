@@ -1,10 +1,7 @@
 //! Runs a capability for an agent, with its claim and outcome kept in the task's stream, so that
 //! an action in a swarm passes the same checks in the same order as a single one.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use serde::{Serialize, de::DeserializeOwned};
@@ -24,7 +21,6 @@ use crate::{
     input::fingerprint,
     memory::{Claim, Saved},
     parade::Approve,
-    rules::lock,
 };
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -107,7 +103,6 @@ pub(super) struct Execution {
     pub claim: String,
     pub tell: mpsc::UnboundedSender<Message>,
     pub approve: Option<Arc<Approve>>,
-    pub input_fingerprint: Mutex<String>,
 }
 
 impl Execution {
@@ -122,9 +117,8 @@ impl Execution {
         }
     }
 
-    async fn ask_to_claim(&self) -> Result<String, Error> {
-        let input_fingerprint = lock(&self.input_fingerprint).clone();
-        match self.ask(AttemptEvent::Claiming { input_fingerprint }).await? {
+    async fn ask_to_claim(&self, event: AttemptEvent) -> Result<String, Error> {
+        match self.ask(event).await? {
             Reply::Claimed(execution_id) => Ok(execution_id),
             _ => Err("Parade's rules gave no answer to a claim.".into()),
         }
@@ -137,8 +131,8 @@ impl Host for Execution {
     }
 
     async fn claim(&self, evidence: Evidence) -> Result<Claim, Error> {
-        *lock(&self.input_fingerprint) = evidence.input_fingerprint;
-        Ok(Claim::Claimed(self.ask_to_claim().await?))
+        let input_fingerprint = evidence.input_fingerprint;
+        Ok(Claim::Claimed(self.ask_to_claim(AttemptEvent::Claiming { input_fingerprint }).await?))
     }
 
     async fn record(&self, outcome: Saved) -> Result<(), Error> {
@@ -163,7 +157,9 @@ impl Host for Execution {
         let decision = self.approve.as_ref().expect("the rules know of no approver")(request);
         let patience = match decision.await? {
             // The stream says that nothing has run, which is about to change.
-            Decision::Approved => return self.ask_to_claim().await.map(|_| Decision::Approved),
+            Decision::Approved => {
+                return self.ask_to_claim(AttemptEvent::Approved).await.map(|_| Decision::Approved);
+            }
             Decision::Rejected => return Ok(Decision::Rejected),
             Decision::Pending => DAY,
             Decision::PendingFor(patience) => patience,
