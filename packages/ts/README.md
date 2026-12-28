@@ -5,9 +5,7 @@
 
 **A TypeScript framework for running agent swarms.**
 
-You write each agent as a function. Parade runs them on your own compute and saves the result of every step, such as a call to the model. If a server crashes, another continues from the saved state.
-
-Agents can also call your own functions. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first.
+It runs your agents on your own compute, saves the result of every step, and checks your rules before every action. If a server crashes, another continues from the saved state.
 
 ## Install
 
