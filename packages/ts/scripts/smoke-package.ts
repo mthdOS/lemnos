@@ -16,7 +16,7 @@ try {
   ) as Array<{ filename: string; files: Array<{ path: string }> }>;
   const artifact = packed[0]!;
   const prohibitedFiles = artifact.files.filter(({ path }) =>
-    /^(scripts|src|tests)\/|^(tsconfig\.json|tsdown\.config\.ts)$/.test(path),
+    /^(examples|scripts|src|tests)\/|^(tsconfig\.json|tsdown\.config\.ts)$/.test(path),
   );
   if (prohibitedFiles.length > 0) {
     throw new Error(

@@ -1,18 +1,21 @@
 # Active work
 
-Task: `refactor/rename-to-parade`
+Two branches are open. The second is based on the first.
+
+## `refactor/rename-to-parade`
+
+- State: `REVIEW`
+- Goal: Rename the project from Lemnos to Parade.
+- Exit condition: PR merged into `main`, worktree removed, branch deleted.
+- Handoff: `docs/work/handoffs/rename-to-parade.md`
+
+## `feat/agent-swarm`
 
 - State: `REVIEW`
 - Owner: implementation
-- Branch: `refactor/rename-to-parade`
-- Worktree: `.claude/worktrees/lemnos-name-meaning-c3d114`
-- Base SHA: `5d6a00411f1a80834c96a962264a8d4e729acd8d`
-- Goal: Rename the project from Lemnos to Parade.
-- Package source diff: names only
-- Public API diff: `createParade` and `ParadeConfigurationError` replace the Lemnos names
-
-## Exit condition
-
-PR merged into `main`, worktree removed, branch deleted.
-
-Handoff: `docs/work/handoffs/rename-to-parade.md`
+- Worktree: `.claude/worktrees/lemnos-architecture-comparison-33c894`
+- Base: `refactor/rename-to-parade` at `5966124`
+- Goal: Run agents in many processes that carry on when one dies.
+- Decision: `docs/decisions/0001-swarms-on-durable-streams.md`
+- Exit condition: The rename is merged first, then this PR, then the worktree is removed.
+- Handoff: `docs/work/handoffs/agent-swarm.md`
