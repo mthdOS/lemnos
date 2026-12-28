@@ -20,6 +20,7 @@ const KINDS = {
   run: 4,
   approval: 5,
   ursula: 6,
+  postgres: 7,
 } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

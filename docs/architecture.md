@@ -127,6 +127,7 @@ The rules, in `packages/blood/`:
 | `claims.blood` | What `memoryStore()` remembers |
 | `input.blood` | How an input is spelled, so that equal inputs compare as equal |
 | `ursula.blood` | Requests to Ursula, and what to do when one fails |
+| `postgres.blood` | The Postgres store's queries, and what to do when one fails |
 | `swarm/run.blood` | The state of a run: tasks, claims, budget, approvals |
 | `swarm/history.blood` | A task's saved steps and actions |
 | `swarm/attempt.blood` | One attempt at one task |
