@@ -1,6 +1,6 @@
 # release/0.3.2
 
-State: PREPARE — not yet staged or published
+State: DONE. `@hiyorios/kaji@0.3.2` is on npm. This file is kept because it holds the only copy of the release notes: the repository has no GitHub Release for this version.
 Goal: Close fail-open paths and idempotency gaps found in review, with regression tests.
 
 ## Release notes
@@ -36,15 +36,4 @@ Bug-fix and hardening release. Upgrading from 0.3.1 needs no code changes for ty
 - Patch, not minor: every change makes an unsafe or silently wrong case fail loudly or safely, and no export or signature changed. The review recommended 0.4.0 because of the `Date` fingerprint change and new rejections. User chose 0.3.2.
 - New exports (`InvalidInputError`, `KajiConfigurationError`, `UnfingerprintableValueError`, `ApproveHandler`) are deferred to 0.4.0.
 - Tag-based, not allowlist-only, fingerprinting: objects with a custom `toStringTag` and typed arrays keep their 0.3.1 format so existing records still match.
-
-## Verification (pre-stage, local)
-
-- `bun run test`: 157 passed (new regression tests in `hardening.test.ts` and `fingerprint.test.ts`); typecheck, lint, format:check, build, `package:check` clean.
-- Two independent adversarial reviews; all blocker and should-fix findings addressed. Mutation checks confirmed the new tests fail when each fix is reverted.
-- Known and accepted: a fingerprint of a very large typed array is large and slow (pre-existing); a store that resolves `outcome` to a non-result is returned as-is.
-
-## Remaining
-
-1. Review and merge the PR into `main` (this branch also carries the unmerged `docs/plain-language` commits).
-2. Confirm `npm view @hiyorios/kaji@0.3.2` finds nothing, then run the release playbook (STAGE, INSPECT, APPROVE with 2FA, VERIFY, FINALIZE with a signed tag `v0.3.2`).
-3. In the GitHub Release body, use the notes above.
+- Known and accepted: a fingerprint of a very large typed array is large and slow, and a store that resolves `outcome` to a non-result is returned as-is.

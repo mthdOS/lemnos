@@ -11,6 +11,9 @@ coverage/
 # chunk local pool state
 .chunk/*-pool.json
 
+# Pi agent session logs
+.pi/
+
 # Built from packages/blood by tooling/scripts/build-rules.mjs
 packages/ts/rules/
 packages/rs/rules.wasm

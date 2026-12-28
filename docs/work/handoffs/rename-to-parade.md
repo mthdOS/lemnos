@@ -1,10 +1,9 @@
 # refactor/rename-to-parade
 
-State: REVIEW
-Branch: `refactor/rename-to-parade`
-Worktree: `.claude/worktrees/lemnos-name-meaning-c3d114`
+State: BLOCKED on the account owner, for the steps under "Remaining"
+Branch: `refactor/rename-to-parade`, merged into `main` in #3
 Base SHA: `5d6a00411f1a80834c96a962264a8d4e729acd8d`
-Head SHA: the tip of this branch
+Head SHA: `5966124`
 
 ## Goal
 
@@ -16,7 +15,7 @@ Rename Lemnos to Parade.
 - The name stays Parade even though Paradev (ParadevAI/Paradev), a popular open-source orchestrator for coding agents, has a similar one.
 - The npm package is `@mthd/parade`, the GitHub repository is `mthdOS/parade` (renamed from `mthdOS/lemnos`, which redirects), and the docs site is `parade.method.computer`.
 - `@mthd/lemnos` was never published, so it needs no deprecation notice.
-- Older handoffs keep the names Kaji and Lemnos because they record work done under them.
+- `release-0.3.2.md` keeps the name Kaji because it records what was released under it.
 - `docs-site.yml` still deploys to `kaji-docs`, the name of the live Cloudflare Pages project.
 
 ## Changed
@@ -43,12 +42,14 @@ Run with Bun 1.4.4 before the commit. CI uses 1.3.11.
 These need the account owner, in this order:
 
 1. Get a trademark check on "Parade". Parade (parade.ai) sells AI software to freight brokers under the same name.
-2. Choose the first `@mthd/parade` version. It cannot be 0.3.2, because the tag `v0.3.2` already marks a Kaji release.
-3. Publish `@mthd/parade` by hand once, then add a trusted publisher for `publish.yml` in `mthdOS/parade`. The workflow cannot stage a package that does not exist yet.
+2. Choose the first `@mthd/parade` version. Any version is free: the package is unpublished and this repository has no tags. Prefer one above 0.3.2, because older clones may still hold Kaji tags up to `v0.3.2`.
+3. Publish `@mthd/parade` by hand once, then add a trusted publisher for `publish.yml` in `mthdOS/parade`. The workflow cannot stage a package that does not exist yet. Allow the publisher only `npm stage publish`, and limit the `npm-release` environment to the `main` branch.
 4. Add `parade.method.computer` to the `kaji-docs` Pages project.
 5. Deploy the docs, then redirect `kaji.build`. Before steps 3 and 4 are done, the site's install command and links would fail. Merging to `main` deploys the docs automatically if the `CLOUDFLARE_API_TOKEN` secret is set.
-6. Deprecate `@hiyorios/kaji` on npm.
+6. Deprecate `@hiyorios/kaji` on npm, and update the notice on `@irogane/kaji`, which still points to it. Then delete both npm organizations. This does not depend on the steps above.
+
+`inputFingerprint` stores private input in plain text. Decide separately whether it should become a hash.
 
 ## Next
 
-Merge the pull request after step 4.
+The steps under "Remaining", in order. Add the `CLOUDFLARE_API_TOKEN` secret only after step 4.

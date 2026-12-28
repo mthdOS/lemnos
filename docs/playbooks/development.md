@@ -21,6 +21,8 @@ bun run package:check
 bun run package:smoke
 ```
 
+Run tests with `bun run test`, which uses Vitest. `bun test` starts Bun's own runner, which lacks some fake-timer methods and reports false failures.
+
 The rules, in `packages/blood`:
 
 ```bash

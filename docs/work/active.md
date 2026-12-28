@@ -1,31 +1,18 @@
 # Active work
 
-Three branches are open. Each is based on the one before it.
+## Rename to Parade
 
-## `refactor/rename-to-parade`
-
-- State: `REVIEW`
-- Goal: Rename the project from Lemnos to Parade.
-- Exit condition: PR merged into `main`, worktree removed, branch deleted.
+- State: `BLOCKED`, waiting for the account owner
+- Goal: Publish the package and the docs site under the new name. The code is renamed and merged.
+- Exit condition: `@mthd/parade` is on npm, and `parade.method.computer` shows the docs.
 - Handoff: `docs/work/handoffs/rename-to-parade.md`
 
-## `feat/agent-swarm`
+## Open points
 
-- State: `REVIEW`
-- Owner: implementation
-- Worktree: `.claude/worktrees/lemnos-architecture-comparison-33c894`
-- Base: `refactor/rename-to-parade` at `5966124`
-- Goal: Run agents in many processes that carry on when one dies.
-- Decision: `docs/decisions/0001-swarms-on-durable-streams.md`
-- Exit condition: The rename is merged first, then this PR, then the worktree is removed.
-- Handoff: `docs/work/handoffs/agent-swarm.md`
+Nobody works on these yet.
 
-## `feat/blood-core`
-
-- State: `VERIFY`
-- Owner: implementation
-- Base: `feat/agent-swarm` at `8cdc283`
-- Goal: One set of rules for TypeScript and Rust, a Rust package, and approvals that a swarm can wait for.
-- Decision: `docs/decisions/0002-one-set-of-rules-in-blood.md`
-- Exit condition: The two branches above are merged first, then this one.
-- Handoff: `docs/work/handoffs/blood-core.md`
+- The Rust crate is not published. It has no store contract, and `execute` cannot notice that its time limit has passed.
+- Streams are never deleted.
+- Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
+- Swarms are not tested with workers on separate machines, or under power loss.
+- The documentation site does not mention swarms, approvals, or Rust.
