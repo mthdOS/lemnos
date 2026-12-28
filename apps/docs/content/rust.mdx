@@ -1,6 +1,6 @@
 # Rust
 
-There is a Rust version of Parade that follows the same rules. Use it for swarms, because outside a swarm it can't save actions in a database.
+There is a Rust version of Parade that follows the same rules. It can share a swarm, and a database of saved requests, with TypeScript.
 
 The crate isn't on crates.io yet. Clone [Parade's repository](https://github.com/mthdOS/parade/tree/main/packages/rs), [compile the rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md) that it shares with TypeScript, and add the crate by its path. It needs Rust 1.94 or newer and Tokio:
 
@@ -102,7 +102,41 @@ fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
 
 Agents run it with `task.act()`. `.recover_by_repeating()` is `recover: "repeat"` in TypeScript, and `.recover(…)` takes a function that looks the action up. [Recover from crashes](/crashes) says which one to use.
 
-`Parade::builder().build()?` runs actions without a swarm, and forgets them when the process ends.
+## Run an action without a swarm
+
+`Parade` runs single actions, as `createParade()` does in TypeScript. To save the requests in Postgres, turn on the feature `postgres` and add `sqlx` with a [TLS feature](https://docs.rs/sqlx) that fits your database:
+
+```toml
+[dependencies]
+parade = { path = "../parade/packages/rs", features = ["postgres"] }
+sqlx = { version = "0.9", features = ["postgres", "runtime-tokio", "tls-rustls"] }
+```
+
+Create [the table](/database#use-postgres) once, and pass a pool:
+
+```rust no_run
+use parade::{Capability, Parade, Request, Store};
+use sqlx::PgPool;
+
+async fn refund(action: &Capability<u32, String>) -> Result<String, parade::Error> {
+    let pool = PgPool::connect("postgres://localhost/shop").await?;
+    let parade = Parade::builder().store(Store::postgres(pool)).build()?;
+
+    let request = Request {
+        input: 50,
+        principal_id: "support_ana".into(),
+        idempotency_key: "refund-order-1001".into(),
+    };
+    let outcome = parade.execute(action, request).await?;
+    Ok(outcome.result?)
+}
+```
+
+If the pool connects through PgBouncer in transaction mode, set `max_prepared_statements` there to more than 0. Without it, requests fail, because `sqlx` prepares its queries.
+
+Build one `Parade` when your service starts, and use it for every request. TypeScript services can use the same table. If one of them has already run a request, the other gets its result, as long as the action's name, the principal, the key and the JSON of the input are the same.
+
+Without `.store(…)`, requests are kept in memory and forgotten when the process ends.
 
 ## Ask for approval
 
@@ -137,7 +171,7 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 | `knownFailure(error)`             | `ActionError::known(error)`. A panic gives `Status::Unknown`.                                                            |
 | `context.signal`                  | There is none. An action that has started runs to its end.                                                               |
 | `task.signal`                     | There is none. The agent stops at its next `await`.                                                                      |
-| `createParade({ store })`         | There is no way to use your own store.                                                                                   |
+| `createParade({ store })`         | `.store(…)` takes `Store::memory()` or `Store::postgres(pool)`. It can't take your own.                                  |
 | `createParade({ timeoutMs })`     | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
 | `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                  |
 | `Streams` can be your own         | Only `Streams::memory()` and `Ursula` work.                                                                              |

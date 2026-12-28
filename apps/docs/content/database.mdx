@@ -37,7 +37,7 @@ pool.on("error", console.error); // Without this, a dropped connection ends the 
 const parade = createParade({ store: postgresStore({ pool }), approve: askManager });
 ```
 
-Parade doesn't install `pg`, so add it to your app. Any object with the same `query` function works too.
+Parade doesn't install `pg`, so add it to your app. Any object with the same `query` function works too. [Services in Rust](/rust#run-an-action-without-a-swarm) can use the same table.
 
 Connect the pool to your primary server, because a replica can be behind. Don't pass a client that is inside a transaction. A rollback would delete the request after its action has run.
 

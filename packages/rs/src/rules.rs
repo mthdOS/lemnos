@@ -23,6 +23,8 @@ pub(crate) enum Kind {
     Run = 4,
     Approval = 5,
     Ursula = 6,
+    #[cfg(feature = "postgres")]
+    Postgres = 7,
 }
 
 /// Copies of the rules that no machine is using. Starting one costs more than a whole action.

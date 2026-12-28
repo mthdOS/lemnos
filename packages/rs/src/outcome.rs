@@ -41,6 +41,15 @@ pub enum Status {
     Unknown,
 }
 
+/// Every way to end, as the rules and the store spell it.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Ending {
+    Succeeded,
+    #[serde(untagged)]
+    Stopped(Status),
+}
+
 impl fmt::Display for Stopped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}: {}", self.status, self.message)

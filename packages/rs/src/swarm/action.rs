@@ -19,8 +19,8 @@ use crate::{
     capability::Recovery,
     execute::{Caller, Host, guard, run},
     input::fingerprint,
-    memory::{Claim, Saved},
     parade::Approve,
+    store::{Claim, Saved},
 };
 
 const DAY: Duration = Duration::from_secs(86_400);

@@ -6,9 +6,9 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::{
-    Capability, ConfigurationError, Error, Evidence, Outcome, Request, Status, Stopped,
+    Capability, ConfigurationError, Error, Evidence, Outcome, Request, Status, Stopped, Store,
     execute::{Host, run},
-    memory::{Claim, MemoryStore, Saved},
+    store::{Claim, Saved},
 };
 
 /// A request that waits for a person's approval.
@@ -41,16 +41,23 @@ pub(crate) type Approve =
 /// Runs capabilities: each request at most once, and only when it is authorized and approved.
 #[derive(Clone)]
 pub struct Parade {
-    store: Arc<MemoryStore>,
+    store: Store,
     approve: Option<Arc<Approve>>,
 }
 
 #[derive(Default)]
 pub struct ParadeBuilder {
+    store: Option<Store>,
     approve: Option<Arc<Approve>>,
 }
 
 impl ParadeBuilder {
+    /// Keeps requests here instead of in this process's memory.
+    pub fn store(mut self, store: Store) -> Self {
+        self.store = Some(store);
+        self
+    }
+
     /// Decides on requests that need approval. An error counts as a rejection.
     pub fn approve<F, Answer>(mut self, approve: F) -> Self
     where
@@ -62,13 +69,13 @@ impl ParadeBuilder {
     }
 
     pub fn build(self) -> Result<Parade, ConfigurationError> {
-        let store = MemoryStore::new().map_err(refused)?;
-        Ok(Parade { store: Arc::new(store), approve: self.approve })
+        let store = self.store.map_or_else(Store::memory, Ok)?;
+        Ok(Parade { store, approve: self.approve })
     }
 }
 
 impl Parade {
-    /// Outcomes are kept in this process's memory, so a restart forgets them.
+    /// Without a [`store`](ParadeBuilder::store), a restart forgets every request.
     pub fn builder() -> ParadeBuilder {
         ParadeBuilder::default()
     }
@@ -112,11 +119,11 @@ impl Host for Parade {
     }
 
     async fn claim(&self, evidence: Evidence) -> Result<Claim, Error> {
-        Ok(self.store.claim(evidence)?)
+        self.store.claim(evidence).await
     }
 
     async fn record(&self, outcome: Saved) -> Result<(), Error> {
-        Ok(self.store.record(outcome)?)
+        self.store.record(outcome).await
     }
 
     async fn approve(&self, request: ApprovalRequest) -> Result<Decision, Error> {

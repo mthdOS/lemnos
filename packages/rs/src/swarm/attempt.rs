@@ -18,8 +18,8 @@ use super::{
 use crate::{
     ConfigurationError, Context, Evidence, Streams,
     execute::{guard, thrown},
-    memory::Saved,
     parade::Approve,
+    store::Saved,
     streams::Writer,
 };
 

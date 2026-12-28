@@ -146,7 +146,7 @@ The hosts, in `packages/ts/src/` and `packages/rs/src/`:
 | `capability.ts` | `capability.rs` | Defines one action |
 | `schema.ts` | | Input validation through Standard Schema. Rust uses its types. |
 | `errors.ts`, `execution/` | `execute.rs`, `outcome.rs` | Calls the application's functions for one request, and its result |
-| `store/` | `memory.rs`, `input.rs` | Outcomes in memory, and input fingerprints. In TypeScript also the store contract, and outcomes in Postgres. |
+| `store/` | `store/`, `input.rs` | Outcomes in memory and in Postgres, and input fingerprints. In TypeScript also the store contract. |
 | `rules.ts` | `rules.rs` | Loads and calls the module |
 | `streams/` | `streams/` | Streams in memory and on Ursula |
 | `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |
