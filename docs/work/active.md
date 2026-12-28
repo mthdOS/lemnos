@@ -5,7 +5,7 @@
 - State: `BLOCKED`, waiting for the account owner
 - Goal: Publish the package and the docs site under the new name. The code is renamed and merged.
 - Exit condition: `@mthd/parade` is on npm, and `parade.method.computer` shows the docs.
-- Handoff: `docs/work/handoffs/rename-to-parade.md`
+- Handoff: `docs/work/handoffs/rename-to-parade.md`, and `docs/work/handoffs/release-0.4.0.md` for the package
 
 ## Open points
 
