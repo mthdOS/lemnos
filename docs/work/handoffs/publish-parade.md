@@ -5,7 +5,7 @@ Base SHA: `73cf50f` (`main`)
 
 ## Goal
 
-Put the documentation on `parade.method.computer`, and let CI stage new versions of `@mthd/parade`. Version 0.4.0 is on npm.
+Put the documentation on `parade.method.computer`, and let CI stage new versions of `@mthd/parade`, which is on npm.
 
 ## Decisions
 

@@ -1,6 +1,6 @@
 {
   "name": "@mthd/parade",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A TypeScript framework for running agent swarms.",
   "homepage": "https://github.com/mthdOS/parade#readme",
   "bugs": {
