@@ -328,7 +328,7 @@ Every call on `task` is a step. A finished step is saved, and a later attempt ge
 
 `step` does some work and saves the result. If it throws, the agent can catch the error and carry on, and the error then becomes part of the task's history. If the agent does not catch it, the task is tried again from that step, up to three times.
 
-`act` runs a capability with the same checks as `parade.execute()`. The principal is the run's, and the idempotency key is `runId/taskId/step`, which stays the same across attempts. It resolves with an `ExecutionResult`. The input reaches the capability as JSON, so a `Date` arrives as text. Input that is not JSON, or that the capability's schema does not accept, resolves as `failed`, so that an agent can correct it. A capability that requires approval resolves as `rejected`, because a swarm cannot wait for a person yet.
+`act` runs a capability with the same checks as `parade.execute()`. The principal is the run's, and the idempotency key is `runId/taskId/step`, which stays the same across attempts. It resolves with an `ExecutionResult`. The input reaches the capability as JSON, so a `Date` arrives as text. Input that is not JSON, or that the capability's schema does not accept, resolves as `failed`, so that an agent can correct it. A capability that requires approval asks the swarm's `approve`, and can wait for a person for as long as it takes. See [Approval in a swarm](#approval-in-a-swarm).
 
 `delegate` creates one task per input and resolves when all of them have settled, in the order of the inputs. The worker is free for other tasks in the meantime.
 
@@ -359,6 +359,7 @@ A repeat that does not succeed is reported as `unknown`, even with `knownFailure
 export function createSwarm(options: {
   readonly streams: Streams;
   readonly agents: readonly Agent<unknown, unknown>[];
+  readonly approve?: SwarmApproveHandler;
 }): Swarm;
 
 export type Swarm = {
@@ -373,6 +374,7 @@ export type Swarm = {
   ): Promise<{
     outcome(options?: { readonly signal?: AbortSignal }): Promise<RunOutcome<Result>>;
   }>;
+  decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
   work(options?: {
     readonly concurrency?: number;
     readonly stepTimeoutMs?: number;
@@ -389,7 +391,7 @@ export type RunOutcome<Result> = TaskOutcome<Result> & {
 
 `start` records a run. Starting the same run again with the same request starts nothing new, and its `outcome()` waits for the same result. The same `runId` with another request rejects. `runId` is part of every idempotency key, so it must be unique for as long as the outside services remember their keys.
 
-`budget` limits the whole run, including delegated tasks. A `step` costs 1 unless it sets `cost`, `act` costs 1, and `delegate` costs 1 per input. The cost is taken before the step starts, and an attempt that repeats a step pays again.
+`budget` limits the whole run, including delegated tasks. A `step` costs 1 unless it sets `cost`, `act` costs 1 even if it waits for a person, and `delegate` costs 1 per input. The cost is taken before the step starts, and an attempt that repeats a step pays again.
 
 `unknownActions` lists the idempotency keys of actions that may or may not have happened. Someone has to check them, even if the run succeeded.
 
@@ -403,6 +405,50 @@ export type RunOutcome<Result> = TaskOutcome<Result> & {
 `stop()` takes no new tasks, hands the current ones back at their next step, and then resolves. While the stream server is unreachable it waits for it. Ending the process at any point is safe too, and others take over after `silentAfterMs`.
 
 `outcome()` rejects when `signal` aborts or the streams cannot be read for a minute. The run goes on either way.
+
+### Approval in a swarm
+
+```ts
+export type SwarmApproveHandler = (request: {
+  readonly capability: string;
+  readonly principalId: string;
+  readonly input: unknown;
+  readonly idempotencyKey: string;
+  readonly approvalId: string;
+}) => SwarmApprovalDecision | Promise<SwarmApprovalDecision>;
+
+export type SwarmApprovalDecision =
+  | { readonly approved: boolean; readonly evidence?: unknown }
+  | { readonly pending: true; readonly expiresInMs?: number };
+
+export type SwarmDecision = { readonly approvalId: string; readonly approved: boolean };
+```
+
+`approve` can answer at once, or send the question to a person and return `{ pending: true }`:
+
+```ts
+const swarm = createSwarm({
+  streams,
+  agents: [clerk],
+  approve: async (request) => {
+    await askInChat(request); // sends request.approvalId along
+    return { pending: true, expiresInMs: 3 * 24 * 60 * 60 * 1000 };
+  },
+});
+
+// Later, in any process, when the person has answered:
+await swarm.decide({ approvalId, approved: true });
+```
+
+A pending task does not occupy a worker, and it survives the death of every worker.
+
+- The first answer counts. `decide` returns the answer that counts, so a second person sees what the first one said. Calling it again after an error is safe.
+- A yes counts only for the exact input that `approve` was shown. Authorization runs again after it.
+- Without an answer in `expiresInMs`, the action resolves as `rejected`. The default is one day.
+- `approve` can be called again with the same `approvalId`, when a worker dies before the wait is saved. Do not send the same question twice for one ID.
+- Anyone who can call `decide` can approve. The application checks who the person is.
+
+Without `approve`, actions that need approval are rejected. `createParade()` has no `pending`: its caller waits for the result, so there is nothing that could carry on later.
 
 ### Streams
 
@@ -427,6 +473,8 @@ export function ursulaStreams(options: {
 ```
 
 A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
+
+**Ursula's default configuration keeps everything in memory.** A server that restarts then comes back empty, and actions can happen twice. Set `path` under `[raft.wal]` to a folder on a disk that lasts, on every server.
 
 Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `streams.ts` states the full contract, and `tests/streams.test.ts` checks it.
 
@@ -463,6 +511,9 @@ export type {
   StreamBatch,
   Streams,
   Swarm,
+  SwarmApprovalDecision,
+  SwarmApproveHandler,
+  SwarmDecision,
   SwarmOptions,
   Task,
   TaskOutcome,
@@ -476,3 +527,48 @@ export type {
 package root because custom stores must implement the contract. The package
 ships one public entry point; no framework adapters, implementation
 internals, or additional convenience APIs are part of v0.
+
+## Rust
+
+The Rust crate `parade`, in `packages/rs`, follows the same rules and can share a swarm with TypeScript. It is not published yet. It needs a Tokio runtime.
+
+```rust
+let refund = Capability::builder("payments.refund")
+    .authorize(|request: Request<Refund>| async move { may_refund(&request.principal_id).await })
+    .approval(|request| request.input.amount >= 500)
+    .execute(|refund: Refund, context: Context| async move {
+        Ok(payments::refund(&refund, &context.idempotency_key).await?)
+    })
+    .recover_by_repeating()
+    .build()?;
+
+let clerk = Agent::new("clerk", move |ticket: Ticket, task: Task| {
+    let refund = refund.clone();
+    async move {
+        let plan = task.step("plan", || ask_model(&ticket)).await?;
+        let outcome = task.act(&refund, plan).await?;
+        Ok(outcome.result.is_ok())
+    }
+});
+
+let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "support")?)
+    .agent(&clerk)
+    .approve(|request| async move {
+        ask_in_chat(&request).await?; // sends request.approval_id along
+        Ok(Decision::Pending)
+    })
+    .build()?;
+
+let worker = swarm.work(WorkerOptions::default())?;
+let run = swarm.start(&clerk, RunRequest { run_id, input, principal_id, budget: 200.0 }).await?;
+swarm.decide(&approval_id, Approved::Yes).await?;
+let outcome = run.outcome().await?;
+```
+
+`Parade::builder().build()?` runs single actions, as `createParade()` does. What differs from TypeScript:
+
+- Types take the place of the input schema.
+- An error that `execute` returns through `?` is `unknown`. `ActionError::known(error)` states that the action did not happen, as `knownFailure()` does. A panic is `unknown`.
+- There is no `signal`. `Context` can get one later without breaking callers. When an attempt ends early, its agent is dropped at the next `await`. An action that has begun always runs to its end, in a Tokio task of its own, and is recorded.
+- Outcomes of single actions are kept in memory only. There is no store contract yet, and no `timeoutMs`; use `tokio::time::timeout` inside `execute`.
+- To share a swarm, both languages must use the same agent names, capability names, and JSON.

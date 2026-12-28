@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { memoryStreams, ursulaStreams, type Streams } from "../src/index.ts";
-import { joinAppends } from "../src/streams/joined.ts";
 
 /** Set to a running Ursula server, for example http://127.0.0.1:4437. */
 declare const process: { env: Record<string, string | undefined> };
@@ -82,29 +81,5 @@ describe.each(implementations)("%s", (_, create) => {
     await streams.append(stream, events);
     expect((await streams.read(stream)).events).toEqual(events);
     expect(await followed).toEqual(events);
-  });
-});
-
-describe("joinAppends", () => {
-  it("sends what was written during one append together in the next", async () => {
-    const streams = memoryStreams();
-    const batches: number[] = [];
-    const append = joinAppends({
-      ...streams,
-      append: async (stream, events) => {
-        batches.push(events.length);
-        await streams.append(stream, events);
-      },
-    });
-    await Promise.all(numbers(0, 10).map((event) => append("s", [event])));
-    expect(batches).toEqual([1, 9]);
-    expect((await streams.read("s")).events).toEqual(numbers(0, 10));
-  });
-
-  it("rejects only the append that is not JSON", async () => {
-    const append = joinAppends(memoryStreams());
-    const good = append("s", [{ n: 1 }]);
-    await expect(append("s", [{ n: 1n }])).rejects.toThrow(TypeError);
-    await good;
   });
 });

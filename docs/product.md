@@ -63,7 +63,7 @@ Parade v0 provides only these concerns:
 - input validation
 - principal identity
 - authorization hook
-- approval
+- approval, which a task in a swarm can wait for without holding a worker
 - execution
 - idempotency
 - cancellation
@@ -86,12 +86,12 @@ Parade v0 does not provide:
 - LLM or model providers. An agent framework or application owns model calls.
 - Prompts, model loops, planning, or reasoning. An agent is a function, and its author decides what happens inside.
 - Timers, schedules, signals, or versioned workflows. Parade recovers agent tasks and is not a general workflow engine.
-- Human approval that a swarm can wait for. In a swarm, an action that needs approval is rejected for now.
+- A place where people answer approvals. The application asks them and passes the answer on.
 - MCP server or runtime implementation, tool registries, integration catalogs, or framework-specific adapters. Callers adapt their framework to Parade.
 - Sessions, conversation state, a general event bus, or an artifact system. The host application owns those data models.
 - A hosted control plane or observability framework. The application owns deployment and observability.
 - An identity provider or authorization system. The application supplies identity and authorization decisions.
-- Python or Go feature parity. TypeScript is the v0 implementation target. Python and Go come later and do not expand this API.
+- Python or Go feature parity. TypeScript and Rust are the v0 targets, and share one set of rules. Python and Go come later and do not expand this API.
 
 ## Product test
 

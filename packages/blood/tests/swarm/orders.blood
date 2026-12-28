@@ -1,0 +1,164 @@
+/// Plays one action that needs approval through every order in which three workers and one
+/// person can act. A worker that dies is one that never gets another turn, so that is covered.
+namespace parade.orders
+
+@derive(Copy)
+enum Turn {
+    Worker { at: u64 }
+    /// The approver answers at once instead of later.
+    ApproveNow { at: u64 }
+    /// Takes the task, from another worker if one holds it.
+    Join
+    Decide { approved: bool }
+}
+
+struct Seat { attempt: parade.attempt.Attempt, view: parade.run.Run, seen: u64, next: Option<parade.attempt.Event>, is_approved: bool, is_asking: bool }
+
+struct Table { run: Vec<parade.run.Line>, task: Vec<parade.history.Line>, seats: Vec<Seat>, happened: u64, approval: str, was_approved: bool }
+
+@derive(Copy)
+struct Tally { ends: u64, paid: u64, rejected: u64, unknown: u64 }
+
+priv fn Table.now(table: Table) -> parade.run.Run {
+    let run = parade.run.Run.new()
+    for line in table.run { let _ = run.apply(line) }
+    run
+}
+
+priv fn Table.turns(table: Table) -> Vec<Turn> {
+    let turns: Vec<Turn> = []
+    for at in 0..table.seats.len() {
+        if table.seats[at].next.is_some() { turns.push(.Worker(at)) }
+        if table.seats[at].is_asking { turns.push(.ApproveNow(at)) }
+    }
+    let run = table.now()
+    let task = run.tasks[0]
+    if table.seats.len() < 3 && (task.phase == .Ready || task.phase == .Claimed) { turns.push(.Join) }
+    if table.approval != "" && run.decision(table.approval).is_none() {
+        turns.push(.Decide(true))
+        turns.push(.Decide(false))
+    }
+    turns
+}
+
+priv fn Table.take(mut table: Table, turn: Turn) {
+    match turn {
+        .Join => {
+            let run = table.now()
+            let claim = "w${table.seats.len()}"
+            let replaces: Option<str> = if run.tasks[0].phase == .Claimed { .Some(run.tasks[0].claim.clone()) } else { .None }
+            table.seats.push(Seat { attempt: parade.attempt.Attempt.new("r", parade.run.ROOT, claim), view: parade.run.Run.new(), seen: 0, next: .None, is_approved: false, is_asking: false })
+            let at = table.seats.len() - 1
+            table.write(at, .Claim { op: claim.clone(), task: parade.run.ROOT, worker: claim.clone(), replaces })
+        }
+        .Decide(approved) => table.run.push(.Decide { op: "person", approval: table.approval.clone(), approved, at: 1.0 })
+        .ApproveNow(at) => {
+            table.seats[at].is_approved = true
+            table.was_approved = true
+            table.seats[at].is_asking = false
+            table.tell(at, .Claiming("print"))
+        }
+        .Worker(at) => {
+            let .Some(event) = std.mem.replace(mut table.seats[at].next, .None) else { return }
+            table.seats[at].is_asking = false
+            table.tell(at, event)
+        }
+    }
+}
+
+priv fn Table.write(mut table: Table, at: u64, line: parade.run.Line) {
+    table.run.push(line.clone())
+    let counted = false
+    while table.seats[at].seen < table.run.len() {
+        let next = table.run[table.seats[at].seen].clone()
+        counted = table.seats[at].view.apply(next)
+        table.seats[at].seen += 1
+    }
+    table.tell(at, .Written(counted))
+}
+
+priv fn Table.tell(mut table: Table, at: u64, event: parade.attempt.Event) {
+    let view = table.seats[at].view.clone()
+    for ask in table.seats[at].attempt.step(event, view, false, 0.5) {
+        match ask {
+            .Write(line) => table.write(at, line)
+            .Log { reason, offset, line, .. } => {
+                table.task.push(line.clone())
+                let from = if offset is .Some(text) { std.num.parse_u64(text) ?? 0 } else { 0 }
+                let end = table.task.len()
+                table.tell(at, .Logged { reason, lines: .Read(table.task.slice(from, end)), offset: "$end" })
+            }
+            .Run { .. } => table.seats[at].next = .Some(.Called(.Act { name: "pay", recovery: .None, problem: .None }))
+            .Execute { .. } => table.seats[at].next = .Some(.Claiming("print"))
+            .Claimed(_) => if table.seats[at].is_approved { table.pay(at) } else { table.seats[at].next = .Some(.Approving) }
+            .AskPerson(approval_id) => {
+                table.approval = approval_id.clone()
+                table.seats[at].is_asking = true
+                table.seats[at].next = .Some(.Pending(1000.0))
+            }
+            .Decided(approved) => if approved {
+                table.was_approved = true
+                table.pay(at)
+            } else { table.seats[at].next = .Some(recording(.Rejected)) }
+            .Recorded => table.seats[at].next = .Some(.Executed)
+            .StoreFailed(error) => table.seats[at].next = .Some(.Threw(error.clone()))
+            .Answer { .. } => table.seats[at].next = .Some(.Returned { problem: .None })
+            .Abort(_) => table.seats[at].is_asking = false
+            _ => {}
+        }
+    }
+}
+
+priv fn Table.pay(mut table: Table, at: u64) {
+    table.happened += 1
+    table.seats[at].next = .Some(recording(.Succeeded))
+}
+
+priv fn recording(status: parade.action.Status) -> parade.attempt.Event {
+    .Recording { outcome: parade.history.Outcome { status, error: .None, evidence: "{}" }, problem: .None }
+}
+
+/// Must hold after every turn, because any turn can be the last.
+priv fn Table.check(table: Table) needs { std.test.Asserts } {
+    assert table.happened <= 1
+    assert table.happened == 0 || table.was_approved
+    let history = parade.history.History.new()
+    for line in table.task { history.apply(line) }
+    let is_unknown = history.unknown_actions().len() == 1
+    let .Some(action) = history.action(0) else {
+        assert table.happened == 0
+        return
+    }
+    if action.outcome is .Some(outcome) && outcome.status == .Succeeded { assert table.happened == 1 } else {
+        assert table.happened == 0 || is_unknown
+    }
+}
+
+priv fn play(table: Table, mut tally: Tally) needs { std.test.Asserts } {
+    table.check()
+    let turns = table.turns()
+    if turns.is_empty() {
+        tally.ends += 1
+        // Three workers can all be used up, but a task that waits always gets its answer.
+        assert table.now().tasks[0].phase != .Waiting
+        let history = parade.history.History.new()
+        for line in table.task { history.apply(line) }
+        if history.action(0) is .Some(action) && action.outcome is .Some(outcome) {
+            match outcome.status { .Succeeded => tally.paid += 1, .Rejected => tally.rejected += 1, .Unknown => tally.unknown += 1, _ => {} }
+        }
+    }
+    for turn in turns {
+        let next = table.clone()
+        next.take(turn)
+        play(next, mut tally)
+    }
+}
+
+test "in every order, a payment happens at most once, only after a yes, and never unnoticed" {
+    let start = parade.run.Line.Start { op: "start", principal_id: "ana", budget: 9.0, task: parade.run.Child { agent: "agent" } }
+    let tally = Tally { ends: 0, paid: 0, rejected: 0, unknown: 0 }
+    play(Table { run: [start], task: [], seats: [], happened: 0, approval: "", was_approved: false }, mut tally)
+    // About half a million orders. Far fewer means that this no longer tests much.
+    assert tally.ends > 100000
+    assert tally.paid > 0 && tally.rejected > 0 && tally.unknown > 0
+}

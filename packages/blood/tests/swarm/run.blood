@@ -1,0 +1,83 @@
+namespace parade.run
+
+priv fn start(budget: f64) -> Line { .Start { op: "start", principal_id: "ana", budget, task: Child { agent: "lead", input: "{}" } } }
+priv fn claim(op: str, task: str, replaces: Option<str>) -> Line { .Claim { op: op.clone(), task: task.clone(), worker: "worker of $op", replaces: replaces.clone() } }
+priv fn spend(op: str, by: str, step: u64, amount: f64) -> Line { .Spend { op: op.clone(), task: ROOT, claim: by.clone(), step, amount } }
+priv fn fail_of(op: str, by: str) -> Line { .Fail { op: op.clone(), task: ROOT, claim: by.clone(), error: Failure { name: "Error", message: "boom" }, is_final: false, unknown_actions: [] } }
+priv fn finish(op: str, by: str, task: str) -> Line { .Finish { op: op.clone(), task: task.clone(), claim: by.clone(), result: "1", unknown_actions: [] } }
+
+priv fn counted(mut run: Run, lines: Vec<Line>) -> Vec<bool> { lines.map { line => run.apply(line) } }
+
+priv fn after(lines: Vec<Line>) -> Run {
+    let run = Run.new()
+    for line in lines { let _ = run.apply(line) }
+    run
+}
+
+test "only the first claim gets a task" {
+    let run = Run.new()
+    assert counted(mut run, [start(5.0), claim("a", ROOT, .None), claim("b", ROOT, .None)]) == [true, true, false]
+    assert run.held(ROOT, "a").is_some()
+}
+
+test "a line that was written twice counts once" {
+    let run = after([start(5.0), claim("a", ROOT, .None), spend("s", "a", 0, 2.0), spend("s", "a", 0, 2.0)])
+    assert run.spent == 2.0
+}
+
+test "nothing counts that a worker writes after losing its task" {
+    let run = after([start(5.0), claim("a", ROOT, .None), claim("b", ROOT, .Some("a"))])
+    assert counted(mut run, [spend("s", "a", 0, 1.0), finish("f", "a", ROOT), claim("c", ROOT, .Some("a"))]) == [false, false, false]
+    assert run.spent == 0.0 && run.outcome().is_none()
+}
+
+test "a run never spends more than its budget" {
+    let run = after([start(5.0), claim("a", ROOT, .None)])
+    assert counted(mut run, [spend("1", "a", 0, 4.0), spend("2", "a", 1, 2.0), spend("3", "a", 1, 1.0)]) == [true, false, true]
+    assert run.spent == 5.0
+}
+
+test "enough failures at one step settle a task, and progress forgets them" {
+    let failing: Vec<Line> = [start(5.0), claim("a", ROOT, .None), fail_of("1", "a"), claim("b", ROOT, .None), fail_of("2", "b"), claim("c", ROOT, .None)]
+    let stuck = after(failing)
+    let _ = stuck.apply(fail_of("3", "c"))
+    let .Some(outcome) = stuck.outcome() else { assert false; return }
+    assert outcome.status == .Failed
+
+    let moving = after(failing)
+    assert counted(mut moving, [spend("s", "c", 0, 1.0), fail_of("3", "c")]) == [true, true]
+    assert moving.outcome().is_none() && moving.tasks[0].failures == 1
+}
+
+test "a task counts the workers it has lost at one step" {
+    let run = after([start(5.0), claim("a", ROOT, .None), claim("b", ROOT, .Some("a")), claim("c", ROOT, .Some("b"))])
+    assert run.tasks[0].lost_workers == 2 && run.tasks[0].attempts == 3
+    let _ = run.apply(spend("s", "c", 0, 1.0))
+    assert run.tasks[0].lost_workers == 0 && run.tasks[0].attempts == 3
+}
+
+test "a parent is ready again when its last child settles" {
+    let children: Vec<Child> = [Child { agent: "reader", input: "1" }, Child { agent: "reader", input: "2" }]
+    let run = after([
+        start(5.0), claim("a", ROOT, .None), .Delegate { op: "d", task: ROOT, claim: "a", step: 0, children }
+        claim("x", "0.0.0", .None), claim("y", "0.0.1", .None), finish("fx", "x", "0.0.0")
+    ])
+    assert run.tasks[0].phase == .Waiting && run.claimed.len() == 1
+    let _ = run.apply(finish("fy", "y", "0.0.1"))
+    assert run.tasks[0].phase == .Ready && run.claimed.is_empty() && run.ready == [0]
+}
+
+test "lines keep the form that streams already hold" {
+    for text in [
+        "{\"type\":\"start\",\"op\":\"1\",\"principalId\":\"ana\",\"budget\":5.5,\"task\":{\"agent\":\"lead\",\"input\":{\"a\":1}}}"
+        "{\"type\":\"claim\",\"op\":\"2\",\"task\":\"0\",\"worker\":\"w\"}"
+        "{\"type\":\"claim\",\"op\":\"2\",\"task\":\"0\",\"worker\":\"w\",\"replaces\":\"1\"}"
+        "{\"type\":\"hand-back\",\"op\":\"3\",\"task\":\"0\",\"claim\":\"2\"}"
+        "{\"type\":\"fail\",\"op\":\"4\",\"task\":\"0\",\"claim\":\"2\",\"error\":{\"name\":\"E\",\"message\":\"m\"},\"final\":true,\"unknownActions\":[\"k\"]}"
+        "{\"type\":\"finish\",\"op\":\"5\",\"task\":\"0\",\"claim\":\"2\",\"unknownActions\":[]}"
+    ] {
+        let line = try std.json.decode<Line>(text)
+        assert line is .Ok(_)
+        assert std.json.encode((move line).ok()) == text
+    }
+}

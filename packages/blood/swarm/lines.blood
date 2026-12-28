@@ -1,0 +1,38 @@
+/// Lines of a stream as a host passes them on.
+namespace parade.lines
+
+/// A newer version of Parade may write lines that this one does not know. Skipping them would
+/// make this worker believe something else than the others, so none of the lines count.
+@derive(std.Eq, std.Show)
+pub enum Lines<Line> {
+    Read(Vec<Line>)
+    Unreadable
+}
+
+impl<Line: std.Json> std.Json for Lines<Line> {
+    fn to_json(lines: Lines<Line>, mut out: [u8], mut at: u64) {
+        match lines {
+            .Read(known) => known.to_json(mut out, mut at)
+            .Unreadable => "unreadable".to_json(mut out, mut at)
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Lines<Line> fails { std.json.Bad } { Lines<Line>.from_json_at(bytes, mut at, 0)? }
+
+    fn absent() -> Lines<Line> fails { std.json.Bad } { .Unreadable }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Lines<Line> fails { std.json.Bad } {
+        let cursor = std.json.Cursor.new(bytes[at..])
+        let text = cursor.raw()?
+        cursor.skip_value()?
+        at += cursor.offset()
+        match try std.json.decode_bytes<Vec<Line>>(text) {
+            .Ok(known) => .Read(known)
+            .Err(_) => .Unreadable
+        }
+    }
+}
+
+pub fn unreadable(stream: str) -> parade.run.Failure {
+    parade.run.Failure { name: "UnreadableStreamError", message: "The stream \"$stream\" holds lines that this version of Parade cannot read. A newer version may have written them." }
+}

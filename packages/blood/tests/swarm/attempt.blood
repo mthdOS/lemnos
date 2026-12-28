@@ -1,0 +1,258 @@
+/// A worker that was frozen can wake up and carry on beside the one that took its task. These
+/// tests play both workers on one task's stream.
+namespace parade.attempt
+
+struct World { run: Vec<parade.run.Line>, task: Vec<parade.history.Line> }
+
+/// One worker, which has seen the run's stream only up to `seen`.
+struct Player { attempt: Attempt, view: parade.run.Run, seen: u64 }
+
+priv fn world() -> World {
+    let start = parade.run.Line.Start { op: "start", principal_id: "ana", budget: 100.0, task: parade.run.Child { agent: "writer" } }
+    World { run: [start], task: [] }
+}
+
+/// Claims the task, from `replaces` if it is held, and runs the agent.
+priv fn join(mut world: World, claim: str, replaces: Option<str>) -> Player {
+    let player = Player { attempt: Attempt.new("run", parade.run.ROOT, claim), view: parade.run.Run.new(), seen: 0 }
+    let line = parade.run.Line.Claim { op: claim.clone(), task: parade.run.ROOT, worker: claim.clone(), replaces: replaces.clone() }
+    let _ = player.write(mut world, line)
+    player
+}
+
+/// Plays the streams' part, and returns what is left for the application.
+priv fn Player.tell(mut player: Player, mut world: World, event: Event) -> Vec<Ask> {
+    let left: Vec<Ask> = []
+    for ask in player.attempt.step(event, player.view, false, 0.5) {
+        match ask {
+            .Write(line) => left.append_cloned(player.write(mut world, line))
+            .Log { reason, offset, line, .. } => {
+                world.task.push(line.clone())
+                let from = if offset is .Some(at) { std.num.parse_u64(at) ?? 0 } else { 0 }
+                let end = world.task.len()
+                left.append_cloned(player.tell(mut world, .Logged { reason, lines: .Read(world.task.slice(from, end)), offset: "$end" }))
+            }
+            _ => left.push(ask.clone())
+        }
+    }
+    left
+}
+
+priv fn Player.write(mut player: Player, mut world: World, line: parade.run.Line) -> Vec<Ask> {
+    world.run.push(line.clone())
+    let counted = false
+    while player.seen < world.run.len() {
+        counted = player.view.apply(world.run[player.seen])
+        player.seen += 1
+    }
+    player.tell(mut world, .Written(counted))
+}
+
+priv fn send(text: str, recovery: Recovery) -> Event { .Called(.Act { name: "mail.send", recovery, input: "\"$text\"", problem: .None }) }
+
+priv fn recording(status: parade.action.Status) -> Event {
+    let error: Option<parade.run.Failure> = if status == .Succeeded { .None } else { .Some(plain("no")) }
+    .Recording { outcome: parade.history.Outcome { status, result: if status == .Succeeded { "1" } else { "" }, error, evidence: "{}" }, problem: .None }
+}
+
+/// The status of the outcome that the agent got.
+priv fn answered(asks: Vec<Ask>) -> Option<parade.action.Status> {
+    for ask in asks {
+        if ask is .Answer { result, .. } { return (try std.json.decode<parade.history.Outcome>(result)).ok().map { move outcome => outcome.status } }
+    }
+    .None
+}
+
+priv fn failed(asks: Vec<Ask>) -> bool { asks.any { ask => ask is .StoreFailed(_) } }
+
+/// Starts the action and freezes before its outcome is known.
+priv fn freeze_in_action(mut world: World, recovery: Recovery) -> Player {
+    let player = join(mut world, "a", .None)
+    assert player.tell(mut world, send("first", recovery)) [0] is .Execute { .. }
+    assert player.tell(mut world, .Claiming("print")) [0] is .Claimed(_)
+    player
+}
+
+test "only the latest attempt can start an action" {
+    let world = world()
+    let stale = join(mut world, "a", .None)
+    assert stale.tell(mut world, send("stale", .None)) [0] is .Execute { .. }
+    let _ = join(mut world, "b", .Some("a"))
+    assert failed(stale.tell(mut world, .Claiming("print")))
+    let latest = join(mut world, "c", .Some("b"))
+    assert latest.attempt.history.action(0).is_none()
+    let _ = latest.tell(mut world, send("latest", .None))
+    assert latest.tell(mut world, .Claiming("print")) [0] is .Claimed(_)
+}
+
+test "an attempt that begins after a later one does nothing" {
+    let world = world()
+    let stale = Player { attempt: Attempt.new("run", parade.run.ROOT, "a"), view: parade.run.Run.new(), seen: 0 }
+    let claim = parade.run.Line.Claim { op: "a", task: parade.run.ROOT, worker: "a", replaces: .None }
+    for line in [world.run[0].clone(), claim.clone()] { let _ = stale.view.apply(line) }
+    world.run.push(claim)
+    let _ = join(mut world, "b", .Some("a"))
+    let asks = stale.tell(mut world, .Written(true))
+    assert !asks.any { ask => ask is .Run { .. } }
+    assert stale.attempt.is_over()
+}
+
+test "an action never runs again without a way to recover it" {
+    let world = world()
+    let _ = freeze_in_action(mut world, .None)
+    let latest = join(mut world, "b", .Some("a"))
+    assert answered(latest.tell(mut world, send("first", .None))) == .Some(.Unknown)
+}
+
+test "a repeat gets the input that was recorded first" {
+    let world = world()
+    let _ = freeze_in_action(mut world, .Repeat)
+    let latest = join(mut world, "b", .Some("a"))
+    assert latest.tell(mut world, send("second", .Repeat)) == [Ask.Execute { input: "\"first\"", idempotency_key: "run/0/0" }]
+}
+
+test "a repeat that was refused says nothing about the first try" {
+    for status in [parade.action.Status.Denied, parade.action.Status.Failed] {
+        let world = world()
+        let _ = freeze_in_action(mut world, .Repeat)
+        let latest = join(mut world, "b", .Some("a"))
+        let _ = latest.tell(mut world, send("first", .Repeat))
+        for _ in 1u64..=RECOVERY_TRIES {
+            let _ = latest.tell(mut world, .Claiming("print"))
+            assert latest.tell(mut world, recording(status)) == [Ask.Recorded]
+            let asks = latest.tell(mut world, .Executed)
+            if answered(asks) is .Some(status) { assert status == .Unknown } else {
+                assert latest.tell(mut world, .Woke(.RecoverAction)) [0] is .Execute { .. }
+            }
+        }
+        assert latest.attempt.history.unknown_actions() == [0]
+    }
+}
+
+test "a late success replaces unknown, and a late refusal does not" {
+    for status in [parade.action.Status.Succeeded, parade.action.Status.Denied] {
+        let world = world()
+        let stale = freeze_in_action(mut world, .None)
+        let latest = join(mut world, "b", .Some("a"))
+        assert answered(latest.tell(mut world, send("first", .None))) == .Some(.Unknown)
+        assert failed(stale.tell(mut world, recording(status)))
+        let next = join(mut world, "c", .Some("b"))
+        assert next.attempt.history.unknown_actions().is_empty() == (status == .Succeeded)
+    }
+}
+
+test "two workers that both save steps leave one history" {
+    let world = world()
+    let stale = join(mut world, "a", .None)
+    let step = Event.Called(.Step { name: "s", cost: 1.0 })
+    assert stale.tell(mut world, step) == [Ask.Work]
+    let latest = join(mut world, "b", .Some("a"))
+    let _ = stale.tell(mut world, .Worked { result: "\"stale\"", problem: .None })
+    assert latest.tell(mut world, step) == [Ask.Work]
+    assert latest.tell(mut world, .Worked { result: "\"latest\"", problem: .None }) == [Ask.Answer { result: "\"latest\"", error: .None }]
+    let next = join(mut world, "c", .Some("b"))
+    assert next.tell(mut world, step) == [Ask.Answer { result: "\"latest\"", error: .None }]
+}
+
+test "an ended attempt starts nothing, and keeps waiting only for an action on its way" {
+    let world = world()
+    let player = freeze_in_action(mut world, .None)
+    let _ = player.tell(mut world, .TimedOut(5.0))
+    assert !player.tell(mut world, send("again", .None)).any { ask => ask is .Execute { .. } }
+    let _ = player.tell(mut world, .Woke(.ReportFailure))
+    assert !player.attempt.is_over()
+    assert player.tell(mut world, recording(.Succeeded)) == [Ask.Recorded]
+    let _ = player.tell(mut world, .Executed)
+    assert player.attempt.is_over()
+}
+
+/// Runs the action up to the point where a person is asked, and waits.
+priv fn ask_person(mut world: World) -> str {
+    let player = freeze_in_action(mut world, .None)
+    let .AskPerson(approval_id) = player.tell(mut world, .Approving)[0] else { assert false; return "" }
+    let _ = player.tell(mut world, .Pending(1000.0))
+    assert player.attempt.is_over()
+    approval_id.clone()
+}
+
+priv fn decide(mut world: World, approval: str, approved: bool, at: f64) {
+    world.run.push(.Decide { op: "decide at $at", approval: approval.clone(), approved, at })
+}
+
+test "a task that waits for a person holds no worker, and goes on after a yes" {
+    let world = world()
+    let approval = ask_person(mut world)
+    let early = join(mut world, "b", .None)
+    assert early.attempt.is_over()
+
+    decide(mut world, approval, true, 5.0)
+    decide(mut world, approval, false, 6.0)
+    let next = join(mut world, "c", .None)
+    // The agent asks for something else now, but the person was shown the first input.
+    assert next.tell(mut world, send("second", .None)) == [Ask.Execute { input: "\"first\"", idempotency_key: "run/0/0" }]
+    assert next.tell(mut world, .Claiming("print"))[0] is .Claimed(_)
+    assert next.tell(mut world, .Approving) == [Ask.Decided(true)]
+    // It was paid for when it asked.
+    assert next.view.spent == 1.0
+}
+
+test "a no, a late yes and a yes to another input all reject" {
+    let answers: Vec<(bool, f64, str)> = [(false, 5.0, "print"), (true, 1000.0, "print"), (true, 5.0, "changed")]
+    for (approved, at, print) in answers {
+        let world = world()
+        let approval = ask_person(mut world)
+        decide(mut world, approval, approved, at)
+        let next = join(mut world, "b", .None)
+        let _ = next.tell(mut world, send("first", .None))
+        let _ = next.tell(mut world, .Claiming(print.clone()))
+        assert next.tell(mut world, .Approving) == [Ask.Decided(false)]
+    }
+}
+
+test "an action that waits for a person is not an unknown one, until it starts again" {
+    let world = world()
+    let approval = ask_person(mut world)
+    decide(mut world, approval, true, 5.0)
+    let next = join(mut world, "b", .None)
+    assert next.attempt.history.unknown_actions().is_empty()
+    let _ = next.tell(mut world, send("first", .None))
+    let _ = next.tell(mut world, .Claiming("print"))
+    let last = join(mut world, "c", .Some("b"))
+    assert last.attempt.history.unknown_actions() == [0]
+}
+
+test "a time limit while asking is not a person's no" {
+    let world = world()
+    let asking = freeze_in_action(mut world, .None)
+    assert asking.tell(mut world, .Approving)[0] is .AskPerson(_)
+    let _ = asking.tell(mut world, .Claiming("print"))
+    let _ = asking.tell(mut world, .TimedOut(100.0))
+    assert asking.tell(mut world, recording(.Rejected)) == [Ask.Recorded]
+    assert asking.attempt.history.action(0).map { move action => action.outcome.is_none() } == .Some(true)
+}
+
+test "a question that comes too late does not keep the attempt open" {
+    let world = world()
+    let player = freeze_in_action(mut world, .None)
+    let _ = player.tell(mut world, .TimedOut(100.0))
+    let _ = player.tell(mut world, .Approving)
+    let _ = player.tell(mut world, .Woke(.ReportFailure))
+    assert player.attempt.is_over()
+}
+
+test "an agent that fails beside a step it did not wait for uses up its tries" {
+    let world = world()
+    for claim in ["a", "b", "c"] {
+        let player = join(mut world, claim, .None)
+        // The step's line is written, and the agent fails before it comes back.
+        let asks = player.attempt.step(.Called(.Step { name: "think", cost: 1.0 }), player.view, false, 0.5)
+        let .Write(line) = asks[0].clone() else { assert false; return }
+        let _ = player.tell(mut world, .Crashed { error: plain("no"), is_final: false })
+        let _ = player.write(mut world, line)
+        assert !player.attempt.is_over()
+        let _ = player.tell(mut world, .Woke(.ReportFailure))
+    }
+    let run = parade.run.Run.new()
+    for line in world.run { let _ = run.apply(line) }
+    assert run.outcome().map { move outcome => outcome.status } == .Some(.Failed)
+}
