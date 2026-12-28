@@ -24,7 +24,7 @@ export const clerk = agent({
 | Call                           | Use it for                                                               |
 | ------------------------------ | ------------------------------------------------------------------------ |
 | `task.step(name, work)`        | Work that changes nothing outside the agent, such as a call to the model |
-| `task.act(action, input)`      | Anything that changes something outside the agent                        |
+| `task.act(action, input)`      | Work that changes data outside the agent, such as a refund               |
 | `task.delegate(agent, inputs)` | Work that other agents can do at the same time                           |
 
 Each call is a step. When it's done, Parade saves its result. After a crash, `run` starts again from the top, and every saved step returns its saved result at once. The same happens after `task.delegate()`, after a person has answered, and when a worker stops. So code outside a step runs many times.
@@ -71,7 +71,7 @@ Each round makes a new key. If the model asks for the same refund twice, both ru
 
 The run's [budget](/run-workers#set-a-budget) ends a loop that never stops.
 
-## Split the work
+## Delegate tasks
 
 `task.delegate()` gives each input to an agent as a task of its own, and returns when all of them have ended. The answers are in the order of the inputs:
 
@@ -108,7 +108,7 @@ Inputs and results are saved as JSON. A date becomes text, so an agent's schema 
 
 Errors keep only their `name` and `message`. Check those, and not the class of the error or its other fields.
 
-## When a step fails
+## Failed steps
 
 If a step throws and you don't catch it, the task waits a moment and starts again from its last saved step. After three failures at the same step, the task fails with the last error.
 
@@ -123,4 +123,4 @@ try {
 }
 ```
 
-You can't catch a step that runs longer than [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes), or one that the budget can't pay for. To use another model when the first one is slow, set a shorter time limit in your model's client.
+You can't catch a step that runs longer than [`stepTimeoutMs`](/run-workers#set-a-time-limit), or one that the budget can't pay for. To use another model when the first one is slow, set a shorter time limit in your model's client.

@@ -25,9 +25,9 @@ if (outcome.status === "succeeded") {
 
 Parade saves the result under the key, and the same request gets it again. To try again after a no or a [`knownFailure()`](#known-failures), send a new key, such as `refund-order-123-2`.
 
-`outcome.evidence` has the name of the action, the user, the key, an ID for the request, and [the input as text](/keys#what-the-input-may-hold).
+`outcome.evidence` has the name of the action, the user, the key, an ID for the request, and [the input as text](/keys#supported-input).
 
-## Check an unknown
+## Unknown results
 
 You get `unknown` when `execute` throws. The provider may have done the work and lost the connection before it could answer. A new key would do it a second time, so find out first:
 
@@ -47,7 +47,7 @@ A request that waits for an earlier copy of itself also returns `unknown` if you
 
 If your database fails while Parade saves a result, you get `unknown`, even if the result was `denied`. `outcome.error` is the database's error. Send the same request again first. If the result was saved after all, you get it.
 
-If the process died before it could save a result, a repeat says `The outcome of this action was not saved`. [Save requests](/database#when-a-process-dies) shows how to find these and settle them.
+If the process died before it could save a result, a repeat says `The outcome of this action was not saved`. [Save requests](/database#crashed-processes) shows how to find these and settle them.
 
 ## Known failures
 
@@ -86,10 +86,10 @@ You also get `failed` if the key belongs to an earlier request with different in
 
 `parade.execute()` throws if the request can't start. Nothing runs, and no result is saved:
 
-| `error.name`                  | Cause                                                                              |
-| ----------------------------- | ---------------------------------------------------------------------------------- |
-| `InvalidInputError`           | The input doesn't fit the schema. `error.issues` lists the problems.               |
-| `UnfingerprintableValueError` | The input holds something that [can't be compared](/keys#what-the-input-may-hold). |
-| `ParadeConfigurationError`    | The user or the key is empty, or your database couldn't be reached.                |
+| `error.name`                  | Cause                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------- |
+| `InvalidInputError`           | The input doesn't fit the schema. `error.issues` lists the problems.       |
+| `UnfingerprintableValueError` | The input holds something that [can't be compared](/keys#supported-input). |
+| `ParadeConfigurationError`    | The user or the key is empty, or your database couldn't be reached.        |
 
 If your schema itself throws, you get that error. If your database fails while a request waits for an earlier one, you get the database's error, and the earlier request may have run.

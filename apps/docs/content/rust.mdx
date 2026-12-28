@@ -104,9 +104,9 @@ Agents run it with `task.act()`. `.recover_by_repeating()` is `recover: "repeat"
 
 `Parade::builder().build()?` runs actions without a swarm, and forgets them when the process ends.
 
-## Ask a person
+## Ask for approval
 
-Return `Decision::PendingFor` from `approve`, and call `swarm.decide()` when the person has answered. [Ask a person first](/ask-a-person#ask-from-a-swarm) has the rules.
+Return `Decision::PendingFor` from `approve`, and call `swarm.decide()` when the person has answered. [Ask for approval](/ask-a-person#ask-from-a-swarm) has the rules.
 
 ```rust no_run
 use std::time::Duration;
@@ -143,7 +143,7 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 | `Streams` can be your own         | Only `Streams::memory()` and `Ursula` work.                                                                              |
 | `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                |
 
-## Use both in one swarm
+## Mixed swarms
 
 Rust and TypeScript workers can share a bucket. The names of agents and actions have to match, and so does the JSON. A field called `payment_id` in Rust is only `paymentId` in TypeScript if you add `#[serde(rename_all = "camelCase")]`.
 

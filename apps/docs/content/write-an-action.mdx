@@ -22,15 +22,15 @@ Keep the `name` once you've used it. Requests are saved under it, so after a ren
 
 `input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). The other functions get what the schema returns, after its defaults and conversions.
 
-## Say who may do it
+## Authorize the user
 
 `authorize` gets the user's `principalId` and the input. It can be async, so you can look the user up. Only `true` lets the request continue. If your function returns nothing or throws, the result is `denied`. Parade saves that result, even if the cause was a short outage. To try again, use a new key.
 
 ## Require approval
 
-`approval` is optional. The request continues without a person only if it returns `false`. If it returns anything else, including a promise, a person has to approve, so don't make this function async. If it throws, the result is `rejected` and nobody is asked. [Ask a person first](/ask-a-person) covers how to reach them.
+`approval` is optional. The request continues without a person only if it returns `false`. If it returns anything else, including a promise, a person has to approve, so don't make this function async. If it throws, the result is `rejected` and nobody is asked. [Ask for approval](/ask-a-person) covers how to reach them.
 
-## Do the work
+## Execute the action
 
 `execute` gets the input and three values:
 
@@ -46,7 +46,7 @@ Whatever `execute` returns counts as `succeeded`, so check for error answers. `f
 
 If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#known-failures).
 
-## Call it
+## Send a request
 
 In your own code, create one `parade` when your app starts and use it for every action:
 

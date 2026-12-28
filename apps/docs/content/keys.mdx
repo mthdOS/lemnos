@@ -29,7 +29,7 @@ const refundPayment = capability({
 });
 ```
 
-The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because you get that one when you [look for an `unknown` action](/crashes#find-the-actions-to-check).
+The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because you get that one when you [look for an `unknown` action](/crashes#unknown-actions).
 
 The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and inputs are [turned into JSON](/write-an-agent#return-plain-data) before your schema sees them.
 
@@ -41,11 +41,11 @@ So two people who use the same key make two requests. If Ana and Bob both refund
 
 If the three match but the input is different, the result is `failed` and nothing runs. Parade compares what your schema returns, so a schema that fills in the current time or a random ID makes every repeat look different. If you deploy a schema with a new default value, a repeat of an older request is `failed` too.
 
-## How long a key counts
+## Key lifetime
 
 A key counts for as long as the request is in your database. [Delete old requests](/database#delete-old-requests) says how long to keep it.
 
-## What the input may hold
+## Supported input
 
 Parade writes the input as text to compare it. The order of an object's properties makes no difference, and neither does a property that is `undefined`.
 

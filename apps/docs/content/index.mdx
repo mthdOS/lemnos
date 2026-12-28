@@ -25,7 +25,7 @@ const clerk = agent({
 
 `chooseAmount` is your call to a model, and `task.step()` saves the answer. `refundPayment` is an [action](/write-an-action), which is one of your functions plus the rules for calling it. `task.act()` runs it.
 
-## What you bring
+## Requirements
 
 - **The model.** You choose it and call it yourself, with any client.
 - **A server for swarms.** A swarm keeps its state on [Ursula](/ursula), an open-source server that you run. You don't need it to try Parade.
@@ -33,13 +33,13 @@ const clerk = agent({
 
 Parade has no hosted service. It contacts only your Ursula server and your database.
 
-## When to use something else
+## Alternatives
 
 - Your agent answers one question and changes nothing. Call the model directly.
 - You need timers or schedules. Use a workflow engine such as [Temporal](https://temporal.io). A Parade agent can wait for other agents or for a person, but not for a date.
 - Your app is written in Python or Go. Parade works in TypeScript, and there is a [Rust version](/rust) for swarms.
 
-## Start here
+## Next steps
 
 - [Run your first agents](/quickstart) in one file.
 - [See how it works](/how-it-works): the path of one action, and how workers share tasks.

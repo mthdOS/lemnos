@@ -6,7 +6,7 @@ You write each agent as a function. Parade runs them on your own compute and sav
 
 You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade calls again only if you've said that this is safe. Otherwise it marks the call as `unknown`, so that someone can check.
 
-## What you can build
+## Use cases
 
 - **Customer support, with one agent per ticket.** Small refunds go out right away, and large ones wait for a manager.
 - **A code migration, with one agent per file.** A restart halfway through loses none of the finished files.
@@ -83,7 +83,7 @@ Two names to know:
 - **`principalId`** is who the request is for. Take it from your own login, never from the agent.
 - **`idempotencyKey`** is how Parade knows that two requests are the same one. Build it from what is being done, such as `refund-order-123`. Don't let the agent make it up: with a new key each time, a repeat looks like a new request.
 
-### What you get back
+### Results
 
 | Status | What happened | What to do |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ If your function throws an error, you get `unknown`, because the money may alrea
 
 If the input has the wrong shape, `execute()` throws an `InvalidInputError` and nothing runs.
 
-### 2. Give it to a swarm
+### 2. Run a swarm
 
 Here a lead agent gives each support ticket to its own clerk, and the clerks use the refund from step 1. Add this to the end of `refund.mjs`:
 
@@ -156,7 +156,7 @@ It adds two lines to the output:
 
 A swarm can also wait days for a person's approval without holding up other work. See [approval in a swarm](https://github.com/mthdOS/parade/blob/main/docs/api.md#approval-in-a-swarm).
 
-## Before you go live
+## Production checklist
 
 The examples keep everything in memory, so **a restart forgets every request, and a repeated one would run again**. Change these first:
 

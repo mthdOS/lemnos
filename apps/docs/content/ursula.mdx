@@ -46,7 +46,7 @@ Parade is tested with version 0.13.0 and a configuration like this one. Choose `
 
 Only programs on the same machine can reach this server. For workers on other machines, publish the port on the address of your private network, such as `-p 10.0.0.5:4437:4437`. To keep running when one machine fails, [set up three or five Ursula servers](https://ursula.tonbo.io/docs/deploy-cluster).
 
-## Connect to it
+## Connect your swarm
 
 ```ts
 import { createSwarm, ursulaStreams } from "@mthd/parade";
@@ -59,7 +59,7 @@ const swarm = createSwarm({
 
 A bucket holds the runs of one swarm, and Parade creates it. Its name has 4 to 64 lowercase letters, digits, `-` or `_`, and can't start with `__`. Use one bucket for each environment, so that a test can't touch real runs.
 
-## Keep it private
+## Restrict access
 
 Ursula has no login. Whoever can reach it can read every input and result, start runs and approve actions. Put it on a private network, or behind a proxy that checks a login. Parade sends your `headers` with each request:
 
@@ -71,7 +71,7 @@ const streams = ursulaStreams({
 });
 ```
 
-## When Ursula is down
+## Outages
 
 Parade repeats each request to Ursula for up to a minute, so a quick restart goes unnoticed. After that, workers tell `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Ursula did not answer for a minute`, and you can call them again.
 
