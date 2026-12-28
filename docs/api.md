@@ -286,7 +286,7 @@ Parade has no dependency on `pg`. Any object with this `query` works, as long as
 - **The input is not saved**, only its SHA-256 hash. Results and error messages are saved as they are.
 - **A short outage does not lose an outcome.** Parade tries to save it for about 30 seconds. After that the caller gets `unknown`.
 - **If a process stops during an action**, nobody knows whether the action happened. A process says every 10 seconds that it is still running its actions. After 30 seconds without a sign, a repeated request resolves as `unknown`. Parade does not run the action again. If the process was only slow, it can still finish, and its outcome is then saved.
-- **If `execute()` rejects** because the database cannot be reached, repeat the request with the same key.
+- **If `execute()` rejects** because the database cannot be reached, nothing has run. Repeat the request with the same key. Parade has then tried for about 15 seconds. If that returns `unknown` after a wait, the claim was saved although no answer arrived, and someone has to settle it by hand.
 - **Changing what validation returns changes the request.** If a new version of your schema adds a default value, for example, a request from before the change resolves as `failed` when it is repeated, because its input is different now.
 - **Rows are never deleted.** Delete old ones yourself, once nobody can still repeat those requests. A deleted key can run again.
 
@@ -512,8 +512,8 @@ await swarm.decide({ approvalId, approved: true });
 A pending task does not occupy a worker, and it survives the death of every worker.
 
 - The first answer counts. `decide` returns the answer that counts, so a second person sees what the first one said. Calling it again after an error is safe.
-- A yes counts only for the exact input that `approve` was shown. Authorization runs again after it.
-- Without an answer in `expiresInMs`, the action resolves as `rejected`. The default is one day.
+- A yes counts only for the exact input that `approve` was shown. Authorization runs again after it. If a new version of the schema makes something else of the input while the question is open, the action resolves as `rejected`.
+- Without an answer in `expiresInMs`, the action resolves as `rejected`. The default is one day. The limit applies once the wait is saved, right after `approve` returns. An answer that comes before that counts.
 - `approve` can be called again with the same `approvalId`, when a worker dies before the wait is saved. Do not send the same question twice for one ID.
 - Anyone who can call `decide` can approve. The application checks who the person is.
 
@@ -569,7 +569,7 @@ create table parade_events (
 
 It takes the same `pool` as `postgresStore()`, and it needs the primary server, because workers have to see every write that has finished. Each append locks the stream's row in `parade_streams` until it is saved, which puts the writes in one order. It is one row in `parade_events`. One query per process looks for what is new in all the runs that the process follows: about 5 ms after something new, then less and less often, and once a second when all is quiet. So another process can take up to a second to see a line. Queries that fail are repeated for a minute, except after an error that another try cannot solve, such as a missing table. The tables have no separation between swarms, so give each swarm a schema of its own with `search_path`.
 
-Parade never deletes a stream. Once an operator has deleted all streams of a run, its `runId` can be used again. The new run has the same idempotency keys.
+Parade never deletes a stream. Once a run has ended and an operator has deleted all its streams, its `runId` can be used again. Wait a minute after the end, so that every process has seen it. The new run has the same idempotency keys. A stream in Postgres that is made again starts at a higher position than the old one had, so a process that still follows it misses nothing.
 
 Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `writer` is optional. It appends and returns everything after `offset` in one call, which `ursulaStreams()` does with one request as long as nobody else writes to the stream. Without it, a swarm calls `append` and then `read`. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
 

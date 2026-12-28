@@ -8,6 +8,12 @@ export type PostgresOptions = {
   };
 };
 
+/** The code that Postgres gave the error, if it has one. */
+export function codeOf(error: unknown): { code?: string } {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? { code } : {};
+}
+
 /** Runs one query, and fails when the answer takes too long. */
 export async function query<Row>(
   pool: PostgresOptions["pool"],

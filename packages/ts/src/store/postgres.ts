@@ -1,16 +1,16 @@
 import { loadError, saveError, type SavedError } from "../errors.ts";
 import type { ExecutionEvidence } from "../execution/result.ts";
-import { query, type PostgresOptions } from "../postgres.ts";
+import { codeOf, query, type PostgresOptions } from "../postgres.ts";
 import { Machine } from "../rules.ts";
 import type { ExecutionStore, StoredExecution } from "./store.ts";
 
 /** The events and replies of packages/blood/postgres/store.blood. */
 type Event =
-  | { readonly type: "claim"; evidence: ExecutionEvidence }
+  | { readonly type: "claim"; evidence: ExecutionEvidence; now: number }
   | { readonly type: "record"; executionId: string; status: string; now: number }
   | { readonly type: "stay"; running: string[] }
   | { readonly type: "answered"; rows: Row[]; now: number }
-  | { readonly type: "failed"; now: number }
+  | { readonly type: "failed"; code?: string; now: number }
   | { readonly type: "woke" };
 type Ask =
   | { readonly do: "query"; text: string; values: string[]; hasValue: boolean; limitMs: number }
@@ -57,7 +57,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
   async function* exchange(event: Event, value: string | null = null): Exchange {
     const rules = new Machine<Event, Ask[]>("store");
     // Callers may have stopped waiting for an outcome, but one must not get lost.
-    const mayEnd = event.type !== "record";
+    let mayEnd = false;
     let row: Row | undefined;
     let problem: unknown;
     try {
@@ -77,7 +77,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
                 };
               } catch (error) {
                 problem = error;
-                event = { type: "failed", now: now() };
+                event = { type: "failed", ...codeOf(error), now: now() };
               }
               break;
             case "sleep":
@@ -88,6 +88,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
               event = { type: "woke" };
               break;
             case "existing":
+              mayEnd = true;
               yield ask;
               break;
             case "claimed":
@@ -155,7 +156,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
         throw new Error("Names and keys must be valid Unicode to be stored in Postgres.");
       }
       const evidence = { executionId: crypto.randomUUID(), ...claim };
-      const answers = exchange({ type: "claim", evidence });
+      const answers = exchange({ type: "claim", evidence, now: now() });
       const answer = (await answers.next()).value as Claimed | Existing;
       const { executionId } = answer;
       switch (answer.do) {

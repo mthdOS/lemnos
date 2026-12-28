@@ -263,6 +263,20 @@ describe.runIf(database !== undefined)("queries to Postgres", () => {
     expect(sent).toHaveLength(count);
   });
 
+  it("sees the first event of a stream that another process made again", async () => {
+    const { streams, stream } = open();
+    const other = postgresStreams({ pool: database!.pool });
+    await other.append(stream, numbers(0, 1));
+    const seen = followUntil(streams, stream, 2);
+    const { offset } = await streams.read(stream);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await database!.pool.query("delete from parade_streams where name = $1", [stream]);
+    await database!.pool.query("delete from parade_events where stream = $1", [stream]);
+    await other.append(stream, numbers(1, 1));
+    expect((await streams.read(stream, offset)).events).toEqual(numbers(1, 1));
+    expect(await seen).toEqual(numbers(0, 2));
+  });
+
   it("goes on in a stream that was deleted and made again", async () => {
     const { streams, stream } = open();
     const write = writerOf(streams, stream);

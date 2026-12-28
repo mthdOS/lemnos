@@ -21,19 +21,24 @@ const FINAL: Vec<str> = ["0A", "22", "23", "28", "3D", "3F", "42", "54"]
 
 /// Every writer first takes the row of the stream, and holds it until its events are saved. So the
 /// events of one stream have one order without gaps, and nobody sees a later one first.
+///
+/// A new stream starts at the time in microseconds. So one that was deleted and made again goes on
+/// after the old one, and whoever still counts in the old one misses nothing.
 const APPEND: str = """
     with taken as (
-      insert into parade_streams as s (name, length) values ($1::text, 1)
+      insert into parade_streams as s (name, length)
+      values ($1::text, (extract(epoch from clock_timestamp()) * 1000000)::bigint)
       on conflict (name) do update set length = s.length + 1
-      returning name, length
+      returning name, length, xmax = 0 as is_new
+    ), saved as (
+      insert into parade_events (stream, position, events)
+      select name, length, $2::text from taken
     )
-    insert into parade_events (stream, position, events)
-    select name, length, $2::text from taken
-    returning stream, position::text
+    select name as stream, length::text as position, is_new from taken
     """
 
 /// Takes a JSON object with the last known position in each stream. A stream that is shorter than
-/// that was deleted and made again, and is read from its start.
+/// that lost events, for example when a replica took over, and is read from its start.
 const READ: str = """
     select e.stream, e.position::text, e.events
     from json_each_text($1::text::json) as known
@@ -63,9 +68,10 @@ pub enum Event {
     Woke
 }
 
-/// What a query returned. The host keeps the `events` column.
+/// What a query returned. The host keeps the `events` column. Only `APPEND` returns `is_new`, which
+/// is true when it made the stream.
 @derive(std.Json, std.Eq, std.Show)
-pub struct Row { pub stream: str, pub position: str }
+pub struct Row { pub stream: str, pub position: str, pub is_new: Option<bool> }
 
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
@@ -119,7 +125,8 @@ priv fn Exchange.answered(mut exchange: Exchange, rows: Vec<Row>) -> Ask {
     let last = if rows.is_empty() { exchange.offset } else { number(rows[rows.len() - 1].position) }
     if !exchange.is_appending { return .Keep("$last") }
     if exchange.goal == .Append { return .Done }
-    if last == exchange.offset + 1 { return .KeepSent("$last") }
+    let is_new = !rows.is_empty() && rows[0].is_new == .Some(true)
+    if is_new || last == exchange.offset + 1 { return .KeepSent("$last") }
     exchange.is_appending = false
     exchange.query()
 }
@@ -275,11 +282,14 @@ priv fn Followers.deliver(mut followers: Followers, rows: Vec<Row>) -> Vec<Task>
         if from < to {
             let first = number(rows[from].position)
             let last = number(rows[to - 1].position)
-            // The stream was deleted and made again.
-            if last < follower.position { follower.position = 0 }
-            // Another follower knew more of the old stream. The next look starts from 0.
-            if first > follower.position + 1 { continue }
-            from += follower.position + 1 - first
+            // The stream lost events. The next look starts from 0.
+            if last < follower.position {
+                follower.position = 0
+                continue
+            }
+            // Someone else in this process may know less, and has rows that this one has seen. When
+            // there is a gap instead, the stream was deleted and made again, and all of it is new.
+            if first <= follower.position { from += follower.position + 1 - first }
             follower.position = last
         }
         if from < to || follower.is_new { tasks.push(.Deliver { follower: follower.id, from, to, offset: "${follower.position}" }) }
@@ -294,7 +304,7 @@ priv fn number(offset: str) -> u64 { std.num.parse_u64(offset) catch { std.Malfo
 priv fn longer(ms: f64) -> f64 { std.num.min(MAX_PAUSE_MS, ms * 2.0) }
 
 /// Problems with the network have codes too, such as `EPIPE`, and none of them is final.
-priv fn is_final(code: Option<str>) -> bool {
+pub fn is_final(code: Option<str>) -> bool {
     let .Some(text) = code else { return false }
     text.len() == 5 && FINAL.contains(text[0..2])
 }

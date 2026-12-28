@@ -1,6 +1,6 @@
 namespace parade.streams
 
-priv fn row(stream: str, position: u64) -> Row { Row { stream: stream.clone(), position: "$position" } }
+priv fn row(stream: str, position: u64) -> Row { Row { stream: stream.clone(), position: "$position", is_new: .None } }
 priv fn append() -> Ask { .Query { text: APPEND, values: ["s"], has_events: true, limit_ms: 10000.0 } }
 priv fn read(known: str) -> Ask { .Query { text: READ, values: [known.clone()], has_events: false, limit_ms: 10000.0 } }
 priv fn found(positions: Vec<u64>, now: f64) -> Event {
@@ -28,6 +28,13 @@ test "a write reads only when someone else wrote in between" {
     let _ = begin(mut other, .Write, .Some("3"))
     assert other.step(found([6], 1.0)) == [read("{\"s\":\"3\"}")]
     assert other.step(found([4, 5, 6, 7], 1.0)) == [Ask.Keep("7")]
+}
+
+test "a write that makes its stream does not read, whatever the position" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Write, .None)
+    let made = Row { stream: "s", position: "5000", is_new: .Some(true) }
+    assert exchange.step(.Answered { rows: [made], now: 1.0 }) == [Ask.KeepSent("5000")]
 }
 
 test "a write whose first try was carried out reads both copies" {
@@ -118,24 +125,35 @@ test "quiet streams are looked at less and less often, until something happens" 
     assert followers.step(news([])) == [Task.Sleep(5.0)]
 }
 
-test "a stream that was deleted and made again is read from its start" {
+test "a stream that was deleted and made again goes on after the old one" {
+    let followers = following()
+    let _ = follow(mut followers, 2, "a")
+    let _ = followers.step(.Woke)
+    assert followers.step(news([row("a", 5000), row("a", 5001)])) == [
+        Task.Deliver { follower: 1, from: 0, to: 2, offset: "5001" },
+        Task.Deliver { follower: 2, from: 0, to: 2, offset: "5001" },
+        Task.Sleep(5.0),
+    ]
+}
+
+test "a stream that lost events is read from its start" {
     let followers = following()
     let _ = followers.step(.Woke)
+    assert followers.step(news([row("a", 1)])) == [Task.Sleep(5.0)]
+    assert followers.step(.Woke) == [look("{\"a\":0}")]
     assert followers.step(news([row("a", 1)])) == [Task.Deliver { follower: 1, from: 0, to: 1, offset: "1" }, Task.Sleep(5.0)]
 }
 
-test "a stream that was made again also reaches those who knew more of it" {
+test "a stream that lost events also reaches those who knew more of it" {
     let followers = Followers.new()
     let _ = follow(mut followers, 1, "a")
     let _ = followers.step(news([row("a", 1), row("a", 2), row("a", 3), row("a", 4)]))
     let _ = follow(mut followers, 2, "a")
     let _ = followers.step(.Woke)
-    // Follower 2 has read the new stream, and follower 1 still counts in the old one.
-    assert followers.step(news([row("a", 1), row("a", 2)])) == [
-        Task.Deliver { follower: 1, from: 0, to: 2, offset: "2" },
-        Task.Deliver { follower: 2, from: 0, to: 2, offset: "2" },
-        Task.Sleep(5.0),
-    ]
+    let rows: Vec<Row> = [row("a", 1), row("a", 2)]
+    assert followers.step(news(rows)) == [Task.Deliver { follower: 2, from: 0, to: 2, offset: "2" }, Task.Sleep(5.0)]
+    assert followers.step(.Woke) == [look("{\"a\":0}")]
+    assert followers.step(news(rows)) == [Task.Deliver { follower: 1, from: 0, to: 2, offset: "2" }, Task.Sleep(5.0)]
 }
 
 test "a process that follows nothing asks nothing" {

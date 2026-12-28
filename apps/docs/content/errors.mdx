@@ -70,7 +70,7 @@ The input holds something that Parade can't compare, such as a `Map` or `NaN`. [
 
 ### `Execution store failed to claim the operation.`
 
-Your database refused or didn't answer. `error.cause` has its error. Nothing ran. Send the request again with the same key.
+Your database refused, or didn't answer for about 15 seconds. `error.cause` has its error. Nothing ran. Send the request again with the same key.
 
 If that returns `unknown` after a wait, the request may have been saved although the answer got lost. [Settle it](/database#crashed-processes) by hand.
 

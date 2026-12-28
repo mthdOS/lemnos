@@ -17,7 +17,7 @@ use super::{Claim, Saved};
 use crate::{
     Error, Evidence, Outcome, Status, Stopped,
     outcome::Ending,
-    postgres::{millis, optional, query},
+    postgres::{code, millis, optional, query},
     rules::{Kind, Machine, lock},
 };
 
@@ -25,11 +25,11 @@ use crate::{
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Event<'a> {
-    Claim { evidence: &'a Evidence },
+    Claim { evidence: &'a Evidence, now: f64 },
     Record { execution_id: &'a str, status: Ending, now: f64 },
     Stay { running: Vec<String> },
     Answered { rows: Vec<Row>, now: f64 },
-    Failed { now: f64 },
+    Failed { code: Option<String>, now: f64 },
     Woke,
 }
 
@@ -84,7 +84,8 @@ impl PostgresStore {
 
     pub(super) async fn claim(&self, mut evidence: Evidence) -> Result<Claim, Error> {
         evidence.execution_id = uuid::Uuid::new_v4().to_string();
-        let mut exchange = Exchange::new(&self.pool, &Event::Claim { evidence: &evidence }, None)?;
+        let event = Event::Claim { evidence: &evidence, now: 0.0 };
+        let mut exchange = Exchange::new(&self.pool, &event, None)?;
         match exchange.next().await? {
             Ask::Claimed { execution_id, stay_every_ms } => {
                 self.begin(execution_id.clone(), millis(stay_every_ms));
@@ -199,8 +200,9 @@ impl Exchange {
                     match answer {
                         Ok(rows) => Event::Answered { rows, now },
                         Err(error) => {
+                            let code = code(&error);
                             self.problem = Some(error);
-                            Event::Failed { now }
+                            Event::Failed { code, now }
                         }
                     }
                 }

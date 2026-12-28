@@ -82,7 +82,7 @@ events as (
 delete from parade_streams where name in (select name from names);
 ```
 
-After that, you can use its `runId` again. The actions of the new run have the same keys as before, so a provider that still remembers a key won't do that action again.
+Do this a minute or more after the run has ended, so that every process has seen the end. After that, you can use its `runId` again. The actions of the new run have the same keys as before, so a provider that still remembers a key won't do that action again.
 
 Keep the stream called `runs`, which lists all runs. The streams that start with `worker-` hold the signs that a worker is alive. You can delete them once that worker has stopped.
 

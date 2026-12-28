@@ -1,7 +1,7 @@
 namespace parade.store
 
 priv fn claim(mut exchange: Exchange) -> Vec<Ask> {
-    exchange.step(.Claim(parade.claims.Evidence { execution_id: "1", capability: "refund", principal_id: "ana", idempotency_key: "k", input_fingerprint: "refund:50" }))
+    exchange.step(.Claim { now: 0.0, evidence: parade.claims.Evidence { execution_id: "1", capability: "refund", principal_id: "ana", idempotency_key: "k", input_fingerprint: "refund:50" } })
 }
 
 priv fn found(id: str, status: Option<str>, is_silent: bool) -> Vec<Row> {
@@ -11,6 +11,8 @@ priv fn found(id: str, status: Option<str>, is_silent: bool) -> Vec<Row> {
 priv fn inserted(id: str) -> Vec<Row> { [Row { execution_id: id.clone(), input_hash: .None, status: .None, is_silent: .None }] }
 
 priv fn at(now: f64, rows: Vec<Row>) -> Event { .Answered { rows: rows.clone(), now } }
+
+priv fn failed(now: f64) -> Event { .Failed { code: .None, now } }
 
 priv fn is_query(asks: Vec<Ask>, expected: str) -> bool {
     asks.len() == 1 && asks[0] is .Query { text, .. } && text == expected
@@ -51,10 +53,18 @@ test "a request whose record was deleted in between is claimed again" {
     assert is_query(exchange.step(at(0.0, [])), CLAIM)
 }
 
-test "a claim that fails is not tried again" {
+test "a claim is sent again with the same id for 15 seconds, since only its answer may be lost" {
+    let exchange = Exchange.new()
+    let first = claim(mut exchange)
+    assert exchange.step(failed(15000.0)) == [Ask.Sleep(50.0)]
+    assert exchange.step(.Woke) == first
+    assert exchange.step(failed(15001.0)) == [Ask.GiveUp]
+}
+
+test "a claim that Postgres refuses is not sent again" {
     let exchange = Exchange.new()
     let _ = claim(mut exchange)
-    assert exchange.step(.Failed(1.0)) == [Ask.GiveUp]
+    assert exchange.step(.Failed { code: .Some("42P01"), now: 1.0 }) == [Ask.GiveUp]
 }
 
 test "a wait looks less and less often, and ends with the outcome" {
@@ -79,17 +89,17 @@ test "a wait ends as unknown when the process is silent or the record is another
 test "a wait survives an outage of 30 seconds, counted from the last answer" {
     let exchange = waiting()
     assert exchange.step(at(20000.0, found("0", .None, false))) == [Ask.Sleep(100.0)]
-    assert exchange.step(.Failed(50000.0)) == [Ask.Sleep(200.0)]
-    assert exchange.step(.Failed(50001.0)) == [lost("The database cannot be read.")]
+    assert exchange.step(failed(50000.0)) == [Ask.Sleep(200.0)]
+    assert exchange.step(failed(50001.0)) == [lost("The database cannot be read.")]
 }
 
 test "an outcome is tried again for 30 seconds, and never replaced" {
     let exchange = Exchange.new()
     let record: Ask = .Query { text: RECORD, values: ["1", "succeeded"], has_value: true, limit_ms: 10000.0 }
     assert exchange.step(.Record { execution_id: "1", status: "succeeded", now: 5.0 }) == [record.clone()]
-    assert exchange.step(.Failed(30005.0)) == [Ask.Sleep(50.0)]
+    assert exchange.step(failed(30005.0)) == [Ask.Sleep(50.0)]
     assert exchange.step(.Woke) == [record.clone()]
-    assert exchange.step(.Failed(30006.0)) == [Ask.GiveUp]
+    assert exchange.step(failed(30006.0)) == [Ask.GiveUp]
     assert exchange.step(at(30007.0, inserted("1"))) == [Ask.Done]
     assert exchange.step(at(30007.0, [])) == [Ask.Fail("Execution \"1\" was never claimed, or is already recorded.")]
 }
@@ -97,7 +107,7 @@ test "an outcome is tried again for 30 seconds, and never replaced" {
 test "a sign of life names the running actions, and may fail" {
     let exchange = Exchange.new()
     assert exchange.step(.Stay(["1", "2"])) == [Ask.Query { text: STAY, values: ["[\"1\",\"2\"]"], has_value: false, limit_ms: 10000.0 }]
-    assert exchange.step(.Failed(1.0)) == [Ask.Done]
+    assert exchange.step(failed(1.0)) == [Ask.Done]
 }
 
 test "a fingerprint has the hash that earlier versions saved" {

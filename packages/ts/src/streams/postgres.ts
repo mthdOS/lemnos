@@ -1,4 +1,4 @@
-import { query, type PostgresOptions } from "../postgres.ts";
+import { codeOf, query, type PostgresOptions } from "../postgres.ts";
 import { Machine } from "../rules.ts";
 import type { StreamBatch, Streams } from "./streams.ts";
 
@@ -6,6 +6,7 @@ type Goal = "append" | "write" | "read";
 type Row = {
   readonly stream: string;
   readonly position: string;
+  readonly is_new?: boolean;
   /** What one append wrote, as a JSON list. Only the rules' reads return it. */
   readonly events?: string;
 };
@@ -247,15 +248,14 @@ class Follower {
 /** The events can be large, and the rules do not need them. */
 const answered = (rows: readonly Row[]): Answer => ({
   type: "answered",
-  rows: rows.map(({ stream, position }) => ({ stream, position })),
+  rows: rows.map(({ stream, position, is_new = false }) => ({ stream, position, is_new })),
   now: now(),
 });
 
 function failed(error: unknown): Answer {
-  const code = (error as { code?: unknown } | undefined)?.code;
   return {
     type: "failed",
-    ...(typeof code === "string" ? { code } : {}),
+    ...codeOf(error),
     message: error instanceof Error ? error.message : String(error),
     now: now(),
   };

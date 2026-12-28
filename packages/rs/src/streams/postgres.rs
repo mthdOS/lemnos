@@ -11,7 +11,7 @@ use tokio::{
 use super::Batch;
 use crate::{
     Error,
-    postgres::{millis, query},
+    postgres::{code, millis, optional, query},
     rules::{Kind, Machine, lock},
 };
 
@@ -72,11 +72,16 @@ enum Task {
 struct Row {
     stream: String,
     position: String,
+    is_new: Option<bool>,
 }
 
 fn rows(found: &[PgRow]) -> sqlx::Result<Vec<Row>> {
     let row = |row: &PgRow| {
-        Ok(Row { stream: row.try_get("stream")?, position: row.try_get("position")? })
+        Ok(Row {
+            stream: row.try_get("stream")?,
+            position: row.try_get("position")?,
+            is_new: optional(row, "is_new"),
+        })
     };
     found.iter().map(row).collect()
 }
@@ -87,12 +92,6 @@ fn events(found: &[PgRow]) -> Result<Vec<Value>, Error> {
         events.append(&mut serde_json::from_str(row.try_get("events")?)?);
     }
     Ok(events)
-}
-
-/// The code that Postgres gave the error, if it is one of its own.
-fn code(error: &Error) -> Option<String> {
-    let error = error.downcast_ref::<sqlx::Error>()?.as_database_error()?;
-    Some(error.code()?.into_owned())
 }
 
 pub(super) struct Postgres {

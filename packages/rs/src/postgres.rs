@@ -23,6 +23,12 @@ pub(crate) async fn query(
         .map_err(|_| format!("Postgres did not answer within {} seconds.", limit_ms / 1000.0))??)
 }
 
+/// The code that Postgres gave the error, if it is one of its own.
+pub(crate) fn code(error: &Error) -> Option<String> {
+    let error = error.downcast_ref::<sqlx::Error>()?.as_database_error()?;
+    Some(error.code()?.into_owned())
+}
+
 /// `None` also when the query does not return this column.
 pub(crate) fn optional<'r, Column>(row: &'r PgRow, name: &str) -> Option<Column>
 where

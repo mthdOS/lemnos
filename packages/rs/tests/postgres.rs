@@ -191,6 +191,34 @@ async fn nothing_runs_when_the_claim_cannot_be_saved() {
     database.drop().await;
 }
 
+/// A trigger makes the first claim wait, and by then its connection is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_survives_a_lost_connection() {
+    let Some(database) = Database::create().await else { return };
+    let runs = Arc::default();
+    database
+        .run(
+            "create function hold() returns trigger language plpgsql as
+               $$ begin perform pg_sleep(0.5); return new; end $$;
+             create trigger hold before insert on parade_executions
+               for each row execute function hold()",
+        )
+        .await;
+    let (parade, action) = (database.parade(), refund(&runs, 0));
+    let running = tokio::spawn(async move { parade.execute(&action, request("k", 4)).await });
+    sleep(Duration::from_millis(250)).await;
+    database
+        .run(
+            "select pg_terminate_backend(pid) from pg_stat_activity
+             where query like '%insert into parade_executions%' and wait_event = 'PgSleep'
+               and pid <> pg_backend_pid()",
+        )
+        .await;
+    assert_eq!(running.await.unwrap().unwrap().result.unwrap(), "re_4");
+    assert_eq!(runs.load(SeqCst), 1);
+    database.drop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outcome_survives_a_short_outage() {
     let Some(database) = Database::create().await else { return };
