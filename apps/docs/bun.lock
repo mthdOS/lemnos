@@ -42,7 +42,6 @@
         "lucide-static": "^1.61.0",
         "react": "19.2.3",
         "sharp": "^0.35.5",
-        "svgo": "^4.1.0",
         "typescript": "7.1.1-rc",
         "vite-plus": "1.9.0",
       },
@@ -102,7 +101,7 @@
     },
     "sapling/packages/sapling": {
       "name": "@method/sapling",
-      "version": "0.0.0",
+      "version": "0.1.1",
       "dependencies": {
         "@astrojs/markdown-remark": "^7.3.0",
         "@astrojs/mdx": "^8.2.1",
