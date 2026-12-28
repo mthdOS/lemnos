@@ -28,6 +28,18 @@ Requirements:
 - Account 2FA enabled. Approval always requires 2FA; a granular token with
   "bypass 2FA" cannot approve a staged package.
 
+## THE FIRST VERSION
+
+npm can only stage a version of a package that exists, so the first one is published by hand:
+
+1. Build the tarball from a clean checkout of `main`: `bun install --frozen-lockfile`, `bun run rules`, `bun run build`, then `npm pack ./packages/ts`.
+2. Publish that file, with an account that may write to the `@mthd` organization: `npm publish ./mthd-parade-<version>.tgz --access public`.
+3. On npmjs.com, add a trusted publisher to the package: repository `mthdOS/parade`, workflow `publish.yml`, environment `npm-release`. Allow only `npm stage publish`.
+4. On GitHub, limit the `npm-release` environment to the `main` branch.
+5. Go on with "Verify public registry" and "Finalize" below.
+
+Every later version uses the steps from here on.
+
 ## PREPARE
 
 1. Confirm the release source is `main`. The workflow fails on any other ref.
@@ -37,8 +49,6 @@ Requirements:
    - `latest` channel: stable version only, e.g. `0.3.0`.
 4. Commit the version bump to `main` through a reviewed PR.
 5. Confirm the version does not already exist: `npm view @mthd/parade@<version>`.
-6. First release only: delete the "Not on npm yet" note from `README.md` and
-   `packages/ts/README.md`. The README is part of the package.
 
 ## STAGE
 
@@ -67,7 +77,7 @@ Inspect the downloaded tarball:
 ```sh
 shasum -a 256 *.tgz                 # compare with the run summary
 tar -tzf *.tgz                      # file list must be package.json,
-                                    # README.md, LICENSE, dist/*
+                                    # README.md, LICENSE, dist/*, rules/*
 npm pack --dry-run                  # (on an extracted copy) sizes
 ```
 

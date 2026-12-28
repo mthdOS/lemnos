@@ -5,7 +5,7 @@
 - State: `BLOCKED`, waiting for the account owner
 - Goal: Put the package on npm and the documentation online.
 - Exit condition: `npm install @mthd/parade` works, and `parade.method.computer` shows the documentation.
-- Handoff: `docs/work/handoffs/publish-parade.md`
+- Handoff: `docs/work/handoffs/publish-parade.md`, and `docs/work/handoffs/release-0.4.0.md` for the package
 
 ## Documentation site
 

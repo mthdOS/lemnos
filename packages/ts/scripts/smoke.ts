@@ -29,7 +29,7 @@ try {
     join(temporaryDirectory, "package.json"),
     JSON.stringify({ private: true, type: "module" }),
   );
-  execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball], {
+  execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball, "zod"], {
     cwd: temporaryDirectory,
     stdio: "inherit",
   });
@@ -115,6 +115,22 @@ try {
     cwd: temporaryDirectory,
     stdio: "inherit",
   });
+
+  // The README's examples build on each other, and say what they print.
+  const readme = readFileSync(join(packageDirectory, "README.md"), "utf8");
+  const blocks = (language: string) =>
+    [...readme.matchAll(new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "gs"))].map(
+      (match) => match[1]!,
+    );
+  writeFileSync(join(temporaryDirectory, "refund.mjs"), blocks("js").join("\n"));
+  const printed = execFileSync("node", ["refund.mjs"], {
+    cwd: temporaryDirectory,
+    encoding: "utf8",
+  });
+  const promised = blocks("text").join("");
+  if (promised === "" || printed !== promised) {
+    throw new Error(`The README promises:\n${promised}\nbut its examples print:\n${printed}`);
+  }
   execFileSync(
     "node",
     [
