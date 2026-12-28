@@ -73,6 +73,8 @@ jobs:
       - name: Install frozen dependencies
         run: bun install --frozen-lockfile
 
+      - uses: ./.github/actions/rules
+
       # Release gate. These are the repository's own commands, identical to
       # typescript-package.yml, so a green CI on main implies these pass.
       - name: Format check

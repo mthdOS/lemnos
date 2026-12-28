@@ -1,0 +1,79 @@
+/// Which requests one process has seen: the rules of the in-memory store.
+namespace parade.claims
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Evidence {
+    pub execution_id: str
+    pub capability: str
+    pub principal_id: str
+    pub idempotency_key: str
+    pub input_fingerprint: str
+}
+
+@derive(std.Eq, std.Ord)
+pub struct Identity { capability: str, principal_id: str, idempotency_key: str }
+
+struct Entry { execution_id: str, input_fingerprint: str, is_settled: bool }
+
+pub struct Claims { entries: std.BTreeMap<Identity, Entry> }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase")
+pub enum Event {
+    /// `evidence` carries the id that this request gets if it is the first.
+    Claim { evidence: Evidence }
+    Record { evidence: Evidence }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "status", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Reply {
+    Claimed { execution_id: str }
+    Existing { execution_id: str }
+    Conflict { execution_id: str }
+    Settled
+    Refused { message: str }
+}
+
+pub fn Claims.new() -> Claims { Claims { entries: std.BTreeMap.new() } }
+
+pub fn Claims.step(mut claims: Claims, event: Event) -> Reply {
+    match event {
+        .Claim(evidence) => claims.claim(evidence)
+        .Record(evidence) => claims.record(evidence)
+    }
+}
+
+priv fn Claims.claim(mut claims: Claims, evidence: Evidence) -> Reply {
+    let identity = identity_of(evidence)
+    if claims.entries.get_view(identity) is .Some(entry) {
+        let execution_id = entry.execution_id.clone()
+        return if entry.input_fingerprint == evidence.input_fingerprint { .Existing(execution_id) } else { .Conflict(execution_id) }
+    }
+    let execution_id = evidence.execution_id.clone()
+    claims.entries.insert(move identity, Entry { execution_id: execution_id.clone(), input_fingerprint: evidence.input_fingerprint.clone(), is_settled: false })
+    .Claimed(execution_id)
+}
+
+/// An outcome is final. Replacing one could turn `unknown` into a success nobody confirmed.
+priv fn Claims.record(mut claims: Claims, evidence: Evidence) -> Reply {
+    let id = evidence.execution_id.clone()
+    let identity = identity_of(evidence)
+    let entry = match claims.entries.get_cloned(identity) {
+        .Some(entry) if entry.execution_id == id => entry
+        _ => return .Refused("record() called for unclaimed executionId \"$id\".")
+    }
+    if entry.is_settled { return .Refused("record() called twice for executionId \"$id\".") }
+    entry.is_settled = true
+    claims.entries.insert(move identity, move entry)
+    .Settled
+}
+
+priv fn identity_of(evidence: Evidence) -> Identity {
+    Identity {
+        capability: evidence.capability.clone()
+        principal_id: evidence.principal_id.clone()
+        idempotency_key: evidence.idempotency_key.clone()
+    }
+}

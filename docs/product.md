@@ -2,7 +2,7 @@
 
 ## One-sentence definition
 
-Parade is a library that validates, authorizes, approves, and runs the application actions agents request, at most once per request.
+Parade is a library for running agents, one or thousands at a time, that keeps their progress when machines fail and never repeats an action by accident.
 
 ## Problem
 
@@ -10,9 +10,16 @@ Applications already contain domain functions such as `refundPayment()`, `cancel
 
 When agents can call those functions, each caller has to handle identity, input validation, authorization, human approval, idempotency, cancellation, timeouts, side effects that may or may not have happened, and a record of what ran. Teams that rewrite those checks for every tool end up with checks that differ or are missing.
 
-Parade puts those checks in one place, between the request and the function that runs. It is not an agent framework, workflow engine, tool framework, integration platform, or generic orchestration system.
+Parade puts those checks in one place, between the request and the function that runs.
+
+Running many agents at once adds a second set of problems: sharing tasks between machines, carrying on after one dies, stopping work that hangs, and limiting what a run may spend. Teams usually combine an agent framework, a queue, and a database, and then find that a retried task has sent the same email twice.
+
+Parade handles both. It is not a model client, a tool registry, or an integration platform.
 
 ## Mental model
+
+A **capability** is one action, with its checks. An **agent** is a role: the input it expects and the code that does one task. A **task** is one piece of work, whose finished steps are saved. A **run** is a tree of tasks that share one budget and act for one principal.
+
 
 ```text
 agent/framework/direct caller
@@ -24,7 +31,7 @@ application capability
 application/external system
 ```
 
-Agent frameworks decide what to do. Application code defines what an action means. Parade enforces the application's authorization and approval decisions, runs the action, and records what happened.
+The agent decides what to do. Application code defines what an action means. Parade enforces the application's authorization and approval decisions, runs the action, and records what happened.
 
 ## Target user
 
@@ -46,6 +53,8 @@ The typical environment has:
 4. **Repeated or retried action:** A caller retries a cancellation after losing its response. The same idempotency key resolves to one intended operation instead of issuing another cancellation.
 5. **Ambiguous remote outcome:** A deployment request times out after the remote service may have accepted it. Parade records `unknown`, because a retry could deploy twice.
 
+6. **Swarm:** A lead agent splits a migration into 300 files and gives each to a worker agent. Machines come and go while it runs. The run finishes with every file done or listed as failed, and within its budget.
+
 ## What belongs in Parade v0
 
 Parade v0 provides only these concerns:
@@ -54,7 +63,7 @@ Parade v0 provides only these concerns:
 - input validation
 - principal identity
 - authorization hook
-- approval
+- approval, which a task in a swarm can wait for without holding a worker
 - execution
 - idempotency
 - cancellation
@@ -64,19 +73,25 @@ Parade v0 provides only these concerns:
 - evidence for each execution: its IDs and an input fingerprint
 - a store interface
 - an in-memory store
+- agents, tasks, and runs shared by any number of worker processes
+- saved steps, so that another worker can carry on
+- a time limit for each step and a budget for each run
+- recovery of actions whose outcome was lost
+- a stream interface, with one implementation in memory and one for Ursula
 
 ## Explicit non-goals
 
 Parade v0 does not provide:
 
 - LLM or model providers. An agent framework or application owns model calls.
-- Agent loops, planning, or reasoning. The caller owns decisions about what to request.
-- Workflow orchestration, task runtime, retry orchestration, scheduling, or distributed workflow recovery. A workflow system owns sequencing and recovery policy.
+- Prompts, model loops, planning, or reasoning. An agent is a function, and its author decides what happens inside.
+- Timers, schedules, signals, or versioned workflows. Parade recovers agent tasks and is not a general workflow engine.
+- A place where people answer approvals. The application asks them and passes the answer on.
 - MCP server or runtime implementation, tool registries, integration catalogs, or framework-specific adapters. Callers adapt their framework to Parade.
-- Sessions, conversation state, event sourcing, a general event bus, or an artifact system. The host application owns those data models.
+- Sessions, conversation state, a general event bus, or an artifact system. The host application owns those data models.
 - A hosted control plane or observability framework. The application owns deployment and observability.
 - An identity provider or authorization system. The application supplies identity and authorization decisions.
-- Python or Go feature parity. TypeScript is the v0 implementation target. Python and Go come later and do not expand this API.
+- Python or Go feature parity. TypeScript and Rust are the v0 targets, and share one set of rules. Python and Go come later and do not expand this API.
 
 ## Product test
 

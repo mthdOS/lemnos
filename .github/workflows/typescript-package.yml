@@ -9,6 +9,9 @@ on:
     paths:
       - "README.md"
       - "packages/ts/**"
+      - "packages/blood/**"
+      - "tooling/scripts/build-rules.mjs"
+      - ".github/actions/rules/**"
       - "bun.lock"
       - "package.json"
       - ".github/workflows/typescript-package.yml"
@@ -18,6 +21,9 @@ on:
     paths:
       - "README.md"
       - "packages/ts/**"
+      - "packages/blood/**"
+      - "tooling/scripts/build-rules.mjs"
+      - ".github/actions/rules/**"
       - "bun.lock"
       - "package.json"
       - ".github/workflows/typescript-package.yml"
@@ -42,6 +48,9 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/rules
+      - run: blood check && blood lint && blood test --release
+        working-directory: packages/blood
       - run: bun --filter=@mthd/parade run format:check
       - run: bun --filter=@mthd/parade run lint
       - run: bun --filter=@mthd/parade run typecheck

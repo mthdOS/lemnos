@@ -1,0 +1,109 @@
+/// How an attempt runs an action: starts it at most once, asks a person if needed, and finds out
+/// what became of one whose outcome was lost.
+namespace parade.attempt
+
+/// Does what the task's stream allows. If it says that the action started and not how it ended,
+/// the action may have happened, and only the capability can say what is safe to do next.
+fn Attempt.act(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    let .Some(.Act { name, recovery, input, problem }) = attempt.call.clone() else { return }
+    let .Some(action) = attempt.history.action(attempt.next) else {
+        if problem is .Some(why) { return attempt.refuse(plain("The input is not JSON: $why"), run, mut asks) }
+        return attempt.execute(input, false, mut asks)
+    }
+    if action.outcome is .Some(outcome) && outcome.status != .Unknown { return attempt.save(std.json.encode(outcome), mut asks) }
+    if action.capability != name {
+        return attempt.fail(plain("Step ${attempt.next} already started the action \"${action.capability}\", but the agent now asks for \"$name\". $CHANGED"), true, run, mut asks)
+    }
+    // The person was shown the recorded input, so that is the one to run.
+    if action.is_waiting { return attempt.execute(action.input, false, mut asks) }
+    if recovery != .None && attempt.tries < RECOVERY_TRIES {
+        if attempt.tries == 0 { return attempt.recover(mut asks) }
+        return asks.push(.Sleep { wake: .RecoverAction, ms: grown(200.0, 2.0, attempt.tries) })
+    }
+    if action.outcome is .Some(outcome) { return attempt.save(std.json.encode(outcome), mut asks) }
+    let error = plain("An earlier attempt started this action and its outcome was lost. Check whether it happened.")
+    let evidence = attempt.evidence(action.execution_id, "", run)
+    attempt.log(.LostOutcome, .ActionOutcome { attempt: attempt.number, index: attempt.next, outcome: parade.history.Outcome { status: .Unknown, error: .Some(error), evidence } }, mut asks)
+}
+
+fn Attempt.recover(mut attempt: Attempt, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    let .Some(action) = attempt.history.action(attempt.next) else { return }
+    // A repeat sends the input that was recorded first. The service has already tied the key to
+    // it, and it is what may have happened.
+    if attempt.call is .Some(.Act { recovery: .Ask, .. }) { asks.push(.Recover { input: action.input.clone(), idempotency_key: attempt.key(attempt.next) }) } else { attempt.execute(action.input, true, mut asks) }
+}
+
+priv fn Attempt.execute(mut attempt: Attempt, input: str, is_repeat: bool, mut asks: Vec<Ask>) {
+    attempt.is_repeat = is_repeat
+    attempt.is_executing = true
+    asks.push(.Execute { input: input.clone(), idempotency_key: attempt.key(attempt.next) })
+}
+
+/// Keeps the claim in the task's stream, so that only the latest attempt can start an action.
+fn Attempt.claim_action(mut attempt: Attempt, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return asks.push(.StoreFailed(plain("The attempt has ended."))) }
+    let index = attempt.next
+    if attempt.history.action(index) is .Some(action) {
+        if !action.is_waiting { return asks.push(.Claimed(action.execution_id)) }
+        return attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: action.execution_id, capability: action.capability, input: action.input }, mut asks)
+    }
+    let .Some(.Act { name, input, .. }) = attempt.call.clone() else { return }
+    attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: attempt.new_id(), capability: name.clone(), input: input.clone() }, mut asks)
+}
+
+/// Uses the answer that a person has given, or asks for one. A yes counts only for the input that
+/// the person was shown.
+fn Attempt.approve(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running {
+        attempt.is_executing = false
+        return
+    }
+    let .Some(action) = attempt.history.action(attempt.next) else { return }
+    if run.decision(attempt.approval_id(action)) is .Some(approved) {
+        let is_same = if action.shown is .Some(shown) { shown.input_fingerprint == attempt.input_fingerprint } else { false }
+        return asks.push(.Decided(approved && is_same))
+    }
+    // An earlier try may have run, and waiting would hide that.
+    if attempt.is_repeat { return asks.push(.Decided(false)) }
+    // From here nothing is on its way, however long the person takes. A worker that dies now
+    // leaves a task that asks again.
+    attempt.is_executing = false
+    attempt.log(.ActionWait, .ActionWait { attempt: attempt.number, index: attempt.next, input_fingerprint: attempt.input_fingerprint.clone() }, mut asks)
+}
+
+/// Holds an id that was made when the action started, so nobody can answer before the action and
+/// its input exist.
+fn Attempt.approval_id(attempt: Attempt, action: parade.history.Action) -> str { "${attempt.key(attempt.next)}/${action.execution_id}" }
+
+/// Works after the attempt has ended, because a late success is still news.
+fn Attempt.record_action(mut attempt: Attempt, outcome: parade.history.Outcome, problem: Option<str>, mut asks: Vec<Ask>) {
+    // Stopped before it ran. Another attempt decides what to do. An execution whose attempt ends
+    // while it asks for approval also reports a rejection, which nobody has made.
+    if outcome.status == .Cancelled || (outcome.status == .Rejected && attempt.phase != .Running) { return asks.push(.Recorded) }
+    let recorded = outcome.clone()
+    // Whatever stopped this try says nothing about the one before it.
+    if attempt.is_repeat && outcome.status != .Succeeded { recorded.status = .Unknown }
+    attempt.log_outcome(.ActionOutcome, recorded, problem, mut asks)
+}
+
+fn Attempt.log_outcome(mut attempt: Attempt, reason: Reason, outcome: parade.history.Outcome, problem: Option<str>, mut asks: Vec<Ask>) {
+    let saved = outcome.clone()
+    if problem is .Some(why) {
+        saved = parade.history.Outcome { status: .Unknown, error: .Some(plain("The action ran, but its result is not JSON: $why")), evidence: outcome.evidence.clone() }
+    }
+    attempt.log(reason, .ActionOutcome { attempt: attempt.number, index: attempt.next, outcome: saved }, mut asks)
+}
+
+fn Attempt.refuse(mut attempt: Attempt, error: parade.run.Failure, run: parade.run.Run, mut asks: Vec<Ask>) {
+    let outcome = parade.history.Outcome { status: .Failed, error: .Some(error.clone()), evidence: attempt.evidence("", "", run) }
+    attempt.save(std.json.encode(outcome), mut asks)
+}
+
+fn Attempt.evidence(attempt: Attempt, execution_id: str, input_fingerprint: str, run: parade.run.Run) -> str {
+    std.json.encode(parade.claims.Evidence {
+        execution_id: execution_id.clone(), capability: name_of(attempt.call), principal_id: run.principal_id.clone()
+        idempotency_key: attempt.key(attempt.next), input_fingerprint: input_fingerprint.clone()
+    })
+}

@@ -3,7 +3,7 @@
 State: REVIEW
 Branch: `feat/three-arch-logo`
 Worktree: `../parade-wt/feat-three-arch-logo`
-Base SHA: `5966124` (the tip of `refactor/rename-to-parade`)
+Base SHA: `99f310e` (`main`)
 Head SHA: the tip of this branch
 
 ## Goal
@@ -12,6 +12,7 @@ Give the docs site Parade's logo: three closed arches in line, with one circle i
 
 ## Decisions
 
+- This logo replaces the angled coral mark in `logo.svg` as well as the coral arch in the tab icons.
 - An arch is an agent and its checks. The circle is the action, which runs once. The arches behind can take over.
 - The logo is one colour: `#141414` on light backgrounds and `#f7f7f7` on dark ones. `logo.svg` is the light version because the site is always dark.
 - Tab icons follow the browser's light or dark theme. Safari ignores the theme switch inside an SVG icon, so a small script in `base.astro` gives it a PNG.
@@ -26,8 +27,7 @@ Give the docs site Parade's logo: three closed arches in line, with one circle i
 ## Remaining
 
 - The tab icon has not been checked on this site in Safari itself.
-- The main checkout has an uncommitted `apps/docs/public/logo.svg` with a different drawing, which will conflict with this one.
 
 ## Next
 
-Merge after `refactor/rename-to-parade`.
+Open one page of the built site in Safari in light mode and check the tab icon.

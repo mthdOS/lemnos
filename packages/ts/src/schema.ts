@@ -103,6 +103,31 @@ function formatPath(path: ReadonlyArray<PropertyKey | StandardSchemaPathSegment>
 }
 
 /**
+ * Rejects a declaration whose `input` does not look like Standard Schema V1.
+ *
+ * The protocol requires only a `~standard` property, and the holder may be an
+ * object or a callable (ArkType's Type is a callable). Vendor internals are
+ * never inspected, and `validate` is never invoked here.
+ */
+export function requireStandardSchema(caller: string, input: unknown): void {
+  const standard =
+    input !== null && (typeof input === "object" || typeof input === "function")
+      ? (input as { "~standard"?: StandardSchemaV1["~standard"] })["~standard"]
+      : undefined;
+  if (standard === undefined || standard === null) {
+    throw new Error(
+      `${caller} requires input to be a Standard Schema (missing "~standard" property).`,
+    );
+  }
+  if (standard.version !== 1) {
+    throw new Error(`${caller} input schema must implement Standard Schema version 1.`);
+  }
+  if (typeof standard.validate !== "function") {
+    throw new Error(`${caller} input schema must provide a "~standard.validate" function.`);
+  }
+}
+
+/**
  * Validates unknown input against a capability's Standard Schema.
  *
  * This is the one canonical validation primitive in Parade. The executor

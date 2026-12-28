@@ -1,0 +1,123 @@
+/// Gives equal inputs one spelling, so that a repeated request can be recognized.
+///
+/// A host writes the input as JSON with two additions: `12n` for an integer of any size and
+/// `Date(..)` for a moment. Only the order of keys is still free, and [[parade.input.sorted]]
+/// fixes it. All other text stays exactly as the host wrote it.
+namespace parade.input
+
+struct Member { key: Vec<u16>, start: u64, end: u64 }
+
+/// An object or list whose end has not been reached. Its members are ranges of the output.
+struct Open { is_object: bool, start: u64, members: Vec<Member>, key: Vec<u16>, in_key: bool }
+
+/// `text` with the keys of every object in JavaScript's sorting order.
+///
+/// It keeps its own stack, because input that is nested deeply enough to overflow the
+/// WebAssembly stack would overwrite memory instead of failing.
+pub fn sorted(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let stack: Vec<Open> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let byte = bytes[at]
+        let depth = stack.len()
+        let end = if byte == '"' { string_end(bytes, at) } else { at + 1 }
+        if depth > 0 {
+            if byte == '"' && stack[depth - 1].in_key { stack[depth - 1].key = utf16(bytes[at..end]) }
+            if byte == ':' { stack[depth - 1].in_key = false }
+            if byte == ',' || byte == '}' || byte == ']' { end_member(mut stack[depth - 1], out.len()) }
+            if byte == '}' || byte == ']' {
+                if (try stack.pop()).ok() is .Some(level) && level.is_object { sort_members(mut out, level) }
+            }
+        }
+        out.push_bytes(bytes[at..end])
+        if byte == '{' || byte == '[' {
+            let is_object = byte == '{'
+            stack.push(Open { is_object, start: out.len(), members: [], key: [], in_key: is_object })
+        }
+        at = end
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn end_member(mut level: Open, end: u64) {
+    let key = std.mem.take(mut level.key)
+    level.members.push(Member { key: move key, start: level.start, end })
+    level.start = end + 1
+    level.in_key = level.is_object
+}
+
+/// Rewrites the members that end the output. Input that arrives sorted costs no copy.
+priv fn sort_members(mut out: std.bytes.Bytes, level: Open) {
+    let members = level.members.clone()
+    let is_sorted = true
+    for i in 1..members.len() {
+        if std.slice.cmp(members[i - 1].key, members[i].key) is .Greater { is_sorted = false }
+    }
+    if is_sorted { return }
+    let start = members[0].start
+    members.sort_by { a, b => std.slice.cmp(a.key, b.key) }
+    let copy = std.bytes.Bytes.with_capacity(out.len() - start)
+    for i in 0..members.len() {
+        if i > 0 { copy.push_byte(',') }
+        copy.push_bytes(out.view_range(members[i].start, members[i].end))
+    }
+    out.truncate(start)
+    out.push_bytes(copy.view_of())
+}
+
+/// The offset after the string that starts at `start`.
+priv fn string_end(bytes: [u8], start: u64) -> u64 {
+    let at = start + 1
+    while at < bytes.len() && bytes[at] != '"' { at += if bytes[at] == '\\' { 2 } else { 1 } }
+    std.num.min(at + 1, bytes.len())
+}
+
+/// The UTF-16 units of a quoted key, because JavaScript sorts by those and not by code point.
+priv fn utf16(token: [u8]) -> Vec<u16> {
+    let units: Vec<u16> = []
+    let text = std.text.from_utf8_lossy(token[1..std.num.max(1, token.len() - 1)])
+    let escaped = false
+    let hex_left: u64 = 0
+    let hex: u16 = 0
+    for char in text.chars() {
+        if hex_left > 0 {
+            hex = hex * 16 + hex_digit(char)
+            hex_left -= 1
+            if hex_left == 0 { units.push(hex) }
+        } else if escaped {
+            escaped = false
+            if char == 'u' {
+                hex_left = 4
+                hex = 0
+            } else {
+                units.push(unescaped(char))
+            }
+        } else if char == '\\' {
+            escaped = true
+        } else if char > 0xFFFF {
+            let rest = char - 0x10000
+            units.push((0xD800 + rest / 0x400).to_u16())
+            units.push((0xDC00 + rest % 0x400).to_u16())
+        } else {
+            units.push(char.to_u16())
+        }
+    }
+    units
+}
+
+priv fn hex_digit(char: u32) -> u16 {
+    if char >= 'a' { (char - 'a' + 10).to_u16() } else if char >= 'A' { (char - 'A' + 10).to_u16() } else { (char - '0').to_u16() }
+}
+
+priv fn unescaped(char: u32) -> u16 {
+    match char {
+        'b' => 8
+        'f' => 12
+        'n' => 10
+        'r' => 13
+        't' => 9
+        _ => char.to_u16()
+    }
+}

@@ -1,0 +1,88 @@
+/// The WebAssembly interface. A host makes a machine, feeds it one JSON event at a time and
+/// takes the JSON reply. Nothing here reads a clock, a network, a file or a random number.
+namespace parade.exports
+
+enum Rules {
+    Action(parade.action.Action)
+    Claims(parade.claims.Claims)
+    /// Answers a text with [[parade.input.sorted]].
+    Input
+    Worker(parade.worker.Worker)
+    Run(parade.run.Run)
+    /// Answers an [[parade.run.Asked]] with an [[parade.run.Approval]].
+    Approval
+    Ursula(parade.ursula.Exchange)
+}
+
+struct Machine { rules: Rules, reply: str }
+
+/// `kind` is 0 for one action, 1 for the claims of an in-memory store, 2 for the spelling of one
+/// input, 3 for a worker of a swarm, 4 for how a run ends, 5 for how a person answered and 6 for one
+/// exchange with an Ursula server. Returns 0 when there is no room: a host then loads a second
+/// copy of the rules.
+@export("parade_new")
+pub fn new(kind: u32) -> u64 {
+    let rules: Rules = match kind {
+        0 => .Action(parade.action.Action.new())
+        1 => .Claims(parade.claims.Claims.new())
+        2 => .Input
+        3 => .Worker(parade.worker.Worker.new())
+        4 => .Run(parade.run.Run.new())
+        5 => .Approval
+        6 => .Ursula(parade.ursula.Exchange.new())
+        _ => return 0
+    }
+    match std.hot.try_box_new(Machine { rules: move rules, reply: "" }) {
+        .Ok(handle) => handle
+        .Err(_) => 0
+    }
+}
+
+/// Applies one event and returns the length of the reply. 0 means that the event was not valid
+/// and changed nothing.
+@export("parade_step")
+pub fn step(handle: u64, event: [u8]) -> u64 {
+    let machine = std.hot.box_take<Machine>(handle)
+    let (rules, reply) = match move machine.rules {
+        .Action(action) => {
+            let reply = answer(event) { e: parade.action.Event => action.step(e) }
+            (Rules.Action(move action), reply)
+        }
+        .Claims(claims) => {
+            let reply = answer(event) { e: parade.claims.Event => claims.step(e) }
+            (Rules.Claims(move claims), reply)
+        }
+        .Worker(worker) => {
+            let reply = answer(event) { e: parade.worker.Event => worker.step(e) }
+            (Rules.Worker(move worker), reply)
+        }
+        .Run(run) => {
+            let reply = answer(event) { lines: Vec<parade.run.Line> => run.follow(lines) }
+            (Rules.Run(move run), reply)
+        }
+        .Ursula(exchange) => {
+            let reply = answer(event) { e: parade.ursula.Event => exchange.step(e) }
+            (Rules.Ursula(move exchange), reply)
+        }
+        .Approval => (Rules.Approval, answer(event) { asked: parade.run.Asked => parade.run.approval(asked) })
+        .Input => (Rules.Input, answer(event) { text: str => parade.input.sorted(text) })
+    }
+    let length = reply.len()
+    std.hot.box_put(handle, Machine { rules: move rules, reply: move reply })
+    length
+}
+
+@export("parade_take")
+pub fn take(handle: u64, mut out: [u8]) {
+    let machine = std.hot.box_take<Machine>(handle)
+    let _ = std.slice.copy_bytes(mut out, std.bytes.of_str(machine.reply))
+    std.hot.box_put(handle, move machine)
+}
+
+@export("parade_free")
+pub fn free(handle: u64) { let _ = std.hot.try_box_drop<Machine>(handle) }
+
+priv fn answer<Event: std.Json, Reply: std.Json>(event: [u8], step: Event -> Reply) -> str {
+    let parsed = std.json.decode_bytes<Event>(event) catch { std.json.Bad { .. } => return "" }
+    std.json.encode(step(parsed))
+}

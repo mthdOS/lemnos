@@ -1,0 +1,72 @@
+namespace parade.ursula
+
+priv fn begin(mut exchange: Exchange, goal: Goal) -> Vec<Ask> {
+    exchange.step(.Begin { goal, url: "http://u/", bucket: "bucket", stream: "a b", offset: .None, now: 0.0 })
+}
+
+priv fn answer(status: u32, next_offset: Option<str>, is_up_to_date: bool) -> Event {
+    .Answered { status, next_offset: next_offset.clone(), is_up_to_date, text: "why", now: 1.0 }
+}
+
+priv fn get(offset: str) -> Ask { .Send { method: "GET", url: "http://u/bucket/a%20b?offset=$offset&consistency=leader", has_body: false, limit_ms: 4000.0 } }
+priv fn put(url: str) -> Ask { .Send { method: "PUT", url: url.clone(), has_body: false, limit_ms: 4000.0 } }
+priv fn listen(offset: str) -> Ask { .Listen { url: "http://u/bucket/a%20b?offset=$offset&live=sse", limit_ms: 4000.0, quiet_ms: 2000.0 } }
+
+test "an append creates what is missing" {
+    let exchange = Exchange.new()
+    let post: Ask = .Send { method: "POST", url: "http://u/bucket/a%20b", has_body: true, limit_ms: 4000.0 }
+    assert begin(mut exchange, .Append) == [post.clone()]
+    assert exchange.step(answer(404, .None, false)) == [put("http://u/bucket")]
+    assert exchange.step(answer(200, .None, false)) == [put("http://u/bucket/a%20b")]
+    assert exchange.step(answer(201, .None, false)) == [post]
+    assert exchange.step(answer(204, .None, false)) == [Ask.Done]
+}
+
+test "a server that is busy is asked again, for a minute" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Read)
+    assert exchange.step(answer(503, .None, false)) == [Ask.Sleep(20.0)]
+    assert exchange.step(.Woke(2.0)) == [get("-1")]
+    assert exchange.step(.Failed { message: "cut", now: 3.0 }) == [Ask.Sleep(40.0)]
+    assert exchange.step(.Failed { message: "cut", now: 60001.0 }) == [Ask.Fail("Ursula did not answer for a minute: cut")]
+}
+
+test "a refusal is final" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Append)
+    assert exchange.step(answer(400, .None, false)) == [Ask.Fail("Ursula refused to append to a b (400): why")]
+}
+
+test "a read goes on until it is up to date" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Read)
+    assert exchange.step(answer(200, .Some("5"), false)) == [Ask.Keep, get("5")]
+    assert exchange.step(answer(200, .Some("9"), true)) == [Ask.Keep, Ask.Deliver("9"), Ask.Done]
+}
+
+test "following reads what exists, then listens, and checks a quiet connection" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Follow)
+    assert exchange.step(answer(404, .None, false)) == [Ask.Sleep(200.0)]
+    assert exchange.step(.Woke(2.0)) == [get("-1")]
+    assert exchange.step(answer(200, .Some("5"), true)) == [Ask.Keep, Ask.Deliver("5"), listen("5")]
+    // An event counts once its offset has arrived, however the text is cut.
+    assert exchange.step(.Arrived("event: data\ndata: [\ndata: {\"n\":1}\ndata: ]\n\nevent: con")) == [Ask.Wait]
+    let passed = exchange.step(.Arrived("trol\ndata: {\"streamNextOffset\":\"6\"}\n\n"))
+    assert passed == [Ask.Pass { events: [Raw { text: "{\"n\":1}" }], offset: "6" }, Ask.Wait]
+
+    assert exchange.step(.Quiet(5.0)) == [get("6")]
+    assert exchange.step(answer(200, .Some("6"), true)) == [Ask.Keep, Ask.Wait]
+    assert exchange.step(.Quiet(9.0)) == [get("6")]
+    assert exchange.step(answer(200, .Some("8"), true)) == [Ask.Keep, Ask.Deliver("8"), listen("8")]
+}
+
+test "a cut connection repeats what had no offset yet" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Follow)
+    let _ = exchange.step(answer(200, .Some("5"), true))
+    let _ = exchange.step(.Arrived("event: data\ndata: {\"n\":1}\n\n"))
+    assert exchange.step(.Closed) == [Ask.Sleep(30.0)]
+    assert exchange.step(.Woke(2.0)) == [get("5")]
+    assert exchange.step(answer(200, .Some("5"), true)) == [Ask.Keep, listen("5")]
+}

@@ -1,0 +1,26 @@
+namespace parade.claims
+
+priv fn evidence(id: str, principal: str, key: str, input: str) -> Evidence {
+    Evidence { execution_id: id.clone(), capability: "refund", principal_id: principal.clone(), idempotency_key: key.clone(), input_fingerprint: input.clone() }
+}
+
+test "the first claim wins, a repeat finds it and other input conflicts" {
+    let claims = Claims.new()
+    assert claims.step(.Claim(evidence("1", "ana", "k", "a"))) == .Claimed("1")
+    assert claims.step(.Claim(evidence("2", "ana", "k", "a"))) == .Existing("1")
+    assert claims.step(.Claim(evidence("3", "ana", "k", "b"))) == .Conflict("1")
+}
+
+test "a colon in a principal or key does not mix up two requests" {
+    let claims = Claims.new()
+    assert claims.step(.Claim(evidence("1", "a:b", "c", "x"))) == .Claimed("1")
+    assert claims.step(.Claim(evidence("2", "a", "b:c", "x"))) == .Claimed("2")
+}
+
+test "an outcome is recorded once, and only for the claim that is held" {
+    let claims = Claims.new()
+    let _ = claims.step(.Claim(evidence("1", "ana", "k", "a")))
+    assert claims.step(.Record(evidence("2", "ana", "k", "a"))) is .Refused(_)
+    assert claims.step(.Record(evidence("1", "ana", "k", "a"))) == .Settled
+    assert claims.step(.Record(evidence("1", "ana", "k", "a"))) is .Refused(_)
+}

@@ -1,6 +1,6 @@
 # Public API
 
-Parade v0 has two primary concepts: a **capability**, which defines one application action, and a **Parade executor**, which checks and runs each request for that action.
+Parade has four primary concepts: a **capability** defines one application action, a **Parade executor** checks and runs one request for it, an **agent** defines a role that works through steps, and a **swarm** runs agents in many processes.
 
 ## Usage
 
@@ -64,6 +64,7 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
     input: SchemaOutput<Schema>,
     context: ExecutionContext,
   ) => Result | Promise<Result>;
+  readonly recover?: Recovery<SchemaOutput<Schema>, Result>;
 }): Capability<SchemaOutput<Schema>, Result>;
 ```
 
@@ -78,6 +79,8 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
 `approval` is optional. Returning `false` does not require approval for that request; any other value, including a Promise from an `async` policy, requires it. A thrown error settles `rejected`. Approval policy is capability-specific, while the executor obtains the approval decision.
 
 `execute` is ordinary application code. It receives validated input and the per-execution context. It must use the supplied `AbortSignal` cooperatively when the underlying operation supports it.
+
+`recover` is optional and used only by swarms. See "Recovery of an action".
 
 Invalid input rejects `parade.execute()` with `InvalidInputError` before any claim, authorization, approval, or execution. Its `issues` property carries the schema's Standard Schema issues verbatim (`message`, optional `path`).
 
@@ -234,16 +237,265 @@ export function memoryStore(): ExecutionStore;
 
 `ExecutionClaim`, `ClaimResult`, and `StoredExecution` are public only because custom stores must implement the contract. `claim()` atomically creates a claim, returns the outcome promise for an identical active or settled claim, or reports conflicting reuse. The in-memory store is process-local and is the only v0 implementation.
 
-Parade does not provide a database store, distributed lock, event stream, retry system, or recovery worker in v0.
+Parade does not provide a database store, a distributed lock, or a recovery worker for `parade.execute()`. A swarm records its actions in its own streams and does not use an `ExecutionStore` from the application.
+
+## Swarms
+
+A swarm runs agents in any number of worker processes. If a process dies, another one carries on from the last finished step.
+
+```ts
+const researcher = agent({
+  name: "researcher",
+  input: z.object({ topic: z.string() }),
+  run: ({ topic }, task) => task.step("research", () => askModel(topic, task.signal)),
+});
+
+const lead = agent({
+  name: "lead",
+  input: z.object({ question: z.string() }),
+  run: async ({ question }, task) => {
+    const topics = await task.step("plan", () => planTopics(question));
+    const notes = await task.delegate(
+      researcher,
+      topics.map((topic) => ({ topic })),
+    );
+    const report = await task.step("write", () => writeReport(notes));
+    const sent = await task.act(sendEmail, { to: "team@example.com", body: report });
+    return { report, sent: sent.status };
+  },
+});
+
+const swarm = createSwarm({
+  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "research" }),
+  agents: [lead, researcher],
+});
+
+// In each worker process:
+const worker = swarm.work({ concurrency: 20 });
+
+// Anywhere:
+const run = await swarm.start(lead, {
+  runId: "question-42",
+  input: { question: "..." },
+  principalId: "user_1",
+  budget: 200,
+});
+const outcome = await run.outcome();
+```
+
+### Agent and task
+
+```ts
+export function agent<Schema extends StandardSchemaV1, Result>(definition: {
+  readonly name: string;
+  readonly input: Schema;
+  readonly run: (input: SchemaOutput<Schema>, task: Task) => Result | Promise<Result>;
+}): Agent<SchemaInput<Schema>, Result>;
+
+export type Task = {
+  readonly id: string;
+  readonly runId: string;
+  readonly principalId: string;
+  readonly signal: AbortSignal;
+  step<Result>(
+    name: string,
+    work: () => Result | Promise<Result>,
+    options?: { readonly cost?: number },
+  ): Promise<Result>;
+  act<Input, Result>(
+    capability: Capability<Input, Result>,
+    input: unknown,
+  ): Promise<ExecutionResult<Result>>;
+  delegate<Input, Result>(
+    agent: Agent<Input, Result>,
+    inputs: readonly Input[],
+  ): Promise<TaskOutcome<Result>[]>;
+};
+
+export type TaskOutcome<Result> =
+  | { readonly status: "succeeded"; readonly result: Result }
+  | { readonly status: "failed"; readonly error: Error };
+```
+
+An agent is a name, an input schema, and a function that does one task. It holds no state between tasks.
+
+Every call on `task` is a step. A finished step is saved, and a later attempt gets the saved result back instead of doing the step again. This asks four things of `run`:
+
+- Make the same calls in the same order on every attempt. Put anything that can differ, such as a model call, the time, or a random number, inside `step`. A task that takes another path settles as `failed`, and the error names the step.
+- Finish each step before the next one starts. Use `delegate` to do work in parallel.
+- Return JSON from steps and from `run`. Other values arrive changed or fail the attempt.
+- Put side effects in `act`. The function given to `step` can run more than once.
+
+`step` does some work and saves the result. If it throws, the agent can catch the error and carry on, and the error then becomes part of the task's history. If the agent does not catch it, the task is tried again from that step, up to three times.
+
+`act` runs a capability with the same checks as `parade.execute()`. The principal is the run's, and the idempotency key is `runId/taskId/step`, which stays the same across attempts. It resolves with an `ExecutionResult`. The input reaches the capability as JSON, so a `Date` arrives as text. Input that is not JSON, or that the capability's schema does not accept, resolves as `failed`, so that an agent can correct it. A capability that requires approval asks the swarm's `approve`, and can wait for a person for as long as it takes. See [Approval in a swarm](#approval-in-a-swarm).
+
+`delegate` creates one task per input and resolves when all of them have settled, in the order of the inputs. The worker is free for other tasks in the meantime.
+
+`signal` aborts when the worker must stop, for example at the time limit.
+
+### Recovery of an action
+
+```ts
+export type Recovery<Input, Result> =
+  | "repeat"
+  | ((
+      input: Input,
+      context: ExecutionContext,
+    ) => { readonly result: Result } | undefined | Promise<{ readonly result: Result } | undefined>);
+```
+
+A worker can die after it called a payment provider and before it recorded the answer. A capability's `recover` says what the next worker may do:
+
+- `"repeat"` runs `execute` again with the same key and the same input. Use it only if the service ignores a repeated `context.idempotencyKey`, or if repeating the action changes nothing.
+- A function asks the service whether the action happened. It returns `{ result }` if it did, and `undefined` if there is no sign of it.
+- Without `recover`, the outcome is `unknown`.
+
+A repeat that does not succeed is reported as `unknown`, even with `knownFailure()`, because the first try may have gone through. Likewise, `undefined` leads to `unknown`, not to another attempt, because a slow request can still arrive after the service said no. Parade asks or repeats up to five times over about six seconds. `parade.execute()` does not use `recover`.
+
+### Runs and workers
+
+```ts
+export function createSwarm(options: {
+  readonly streams: Streams;
+  readonly agents: readonly Agent<unknown, unknown>[];
+  readonly approve?: SwarmApproveHandler;
+}): Swarm;
+
+export type Swarm = {
+  start<Input, Result>(
+    agent: Agent<Input, Result>,
+    request: {
+      readonly runId: string;
+      readonly input: Input;
+      readonly principalId: string;
+      readonly budget: number;
+    },
+  ): Promise<{
+    outcome(options?: { readonly signal?: AbortSignal }): Promise<RunOutcome<Result>>;
+  }>;
+  decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
+  work(options?: {
+    readonly concurrency?: number;
+    readonly stepTimeoutMs?: number;
+    readonly silentAfterMs?: number;
+    readonly onError?: (error: unknown) => void;
+  }): { stop(): Promise<void> };
+};
+
+export type RunOutcome<Result> = TaskOutcome<Result> & {
+  readonly spent: number;
+  readonly unknownActions: readonly string[];
+};
+```
+
+`start` records a run. Starting the same run again with the same request starts nothing new, and its `outcome()` waits for the same result. The same `runId` with another request rejects. `runId` is part of every idempotency key, so it must be unique for as long as the outside services remember their keys.
+
+`budget` limits the whole run, including delegated tasks. A `step` costs 1 unless it sets `cost`, `act` costs 1 even if it waits for a person, and `delegate` costs 1 per input. The cost is taken before the step starts, and an attempt that repeats a step pays again.
+
+`unknownActions` lists the idempotency keys of actions that may or may not have happened. Someone has to check them, even if the run succeeded.
+
+`work` starts a worker in this process. It takes tasks only for the agents it was given.
+
+- `concurrency` is the number of tasks it runs at the same time. The default is 10.
+- `stepTimeoutMs` stops a step that takes longer and counts as a failure. The default is 10 minutes. It relies on `task.signal`: work that ignores the signal keeps running, but nothing it returns counts.
+- `silentAfterMs` is how long a worker may show no sign of life before others take its tasks. The default is 10 seconds. All workers should use the same value. With Ursula, keep it above 5 seconds, because a request that gets no answer is only repeated after 4. A task that loses ten workers at the same step settles as failed.
+- `onError` hears about problems that the worker keeps retrying, such as an unreachable server. The default is `console.error`.
+
+`stop()` takes no new tasks, hands the current ones back at their next step, and then resolves. While the stream server is unreachable it waits for it. Ending the process at any point is safe too, and others take over after `silentAfterMs`.
+
+`outcome()` rejects when `signal` aborts or the streams cannot be read for a minute. The run goes on either way.
+
+### Approval in a swarm
+
+```ts
+export type SwarmApproveHandler = (request: {
+  readonly capability: string;
+  readonly principalId: string;
+  readonly input: unknown;
+  readonly idempotencyKey: string;
+  readonly approvalId: string;
+}) => SwarmApprovalDecision | Promise<SwarmApprovalDecision>;
+
+export type SwarmApprovalDecision =
+  | { readonly approved: boolean; readonly evidence?: unknown }
+  | { readonly pending: true; readonly expiresInMs?: number };
+
+export type SwarmDecision = { readonly approvalId: string; readonly approved: boolean };
+```
+
+`approve` can answer at once, or send the question to a person and return `{ pending: true }`:
+
+```ts
+const swarm = createSwarm({
+  streams,
+  agents: [clerk],
+  approve: async (request) => {
+    await askInChat(request); // sends request.approvalId along
+    return { pending: true, expiresInMs: 3 * 24 * 60 * 60 * 1000 };
+  },
+});
+
+// Later, in any process, when the person has answered:
+await swarm.decide({ approvalId, approved: true });
+```
+
+A pending task does not occupy a worker, and it survives the death of every worker.
+
+- The first answer counts. `decide` returns the answer that counts, so a second person sees what the first one said. Calling it again after an error is safe.
+- A yes counts only for the exact input that `approve` was shown. Authorization runs again after it.
+- Without an answer in `expiresInMs`, the action resolves as `rejected`. The default is one day.
+- `approve` can be called again with the same `approvalId`, when a worker dies before the wait is saved. Do not send the same question twice for one ID.
+- Anyone who can call `decide` can approve. The application checks who the person is.
+
+Without `approve`, actions that need approval are rejected. `createParade()` has no `pending`: its caller waits for the result, so there is nothing that could carry on later.
+
+### Streams
+
+```ts
+export type Streams = {
+  append(stream: string, events: readonly unknown[]): Promise<void>;
+  read(stream: string, offset?: string): Promise<StreamBatch>;
+  follow(stream: string, signal: AbortSignal): AsyncIterable<StreamBatch>;
+};
+
+export type StreamBatch = {
+  readonly events: readonly unknown[];
+  readonly offset: string;
+};
+
+export function memoryStreams(): Streams;
+export function ursulaStreams(options: {
+  readonly url: string;
+  readonly bucket: string;
+  readonly headers?: Readonly<Record<string, string>>;
+}): Streams;
+```
+
+A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
+
+**Ursula's default configuration keeps everything in memory.** A server that restarts then comes back empty, and actions can happen twice. Set `path` under `[raft.wal]` to a folder on a disk that lasts, on every server.
+
+Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `streams.ts` states the full contract, and `tests/streams.test.ts` checks it.
 
 ## Export boundary
 
 The intended v0 exports are:
 
 ```ts
-export { capability, createParade, knownFailure, memoryStore };
+export {
+  agent,
+  capability,
+  createParade,
+  createSwarm,
+  knownFailure,
+  memoryStore,
+  memoryStreams,
+  ursulaStreams,
+};
 
 export type {
+  Agent,
   Capability,
   ClaimResult,
   ExecutionClaim,
@@ -252,7 +504,22 @@ export type {
   ExecutionRequest,
   ExecutionResult,
   ExecutionStore,
+  Recovery,
+  RunOutcome,
+  RunRequest,
   StoredExecution,
+  StreamBatch,
+  Streams,
+  Swarm,
+  SwarmApprovalDecision,
+  SwarmApproveHandler,
+  SwarmDecision,
+  SwarmOptions,
+  Task,
+  TaskOutcome,
+  UrsulaOptions,
+  Worker,
+  WorkerOptions,
 };
 ```
 
@@ -260,3 +527,48 @@ export type {
 package root because custom stores must implement the contract. The package
 ships one public entry point; no framework adapters, implementation
 internals, or additional convenience APIs are part of v0.
+
+## Rust
+
+The Rust crate `parade`, in `packages/rs`, follows the same rules and can share a swarm with TypeScript. It is not published yet. It needs a Tokio runtime.
+
+```rust
+let refund = Capability::builder("payments.refund")
+    .authorize(|request: Request<Refund>| async move { may_refund(&request.principal_id).await })
+    .approval(|request| request.input.amount >= 500)
+    .execute(|refund: Refund, context: Context| async move {
+        Ok(payments::refund(&refund, &context.idempotency_key).await?)
+    })
+    .recover_by_repeating()
+    .build()?;
+
+let clerk = Agent::new("clerk", move |ticket: Ticket, task: Task| {
+    let refund = refund.clone();
+    async move {
+        let plan = task.step("plan", || ask_model(&ticket)).await?;
+        let outcome = task.act(&refund, plan).await?;
+        Ok(outcome.result.is_ok())
+    }
+});
+
+let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "support")?)
+    .agent(&clerk)
+    .approve(|request| async move {
+        ask_in_chat(&request).await?; // sends request.approval_id along
+        Ok(Decision::Pending)
+    })
+    .build()?;
+
+let worker = swarm.work(WorkerOptions::default())?;
+let run = swarm.start(&clerk, RunRequest { run_id, input, principal_id, budget: 200.0 }).await?;
+swarm.decide(&approval_id, Approved::Yes).await?;
+let outcome = run.outcome().await?;
+```
+
+`Parade::builder().build()?` runs single actions, as `createParade()` does. What differs from TypeScript:
+
+- Types take the place of the input schema.
+- An error that `execute` returns through `?` is `unknown`. `ActionError::known(error)` states that the action did not happen, as `knownFailure()` does. A panic is `unknown`.
+- There is no `signal`. `Context` can get one later without breaking callers. When an attempt ends early, its agent is dropped at the next `await`. An action that has begun always runs to its end, in a Tokio task of its own, and is recorded.
+- Outcomes of single actions are kept in memory only. There is no store contract yet, and no `timeoutMs`; use `tokio::time::timeout` inside `execute`.
+- To share a swarm, both languages must use the same agent names, capability names, and JSON.

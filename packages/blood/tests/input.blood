@@ -1,0 +1,35 @@
+namespace parade.input
+
+test "key order does not matter, at any depth" {
+    assert sorted("{\"b\":1,\"a\":[{\"d\":2,\"c\":3}]}") == "{\"a\":[{\"c\":3,\"d\":2}],\"b\":1}"
+}
+
+test "text that is not a key stays as it is" {
+    for text in ["", "null", "\"{,}\"", "[]", "{}", "[,1]", "[\"\\\\\",\"\\\"]\"]", "{\"at\":Date(2026-01-01T00:00:00.000Z),\"n\":12n}"] {
+        assert sorted(text) == text
+    }
+}
+
+test "keys sort by UTF-16 unit, as JavaScript does" {
+    // U+1F600 is written with surrogates, which sort before U+FF5E although its code point is higher.
+    assert sorted("{\"～\":1,\"😀\":2,\"\\n\":3,\"b\":4}") == "{\"\\n\":3,\"b\":4,\"😀\":2,\"～\":1}"
+    assert sorted("{\"\\ud83d\":1,\"a\":2}") == "{\"a\":2,\"\\ud83d\":1}"
+}
+
+test "very deep input neither fails nor overflows" {
+    let text = ""
+    for _ in 0..100_000 { text.push("[") }
+    for _ in 0..100_000 { text.push("]") }
+    assert sorted(text) == text
+}
+
+test "broken text never traps" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let pieces: Vec<str> = ["{", "}", "[", "]", ",", ":", "\"a\"", "\"", "\\", "1", "é"]
+    for _ in 0..200 {
+        let text = ""
+        for _ in 0..12 { text.push(pieces[random.below(pieces.len())]) }
+        // Whatever the text is, no byte is lost or added.
+        assert sorted(text).len() == text.len()
+    }
+}

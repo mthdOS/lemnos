@@ -66,6 +66,17 @@ Missing, invalid, rejected, or failed approval cannot authorize a side effect.
 Failure example:
 Parade executes a high-value refund because the approval provider timed out.
 
+## An approval covers one exact action
+
+Rule:
+In a swarm, the first answer to an approval must be the only one that counts, and a yes must count only for the input that was shown to the person. Parade must save that an action waits before it asks. An approval without an answer must expire as rejected.
+
+Why:
+The person can answer days later, when another worker continues the task. What runs then must be what they saw.
+
+Failure example:
+A person approves a refund of $700, the agent computes $900 on its next attempt, and the old yes covers it.
+
 ## Application owns approval evidence
 
 Rule:
@@ -147,13 +158,68 @@ Parade cannot forcibly stop application code. The capability or downstream API m
 Failure example:
 Parade describes `timeoutMs` as a wall-clock limit even though an `execute()` function that ignores the signal can later return `succeeded`.
 
+## An action is recorded before it runs
+
+Rule:
+In a swarm, Parade must record that an action is about to run before it runs. When an attempt finds that record without an outcome, it may run the action again only if the capability declares `recover: "repeat"`, and only with the input that was recorded.
+
+Why:
+The worker that wrote the record may have died after the side effect. A different input under the same key could change what the service believes it did.
+
+Failure example:
+A worker dies after sending an email. The next one finds no outcome and sends it again.
+
+## Only the stream decides who holds a task
+
+Rule:
+A worker's line about a task counts only while the claim it names holds the task. Run state must depend on nothing but the stream's lines and their order. It must not depend on clocks, randomness, or a worker's settings.
+
+Why:
+A frozen worker can wake up long after another took its task. All workers must reject it in the same way.
+
+Failure example:
+Two workers with different clocks each decide that the other's claim has expired.
+
+## A worker never guesses what a line means
+
+Rule:
+A worker must not apply part of a stream that holds a line it cannot read. It must leave that run to other workers, and go on with the rest.
+
+Why:
+All workers must reach the same state from the same lines. One that skips a line would disagree with the others about who holds a task.
+
+Failure example:
+A new version writes a line that pauses a run. An old worker skips it and goes on sending emails.
+
+## One task has one history
+
+Rule:
+Only the latest attempt at a task may add to its history, and every later attempt must see the same results. The one exception is news from an earlier attempt that an action succeeded.
+
+Why:
+Two attempts can get different answers from a model. A task that mixes them can act on a decision that it never made.
+
+Failure example:
+A frozen worker wakes up and saves step 4 on top of another worker's step 3.
+
+## A run cannot exceed its budget
+
+Rule:
+The cost of a step must be taken from the run's budget before the step starts, and the step must not start when the budget cannot cover it.
+
+Why:
+Counting afterwards loses the cost of a worker that died, and a swarm can start many steps before the count catches up.
+
+Failure example:
+Two hundred workers each see one unit left and each start a step.
+
 ## Evidence is minimal
 
 Rule:
 The store contract must record only execution identity, claim state, input fingerprint, status, and minimal result or error evidence.
 
 Why:
-v0 needs execution evidence, not a general event-sourcing system.
+A swarm keeps the results of steps in the task's own stream, because it needs them to carry on. The record of an action does not need them.
 
 Failure example:
 Parade stores arbitrary application events and conversation transcripts for every execution.

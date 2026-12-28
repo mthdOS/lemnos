@@ -1,0 +1,236 @@
+/// One action, run once: validate, claim the key, authorize, approve, execute, record.
+///
+/// The host does what each [[parade.action.Ask]] says and answers with one
+/// [[parade.action.Event]]. Values that only the host can hold (the input, the result, a thrown
+/// error) never come here; an outcome says which of them to use.
+namespace parade.action
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Phase { Ready, Validating, Claiming, Waiting, Authorizing, AskingPolicy, Approving, Executing, Recording, Ended }
+
+/// What the host has besides the request.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Setup { pub has_policy: bool = false, pub has_approver: bool = false }
+
+/// Whether the caller still wants the action. `Broken` means that asking failed.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Signal { Live, Aborted, Broken }
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Answer { Yes, No, Other }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Event {
+    Begin { capability: str, principal_id: str, idempotency_key: str, setup: Setup, signal: Signal }
+    /// The input in the form that [[parade.input.sorted]] reads.
+    Valid { input: str, signal: Signal }
+    Claimed { signal: Signal }
+    Conflict
+    /// Someone else holds the claim, and its outcome will arrive.
+    Existing
+    GaveUp
+    Answered { answer: Answer, signal: Signal }
+    Executed
+    Recorded
+    /// What the host tried threw. `known` when the application says that nothing happened.
+    Threw { known: bool = false }
+}
+
+/// Where an outcome's error comes from.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "from", rename_all: "camelCase")
+pub enum Error {
+    /// What the host caught last.
+    Thrown
+    /// A new error with this message.
+    Message { message: str }
+    /// The same, with what the host caught last as its cause.
+    Wrapped { message: str }
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Status { Succeeded, Denied, Rejected, Failed, Cancelled, Unknown }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Outcome { pub status: Status, pub error: Option<Error> }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Ask {
+    Validate
+    Claim { input_fingerprint: str }
+    Wait
+    Authorize
+    Policy
+    Approve
+    Execute
+    Record { outcome: Outcome }
+    /// The outcome that was recorded is the answer.
+    Done
+    /// This outcome is the answer, and is not recorded.
+    Finish { outcome: Outcome }
+    /// The request never got as far as an outcome: the call itself fails.
+    Refuse { error: Error }
+    Nothing
+}
+
+pub struct Action { phase: Phase, capability: str, idempotency_key: str, setup: Setup }
+
+pub fn Action.new() -> Action {
+    Action { phase: .Ready, capability: "", idempotency_key: "", setup: Setup {} }
+}
+
+/// Moves the action on by one event. An event that does not fit the phase changes nothing.
+pub fn Action.step(mut action: Action, event: Event) -> Ask {
+    match action.phase {
+        .Ready => match event {
+            .Begin { capability, principal_id, idempotency_key, setup, signal } => {
+                action.capability = capability.clone()
+                action.idempotency_key = idempotency_key.clone()
+                action.setup = setup
+                action.begin(principal_id, signal)
+            }
+            _ => .Nothing
+        }
+        .Validating => match event {
+            .Valid { input, signal } => action.claim(input, signal)
+            .Threw { .. } => action.refuse(.Thrown)
+            _ => .Nothing
+        }
+        .Claiming => match event {
+            .Claimed(signal) => action.ask_next(signal, .Authorizing, .Authorize)
+            .Conflict => action.finish(.Failed, .Message("Idempotency key \"${action.idempotency_key}\" was already used for a different request."))
+            .Existing => {
+                action.phase = .Waiting
+                .Wait
+            }
+            .Threw { .. } => action.refuse(.Wrapped("Execution store failed to claim the operation."))
+            _ => .Nothing
+        }
+        // The other caller may still act, so giving up says nothing about the outcome.
+        .Waiting => match event {
+            .GaveUp => action.finish(.Unknown, .Message("Stopped waiting for an identical request that is already in progress. It may still complete; retry with the same idempotencyKey to read its result."))
+            .Threw { .. } => action.refuse(.Thrown)
+            _ => .Nothing
+        }
+        .Authorizing => match event {
+            .Answered { answer: .Yes, signal } => if action.setup.has_policy {
+                action.ask_next(signal, .AskingPolicy, .Policy)
+            } else {
+                action.ask_next(signal, .Executing, .Execute)
+            }
+            .Answered { answer: .No, .. } => action.record(.Denied, .Some(.Message("Authorization denied the request.")))
+            .Answered { .. } => action.record(.Denied, .Some(.Message("authorize() must return true or false; treating the result as a denial.")))
+            .Threw { .. } => action.record(.Denied, .Some(.Thrown))
+            _ => .Nothing
+        }
+        // Only an explicit "no" waives approval.
+        .AskingPolicy => match event {
+            .Answered { answer: .No, signal } => action.ask_next(signal, .Executing, .Execute)
+            .Answered { .. } => if action.setup.has_approver {
+                action.phase = .Approving
+                .Approve
+            } else {
+                action.record(.Rejected, .Some(.Message("Approval is required but no approve handler was configured.")))
+            }
+            .Threw { .. } => action.record(.Rejected, .Some(.Thrown))
+            _ => .Nothing
+        }
+        .Approving => match event {
+            .Answered { answer: .Yes, signal } => action.ask_next(signal, .Executing, .Execute)
+            .Answered { answer: .No, .. } => action.record(.Rejected, .Some(.Message("Approval was not granted.")))
+            .Answered { .. } => action.record(.Rejected, .Some(.Message("approve() returned an invalid decision; expected { approved: boolean }.")))
+            .Threw { .. } => action.record(.Rejected, .Some(.Thrown))
+            _ => .Nothing
+        }
+        // The side effect may have happened, so only the application can call this a failure.
+        .Executing => match event {
+            .Executed => action.record(.Succeeded, .None)
+            .Threw(known) => action.record(if known { .Failed } else { .Unknown }, .Some(.Thrown))
+            _ => .Nothing
+        }
+        .Recording => match event {
+            .Recorded => {
+                action.phase = .Ended
+                .Done
+            }
+            // Nobody can look this outcome up later, so the caller must not rely on it.
+            .Threw { .. } => action.finish(.Unknown, .Thrown)
+            _ => .Nothing
+        }
+        .Ended => .Nothing
+    }
+}
+
+priv fn Action.begin(mut action: Action, principal_id: str, signal: Signal) -> Ask {
+    if is_blank(principal_id) {
+        return action.refuse(.Message("ExecutionRequest.principalId must be a non-empty string."))
+    }
+    if is_blank(action.idempotency_key) {
+        return action.refuse(.Message("ExecutionRequest.idempotencyKey must be a non-empty string."))
+    }
+    match signal {
+        .Live => {
+            action.phase = .Validating
+            .Validate
+        }
+        .Aborted => action.finish(.Cancelled, .Message(CANCELLED))
+        .Broken => action.refuse(.Thrown)
+    }
+}
+
+/// Claiming comes before authorization, so that a repeated request sees the same denial.
+priv fn Action.claim(mut action: Action, input: str, signal: Signal) -> Ask {
+    match signal {
+        .Live => {
+            action.phase = .Claiming
+            .Claim("${action.capability}:${parade.input.sorted(input)}")
+        }
+        .Aborted => action.finish(.Cancelled, .Message(CANCELLED))
+        .Broken => action.refuse(.Thrown)
+    }
+}
+
+/// Goes on while the caller still wants the action. The claim is held, so stopping is recorded.
+priv fn Action.ask_next(mut action: Action, signal: Signal, phase: Phase, move ask: Ask) -> Ask {
+    match signal {
+        .Live => {
+            action.phase = phase
+            ask
+        }
+        .Aborted => action.record(.Cancelled, .Some(.Message(CANCELLED)))
+        .Broken => action.record(.Failed, .Some(.Wrapped("Parade hit an internal error before running the action. Nothing ran.")))
+    }
+}
+
+priv fn Action.record(mut action: Action, status: Status, move error: Option<Error>) -> Ask {
+    action.phase = .Recording
+    .Record(Outcome { status, error })
+}
+
+priv fn Action.finish(mut action: Action, status: Status, move error: Error) -> Ask {
+    action.phase = .Ended
+    .Finish(Outcome { status, error: .Some(error) })
+}
+
+priv fn Action.refuse(mut action: Action, move error: Error) -> Ask {
+    action.phase = .Ended
+    .Refuse(error)
+}
+
+const CANCELLED: str = "Execution was cancelled before it began."
+
+/// Whether JavaScript's `trim` would leave nothing.
+pub fn is_blank(text: str) -> bool {
+    for char in text.chars() {
+        let is_space = (char >= 9 && char <= 13) || (char >= 0x2000 && char <= 0x200A)
+        let is_other = match char { 0x20 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF => true, _ => false }
+        if !is_space && !is_other { return false }
+    }
+    true
+}

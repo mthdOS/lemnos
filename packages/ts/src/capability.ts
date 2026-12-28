@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "./execution/context.ts";
-import type { SchemaOutput, StandardSchemaV1 } from "./schema.ts";
+import { requireStandardSchema, type SchemaOutput, type StandardSchemaV1 } from "./schema.ts";
 
 /**
  * A request to authorize or require approval for one capability execution.
@@ -10,6 +10,27 @@ type PrincipalRequest<Input> = {
   readonly principalId: string;
   readonly input: Input;
 };
+
+/**
+ * What a swarm may do when an earlier attempt at this action started and
+ * its outcome was lost, for example because the machine running it died.
+ *
+ * - `"repeat"`: run `execute` again. Correct only when the service that
+ *   `execute` calls ignores a repeated `context.idempotencyKey`.
+ * - a function: ask the service whether the action happened. Return
+ *   `{ result }` when it did, and `undefined` when there is no sign of it.
+ *
+ * Without either, the outcome stays `unknown`: guessing could act twice.
+ */
+export type Recovery<Input, Result> =
+  | "repeat"
+  | ((
+      input: Input,
+      context: ExecutionContext,
+    ) =>
+      | { readonly result: Result }
+      | undefined
+      | Promise<{ readonly result: Result } | undefined>);
 
 /**
  * Declares one application action: its validated input contract,
@@ -33,6 +54,8 @@ export type CapabilityDefinition<Schema extends StandardSchemaV1, Result> = {
     input: SchemaOutput<Schema>,
     context: ExecutionContext,
   ) => Result | Promise<Result>;
+  /** Used only by swarms. `parade.execute()` never recovers an action itself. */
+  readonly recover?: Recovery<SchemaOutput<Schema>, Result>;
 };
 
 /**
@@ -75,27 +98,15 @@ export function capability<Schema extends StandardSchemaV1, Result>(
     throw new Error("capability() approval must be a function when provided.");
   }
 
-  // Minimal structural check only: the schema must look like Standard
-  // Schema V1. The protocol requires only a `~standard` property — the
-  // holder itself may be an object or a callable (ArkType's Type is a
-  // callable). Vendor internals and additional fields are never
-  // inspected, and validate is never invoked here.
-  const input: unknown = definition.input;
-  const standard =
-    input !== null && (typeof input === "object" || typeof input === "function")
-      ? (input as { "~standard"?: StandardSchemaV1["~standard"] })["~standard"]
-      : undefined;
-  if (standard === undefined || standard === null) {
-    throw new Error(
-      'capability() requires input to be a Standard Schema (missing "~standard" property).',
-    );
+  if (
+    definition.recover !== undefined &&
+    definition.recover !== "repeat" &&
+    typeof definition.recover !== "function"
+  ) {
+    throw new Error('capability() recover must be "repeat" or a function when provided.');
   }
-  if (standard.version !== 1) {
-    throw new Error("capability() input schema must implement Standard Schema version 1.");
-  }
-  if (typeof standard.validate !== "function") {
-    throw new Error('capability() input schema must provide a "~standard.validate" function.');
-  }
+
+  requireStandardSchema("capability()", definition.input);
 
   return Object.freeze({
     name,
@@ -103,6 +114,7 @@ export function capability<Schema extends StandardSchemaV1, Result>(
     authorize: definition.authorize,
     approval: definition.approval,
     execute: definition.execute,
+    recover: definition.recover,
   });
 }
 
