@@ -3,8 +3,8 @@
 ## Publish Parade
 
 - State: `BLOCKED`, waiting for the account owner
-- Goal: Put the documentation online, and let CI stage the next version of `@mthd/parade`.
-- Exit condition: `parade.method.computer` shows the documentation, and npm accepts a staged version from `publish.yml`.
+- Goal: Let CI stage the next version of `@mthd/parade`, and retire the project's earlier names.
+- Exit condition: npm accepts a staged version from `publish.yml`, and the earlier domain redirects to `parade.method.computer`.
 - Handoff: `docs/work/handoffs/publish-parade.md`
 
 ## Open points
