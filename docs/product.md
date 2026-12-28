@@ -72,7 +72,7 @@ Parade v0 provides only these concerns:
 - an `unknown` outcome for actions that may have happened
 - evidence for each execution: its IDs and an input fingerprint
 - a store interface
-- an in-memory store
+- a store in memory, and one in Postgres
 - agents, tasks, and runs shared by any number of worker processes
 - saved steps, so that another worker can carry on
 - a time limit for each step and a budget for each run

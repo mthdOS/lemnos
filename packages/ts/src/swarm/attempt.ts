@@ -1,4 +1,5 @@
 import { capabilityDefinition, type Capability } from "../capability.ts";
+import { loadError, saveError, type SavedError } from "../errors.ts";
 import { executeCapability, type ApproveHandler } from "../execution/execute.ts";
 import { InvalidInputError, validateInput, type StandardSchemaV1 } from "../schema.ts";
 import { fingerprintInput, UnfingerprintableValueError } from "../store/fingerprint.ts";
@@ -6,15 +7,7 @@ import type { ExecutionStore, StoredExecution } from "../store/store.ts";
 import type { Streams } from "../streams/streams.ts";
 import { DAY_MS, isPending, type SwarmApproveHandler } from "./approval.ts";
 import { agentDefinition, type AgentDefinition, type Task } from "./agent.ts";
-import {
-  loadError,
-  saveError,
-  toJson,
-  type AttemptAsk,
-  type AttemptEvent,
-  type Call,
-  type SavedError,
-} from "./protocol.ts";
+import { toJson, type AttemptAsk, type AttemptEvent, type Call } from "./protocol.ts";
 
 type AttemptOptions = {
   readonly streams: Streams;

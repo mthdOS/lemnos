@@ -33,7 +33,7 @@ end
 subgraph S["Save"]
   W["record<br/>one final outcome<br/>never overwritten"]
   M["memoryStore<br/>one process<br/>lost on restart"]
-  D["database store<br/>you write it<br/>for production"]
+  D["postgresStore<br/>shared by all processes<br/>for production"]
   Z["result<br/>status and IDs<br/>back to the caller"]
 end
 C --> V
@@ -49,19 +49,19 @@ X -.->|side effect| E
 X -->|returns or throws| O
 O --> W
 N --> W
-W -->|today| M
-W -.->|production| D
+W -->|development| M
+W -->|production| D
 W --> Z
 classDef todo stroke-dasharray: 5 5
-class C,X,E,D todo
+class C,X,E todo
 ```
 
 The drawing leaves out four rules:
 
 - Parade checks the abort signal between steps until `execute` starts. If a check finds an abort, the call returns `cancelled`. A repeated call that stops waiting for the original returns `unknown`.
-- Parade compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. It is not a hash.
+- Parade compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. `postgresStore` saves only a hash of it.
 - If the store cannot save an outcome, the caller gets `unknown`.
-- If the process stops after a claim and before the outcome is saved, Parade does not resume the request. The claim stays open in a database store until your code settles it.
+- If the process stops after a claim and before the outcome is saved, Parade does not resume the request. `postgresStore` notices that the process is silent, and answers repeated requests with `unknown`.
 
 ## A swarm
 
@@ -144,7 +144,7 @@ The hosts, in `packages/ts/src/` and `packages/rs/src/`:
 | `capability.ts` | `capability.rs` | Defines one action |
 | `schema.ts` | | Input validation through Standard Schema. Rust uses its types. |
 | `errors.ts`, `execution/` | `execute.rs`, `outcome.rs` | Calls the application's functions for one request, and its result |
-| `store/` | `memory.rs`, `input.rs` | Outcomes in memory, and input fingerprints. In TypeScript also the store contract. |
+| `store/` | `memory.rs`, `input.rs` | Outcomes in memory, and input fingerprints. In TypeScript also the store contract, and outcomes in Postgres. |
 | `rules.ts` | `rules.rs` | Loads and calls the module |
 | `streams/` | `streams/` | Streams in memory and on Ursula |
 | `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |

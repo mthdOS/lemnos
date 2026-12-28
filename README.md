@@ -162,7 +162,7 @@ A swarm can also wait days for a person's approval without holding up other work
 
 The examples keep everything in memory, so **a restart forgets every request, and a repeated one would run again**. Change these first:
 
-1. **Save requests in your database.** Replace `memoryStore()` with a store you write. It has two functions, `claim` and `record`. Parade doesn't include a database store yet. See [execution store](https://github.com/mthdOS/parade/blob/main/docs/api.md#execution-store).
+1. **Save requests in Postgres.** Create one table and replace `memoryStore()` with `postgresStore({ pool })`. The SQL is in [Postgres store](https://github.com/mthdOS/parade/blob/main/docs/api.md#postgres-store). For another database, write a store with two functions, `claim` and `record`.
 2. **Save swarms on a server.** Replace `memoryStreams()` with `ursulaStreams({ url, bucket })`. It needs an [Ursula](https://github.com/tonbo-io/ursula) server that is set to keep its data on disk, which is not its default, and that only your own servers can reach. See [streams](https://github.com/mthdOS/parade/blob/main/docs/api.md#streams).
 3. **Pass the key on.** Give `context.idempotencyKey`, from the second argument of your `execute` function, to your payment or email provider if it accepts one. Then the provider also ignores repeats.
 4. **Ask a person.** Connect `approve` to your chat or admin page. Give it to `createSwarm()` too, or swarms reject every action that needs approval.

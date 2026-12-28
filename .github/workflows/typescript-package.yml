@@ -10,6 +10,7 @@ on:
       - "README.md"
       - "packages/ts/**"
       - "packages/blood/**"
+      - "docs/api.md"
       - "tooling/scripts/build-rules.mjs"
       - ".github/actions/rules/**"
       - "bun.lock"
@@ -22,6 +23,7 @@ on:
       - "README.md"
       - "packages/ts/**"
       - "packages/blood/**"
+      - "docs/api.md"
       - "tooling/scripts/build-rules.mjs"
       - ".github/actions/rules/**"
       - "bun.lock"
@@ -39,6 +41,20 @@ concurrency:
 jobs:
   verify:
     runs-on: blacksmith-2vcpu-ubuntu-2404
+    env:
+      PARADE_POSTGRES_URL: postgres://postgres:parade@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: parade
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

@@ -235,9 +235,74 @@ export type ExecutionStore = {
 export function memoryStore(): ExecutionStore;
 ```
 
-`ExecutionClaim`, `ClaimResult`, and `StoredExecution` are public only because custom stores must implement the contract. `claim()` atomically creates a claim, returns the outcome promise for an identical active or settled claim, or reports conflicting reuse. The in-memory store is process-local and is the only v0 implementation.
+`ExecutionClaim`, `ClaimResult`, and `StoredExecution` are public only because custom stores must implement the contract. `claim()` atomically creates a claim, returns the outcome promise for an identical active or settled claim, or reports conflicting reuse.
 
-Parade does not provide a database store, a distributed lock, or a recovery worker for `parade.execute()`. A swarm records its actions in its own streams and does not use an `ExecutionStore` from the application.
+`memoryStore()` keeps records in one process and loses them on a restart. Use it for development and tests. `postgresStore()` keeps them in a database that all your processes share.
+
+### Postgres store
+
+```ts
+export function postgresStore(options: {
+  readonly pool: {
+    query(text: string, values: (string | null)[]): Promise<{ readonly rows: readonly unknown[] }>;
+  };
+}): ExecutionStore;
+```
+
+Create this table once, with your other migrations. Parade does not create it.
+
+```sql
+create table parade_executions (
+  execution_id uuid primary key,
+  capability text not null,
+  principal_id text not null,
+  idempotency_key text not null,
+  input_hash text not null,
+  status text check (status in ('succeeded', 'denied', 'rejected', 'failed', 'cancelled', 'unknown')),
+  value text,
+  created_at timestamptz not null default now(),
+  alive_until timestamptz not null,
+  unique (capability, principal_id, idempotency_key)
+);
+```
+
+Then pass a connection pool, such as the one from [`pg`](https://node-postgres.com):
+
+```ts
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+pool.on("error", console.error); // Without this, a dropped connection ends the process.
+const parade = createParade({ store: postgresStore({ pool }) });
+```
+
+Parade has no dependency on `pg`. Any object with this `query` works, as long as each call goes to the primary server and is saved when it resolves. Do not pass a client that is inside a transaction: a rollback would delete the claim after the action has run.
+
+**If Postgres can fail over to a replica, use synchronous replication.** With asynchronous replication, which is the default, the replica can miss the last claims. Repeating one of those requests runs its action a second time. `synchronous_commit = off` has the same risk when the server crashes.
+
+- **Results are saved as JSON.** A repeated request gets that copy, so a `Date` arrives as text. If a result cannot be written as JSON, for example because it holds a `bigint`, the outcome is `unknown` even though the action ran. An error keeps its name and message.
+- **The input is not saved**, only its SHA-256 hash. Results and error messages are saved as they are.
+- **A short outage does not lose an outcome.** Parade tries to save it for about 30 seconds. After that the caller gets `unknown`.
+- **If a process stops during an action**, nobody knows whether the action happened. A process says every 10 seconds that it is still running its actions. After 30 seconds without a sign, a repeated request resolves as `unknown`. Parade does not run the action again. If the process was only slow, it can still finish, and its outcome is then saved.
+- **If `execute()` rejects** because the database cannot be reached, repeat the request with the same key.
+- **Changing what validation returns changes the request.** If a new version of your schema adds a default value, for example, a request from before the change resolves as `failed` when it is repeated, because its input is different now.
+- **Rows are never deleted.** Delete old ones yourself, once nobody can still repeat those requests. A deleted key can run again.
+
+To find the actions that someone has to check:
+
+```sql
+select * from parade_executions
+where status = 'unknown' or (status is null and alive_until < now());
+```
+
+When you know what happened, save it, and repeated requests get your answer. `value` holds the result as JSON, or the error as `{"name": "...", "message": "..."}`:
+
+```sql
+update parade_executions set status = 'succeeded', value = '{"refundId": "re_123"}'
+where execution_id = '...';
+```
+
+Parade does not provide a recovery worker for `parade.execute()`. A swarm records its actions in its own streams and does not use an `ExecutionStore` from the application.
 
 ## Swarms
 
@@ -491,6 +556,7 @@ export {
   knownFailure,
   memoryStore,
   memoryStreams,
+  postgresStore,
   ursulaStreams,
 };
 
@@ -504,6 +570,7 @@ export type {
   ExecutionRequest,
   ExecutionResult,
   ExecutionStore,
+  PostgresOptions,
   Recovery,
   RunOutcome,
   RunRequest,

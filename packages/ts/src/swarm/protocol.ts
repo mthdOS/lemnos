@@ -1,11 +1,9 @@
+import { saveError, type SavedError } from "../errors.ts";
 import type { StoredExecution } from "../store/store.ts";
 
 /** The list of runs, which tells workers what to follow. */
 export const RUNS_STREAM = "runs";
 export const runStream = (run: string): string => `run-${run}`;
-
-/** An error in the form that a stream can hold. */
-export type SavedError = { readonly name: string; readonly message: string };
 
 /** A value the rules pass on unread, or why it cannot be saved. */
 export type Json = { readonly result?: unknown; readonly problem?: string };
@@ -102,17 +100,4 @@ export function toJson(value: unknown): Json {
   } catch (error) {
     return { problem: saveError(error).message };
   }
-}
-
-export function saveError(error: unknown): SavedError {
-  if (error instanceof Error) {
-    return { name: error.name, message: error.message.toWellFormed() };
-  }
-  return { name: "Error", message: String(error).toWellFormed() };
-}
-
-export function loadError({ name, message }: SavedError): Error {
-  const error = new Error(message);
-  error.name = name;
-  return error;
 }

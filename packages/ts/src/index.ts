@@ -12,6 +12,8 @@ export type {
   StoredExecution,
 } from "./store/store.ts";
 export { memoryStore } from "./store/memory.ts";
+export { postgresStore } from "./store/postgres.ts";
+export type { PostgresOptions } from "./store/postgres.ts";
 export { agent } from "./swarm/agent.ts";
 export type { Agent, Task, TaskOutcome } from "./swarm/agent.ts";
 export type {

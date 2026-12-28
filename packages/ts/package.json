@@ -48,8 +48,10 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
+    "@types/pg": "^8.23.1",
     "oxfmt": "^0.68.0",
     "oxlint": "^1.68.0",
+    "pg": "^8.23.1",
     "publint": "^0.3.12",
     "tsdown": "^0.17.3",
     "typescript": "^6.0.3",

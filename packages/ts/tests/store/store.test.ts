@@ -1,7 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { memoryStore } from "../../src/store/memory.ts";
-import type { ExecutionClaim } from "../../src/store/store.ts";
-import type { StoredExecution } from "../../src/store/store.ts";
+import { postgresStore } from "../../src/store/postgres.ts";
+import type { ExecutionClaim, ExecutionStore, StoredExecution } from "../../src/store/store.ts";
+import { createDatabase, postgresUrl } from "./database.ts";
+
+let database: Awaited<ReturnType<typeof createDatabase>> | undefined;
+beforeAll(async () => {
+  if (postgresUrl !== undefined) database = await createDatabase();
+});
+afterAll(() => database?.drop());
+
+const stores: [string, () => Promise<ExecutionStore>][] = [
+  ["memoryStore", async () => memoryStore()],
+];
+if (postgresUrl !== undefined) {
+  stores.push([
+    "postgresStore",
+    async () => {
+      await database!.pool.query("truncate parade_executions");
+      return postgresStore({ pool: database!.pool });
+    },
+  ]);
+}
 
 function claimOf(overrides: Partial<ExecutionClaim> = {}): ExecutionClaim {
   return {
@@ -41,16 +61,16 @@ function unknownOutcome(executionId: string): StoredExecution {
   };
 }
 
-describe("memoryStore claim semantics", () => {
+describe.each(stores)("%s claims", (_, create) => {
   it("grants the first claim for a new identity", async () => {
-    const store = memoryStore();
+    const store = await create();
     const result = await store.claim(claimOf());
 
     expect(result.status).toBe("claimed");
   });
 
   it("does not grant a second claim while the first is still running", async () => {
-    const store = memoryStore();
+    const store = await create();
     await store.claim(claimOf());
 
     const second = await store.claim(claimOf());
@@ -59,7 +79,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("permits exactly one claim among concurrent identical claims", async () => {
-    const store = memoryStore();
+    const store = await create();
 
     const results = await Promise.all(Array.from({ length: 20 }, () => store.claim(claimOf())));
 
@@ -71,7 +91,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("reports a conflict when the same identity reuses a different fingerprint", async () => {
-    const store = memoryStore();
+    const store = await create();
     await store.claim(claimOf({ inputFingerprint: "fp_1" }));
 
     const conflicting = await store.claim(claimOf({ inputFingerprint: "fp_2" }));
@@ -80,7 +100,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("keeps claim state stable across repeated claims", async () => {
-    const store = memoryStore();
+    const store = await create();
     const first = await store.claim(claimOf());
     const second = await store.claim(claimOf());
     const third = await store.claim(claimOf());
@@ -91,7 +111,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("does not let separate idempotency keys interfere", async () => {
-    const store = memoryStore();
+    const store = await create();
     const first = await store.claim(claimOf({ idempotencyKey: "key_1" }));
     const second = await store.claim(claimOf({ idempotencyKey: "key_2" }));
 
@@ -100,7 +120,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("does not let separate capabilities collide on the same idempotency key", async () => {
-    const store = memoryStore();
+    const store = await create();
     const first = await store.claim(claimOf({ capability: "payments.refund" }));
     const second = await store.claim(claimOf({ capability: "booking.cancel" }));
 
@@ -109,7 +129,7 @@ describe("memoryStore claim semantics", () => {
   });
 
   it("does not let separate principals collide on the same idempotency key", async () => {
-    const store = memoryStore();
+    const store = await create();
     const first = await store.claim(claimOf({ principalId: "user_1" }));
     const second = await store.claim(claimOf({ principalId: "user_2" }));
 
@@ -118,9 +138,9 @@ describe("memoryStore claim semantics", () => {
   });
 });
 
-describe("memoryStore settlement", () => {
+describe.each(stores)("%s settlement", (_, create) => {
   it("resolves a claimed execution's outcome once recorded as succeeded", async () => {
-    const store = memoryStore();
+    const store = await create();
     const claimed = await store.claim(claimOf());
     if (claimed.status !== "claimed") throw new Error("expected claimed");
 
@@ -133,7 +153,7 @@ describe("memoryStore settlement", () => {
   });
 
   it("resolves a claimed execution's outcome once recorded as unknown", async () => {
-    const store = memoryStore();
+    const store = await create();
     const claimed = await store.claim(claimOf());
     if (claimed.status !== "claimed") throw new Error("expected claimed");
 
@@ -146,7 +166,7 @@ describe("memoryStore settlement", () => {
   });
 
   it("replays a completed execution's result to a later identical claim", async () => {
-    const store = memoryStore();
+    const store = await create();
     const claimed = await store.claim(claimOf());
     if (claimed.status !== "claimed") throw new Error("expected claimed");
     await store.record(succeeded(claimed.executionId, { refunded: 750 }));
@@ -159,7 +179,7 @@ describe("memoryStore settlement", () => {
   });
 
   it("does not permit a blind reclaim after an unknown outcome", async () => {
-    const store = memoryStore();
+    const store = await create();
     const claimed = await store.claim(claimOf());
     if (claimed.status !== "claimed") throw new Error("expected claimed");
     await store.record(unknownOutcome(claimed.executionId));
@@ -173,18 +193,20 @@ describe("memoryStore settlement", () => {
   });
 
   it("rejects settling an execution that was never claimed", async () => {
-    const store = memoryStore();
+    const store = await create();
 
-    await expect(store.record(succeeded("exec_never_claimed"))).rejects.toThrow(/unclaimed/);
+    await expect(store.record(succeeded(crypto.randomUUID()))).rejects.toThrow(/claimed/);
   });
 
   it("rejects a second settlement of the same execution", async () => {
-    const store = memoryStore();
+    const store = await create();
     const claimed = await store.claim(claimOf());
     if (claimed.status !== "claimed") throw new Error("expected claimed");
 
     await store.record(succeeded(claimed.executionId));
 
-    await expect(store.record(unknownOutcome(claimed.executionId))).rejects.toThrow(/twice/);
+    await expect(store.record(unknownOutcome(claimed.executionId))).rejects.toThrow(
+      /twice|already/,
+    );
   });
 });
