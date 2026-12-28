@@ -24,7 +24,7 @@ application capability
 application/external system
 ```
 
-Agent frameworks decide what to do. Application code defines what an action means. Lemnos decides whether the action may run and records what happened.
+Agent frameworks decide what to do. Application code defines what an action means. Lemnos enforces the application's authorization and approval decisions, runs the action, and records what happened.
 
 ## Target user
 
@@ -61,7 +61,7 @@ Lemnos v0 provides only these concerns:
 - timeout
 - explicit execution outcome
 - an `unknown` outcome for actions that may have happened
-- IDs that identify each execution
+- evidence for each execution: its IDs and an input fingerprint
 - a store interface
 - an in-memory store
 

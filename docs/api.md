@@ -174,7 +174,7 @@ export type ExecutionEvidence = {
 
 `failed` does not state whether the error is retryable, permanent, or part of a specific error category. Application policy must make those decisions.
 
-Lemnos treats a thrown or rejected `execute` call as `unknown` by default. Only application code knows whether its side effect can commit before an error surfaces. This default stops callers from retrying an action that may have happened.
+Lemnos treats a thrown or rejected `execute` call as `unknown` by default. Only application code knows whether its side effect can commit before an error surfaces. This default keeps Lemnos from reporting an action that may have happened as an ordinary failure.
 
 ## Known failure
 

@@ -51,7 +51,7 @@ class C,X,E,D todo
 
 The drawing leaves out four rules:
 
-- Lemnos checks the abort signal between steps until `execute` starts. An abort before that point returns `cancelled`.
+- Lemnos checks the abort signal between steps until `execute` starts. If a check finds an abort, the call returns `cancelled`. A repeated call that stops waiting for the original returns `unknown`.
 - Lemnos compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. It is not a hash.
 - If the store cannot save an outcome, the caller gets `unknown`.
 - If the process stops after a claim and before the outcome is saved, Lemnos does not resume the request. The claim stays open in a database store until your code settles it.

@@ -6,9 +6,9 @@
 # runs `npm stage approve <stage-id>` interactively with 2FA. Trusted
 # publishing (OIDC) is used for staging, so no npm token exists anywhere.
 #
-# External prerequisite (ops/npm-trusted-publishing): the npm trusted
-# publisher for @mthd/lemnos must allow `npm stage publish` from this
-# workflow file (publish.yml) and the `npm-release` environment.
+# External prerequisite: the npm trusted publisher for @mthd/lemnos must
+# allow `npm stage publish` from this workflow file (publish.yml) and the
+# `npm-release` environment.
 
 name: npm release
 

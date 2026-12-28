@@ -2,7 +2,7 @@
 
 State: REVIEW
 Branch: `refactor/rename-to-lemnos`
-Worktree: `/Users/enkyuan/Desktop/Projects/kaji/.claude/worktrees/kaji-japanese-translation-e016d6`
+Worktree: `.claude/worktrees/kaji-japanese-translation-e016d6`
 Base SHA: `51cb76f4ea01ae617ea2c98853480edf9bfbd46e`
 Head SHA: the tip of this branch
 
@@ -42,15 +42,17 @@ Run with Bun 1.4.4 before the commit. CI uses 1.3.11.
 
 ## Remaining
 
-These need the account owner:
+These need the account owner, in this order:
 
-- Create or move the GitHub repository to `mthdOS/lemnos`. Links to it fail until then.
-- Publish `@mthd/lemnos` and add a trusted publisher for `publish.yml`. The install command in the docs fails until then.
-- Add `lemnos.method.computer` to the `kaji-docs` Pages project and redirect `kaji.build`.
-- Deprecate `@hiyorios/kaji` on npm.
+1. Install the Blacksmith app on `mthdOS`. The CI jobs stay queued until then.
+2. Choose the first `@mthd/lemnos` version. It cannot be 0.3.2, because the tag `v0.3.2` already marks a Kaji release.
+3. Publish `@mthd/lemnos` by hand once, then add a trusted publisher for `publish.yml`. The workflow cannot stage a package that does not exist yet.
+4. Add `lemnos.method.computer` to the `kaji-docs` Pages project.
+5. Deploy the docs, then redirect `kaji.build`. Do not deploy before steps 3 and 4, because the install command and the docs links would fail.
+6. Deprecate `@hiyorios/kaji` on npm.
 
 `inputFingerprint` stores private input in plain text. Decide separately whether it should become a hash.
 
 ## Next
 
-Review the branch independently, then open a pull request into `main`.
+Get CI to run on the pull request, then merge it.
