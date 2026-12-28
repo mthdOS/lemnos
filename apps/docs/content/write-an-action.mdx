@@ -1,6 +1,8 @@
 # Write an action
 
-An action is one of your functions, plus the rules for calling it. You define it once. Your own code runs it with `parade.execute()`, and an agent runs it with `task.act()`. In code, it's called a `capability`.
+An action is one of your functions, plus the rules for calling it.
+
+You define it once. Your own code runs it with `parade.execute()`, and an agent runs it with `task.act()`. In code, it's called a `capability`.
 
 ```ts
 import { capability } from "@mthd/parade";
@@ -20,7 +22,7 @@ Don't change the `name` once you've used it. Parade saves requests under that na
 
 ## Check the input
 
-`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). `authorize`, `approval` and `execute` get what the schema returns, with its defaults and conversions applied.
+`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). You need at least Zod 3.24, Valibot 1 or ArkType 2. `authorize`, `approval` and `execute` get what the schema returns, with its defaults and conversions applied.
 
 ## Authorize the user
 
