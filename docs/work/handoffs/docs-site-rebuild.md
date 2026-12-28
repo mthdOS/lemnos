@@ -27,7 +27,7 @@ Give Parade a documentation site on Sapling that covers actions, swarms and Rust
 
 ## Verification
 
-In `apps/docs`:
+In `apps/docs`, with Sapling `9c2a982`:
 
 - `bun run check`: passes, with 57 examples and 31 error messages.
 - `bun run build`: passes. It stops on links that lead nowhere.
@@ -42,7 +42,6 @@ In the repository root:
 
 ## Remaining
 
-- The submodule `apps/docs/sapling` isn't committed, and `.gitmodules` has no entry for it. CI can't build the site until both are. The site was built with Sapling `da1c10a`.
 - Sapling and Compose have no license file, and this repository is public.
 - In Safari's dark mode, the tab icon is dark on a dark tab. Safari ignores `prefers-color-scheme` inside an SVG icon, and `/favicon-32x32.png` is dark too. Sapling makes the icon links, so the fix belongs there. Update the submodule when Sapling has it, and list this in the pull request until then.
 - `AGENTS.md` doesn't match the code in three places. `streams/ursula.ts` imports `rules.ts`. `execution/` imports `rules.ts` and `store/fingerprint.ts`. `tooling/checks`, `packages/py` and `packages/go` are empty.
@@ -52,8 +51,4 @@ In the repository root:
 
 ## Next
 
-Add the submodule from the repository root, then commit `.gitmodules` and `apps/docs/sapling`:
-
-```bash
-git submodule add --force https://tangled.org/did:plc:neimuwoakw4fgx5alfzrz7gj apps/docs/sapling
-```
+Review and merge the pull request. A push to `main` deploys the site if the repository has the `CLOUDFLARE_API_TOKEN` secret.
