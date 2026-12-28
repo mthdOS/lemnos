@@ -16,10 +16,10 @@ You choose the language model and call it yourself. Parade doesn't include one, 
 
 ## Try it
 
-You need Node.js 22 or newer.
+You need Node.js 22 or newer, and [Bun](https://bun.sh) to install the packages.
 
 ```bash
-npm install @mthd/parade zod
+bun add @mthd/parade zod
 ```
 
 ### 1. Make an action safe
