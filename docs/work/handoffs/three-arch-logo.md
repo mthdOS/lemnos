@@ -20,7 +20,8 @@ Give the docs site Parade's logo: three closed arches in line, with one circle i
 
 ## Verification
 
-- Docs: `bun run build`, `lint` and `format:check` pass. Root: `bun run typecheck`, `test` and `readme:check` pass.
+- Docs: `bun run build`, `typecheck`, `lint` and `format:check` pass. Root: `bun run readme:check` passes.
+- The `@mthd/parade` tests and typecheck were not run on this base. They need `packages/ts/rules`, which only the `blood` compiler can build. This branch changes nothing under `packages/`.
 - In Chromium, the logo shows on desktop, on a phone width and on the 404 page, and every icon link loads.
 - The Safari script was run in Chromium with its browser check forced on. The icon follows the theme and survives a page change.
 
