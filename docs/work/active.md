@@ -12,7 +12,7 @@
 Nobody works on these.
 
 - The Rust crate is not published. An application cannot bring its own store, and `execute` cannot notice that its time limit has passed.
-- Streams are never deleted, and neither are rows in the Postgres store.
+- Streams are never deleted, and neither are rows in Postgres.
 - Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
 - Swarms are not tested with workers on separate machines, or under power loss.
 - Sapling and Compose, which the documentation site uses, have no license file, and this repository is public.

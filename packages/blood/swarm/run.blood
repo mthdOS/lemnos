@@ -192,8 +192,9 @@ pub fn Run.apply(mut run: Run, line: Line) -> bool {
         .Wait { task, claim, approval, expires_at, .. } => {
             let .Some(at) = run.held(task, claim) else { return false }
             run.release(at, .Waiting)
-            run.awaited.push(Awaited { approval: approval.clone(), task: at, expires_at })
-            run.answer(approval)
+            // The time limit counts from here. Whoever answered earlier was told that their answer
+            // counts, so it does.
+            if run.decisions.contains(approval) { run.release(at, .Ready) } else { run.awaited.push(Awaited { approval: approval.clone(), task: at, expires_at }) }
         }
         .Decide { approval, approved, at, .. } => {
             // The first answer wins, so nobody can turn a no into a yes.

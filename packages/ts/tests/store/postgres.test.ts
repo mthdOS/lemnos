@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { capability, createParade, knownFailure, postgresStore } from "../../src/index.ts";
 import type { PostgresOptions } from "../../src/index.ts";
 import type { StandardSchemaV1 } from "../../src/schema.ts";
-import { createDatabase, postgresUrl } from "./database.ts";
+import { createDatabase, postgresUrl } from "../database.ts";
 
 const anything: StandardSchemaV1 = {
   "~standard": { version: 1, vendor: "test", validate: (value) => ({ value }) },
@@ -223,14 +223,36 @@ describe.skipIf(postgresUrl === undefined)("postgresStore", () => {
     await outcome;
   });
 
+  it("runs once when the answer to its claim is lost, also while others ask", async () => {
+    let isLost = false;
+    const execute = vi.fn(() => "sent");
+    const send = setup(execute, {
+      query: async (text, values) => {
+        const answer = await database.pool.query(text, values);
+        if (isLost || !text.includes("insert")) return answer;
+        isLost = true;
+        throw new Error("Connection terminated unexpectedly");
+      },
+    });
+    const first = send("claim");
+    await vi.waitFor(() => expect(isLost).toBe(true));
+    const other = setup(execute)("claim");
+    expect(await first).toMatchObject({ status: "succeeded", result: "sent" });
+    expect(await other).toMatchObject({ status: "succeeded", result: "sent" });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("stops waiting for a query that never gets an answer", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const execute = vi.fn();
     const refused = expect(
       setup(execute, { query: () => new Promise(() => {}) })("hang"),
     ).rejects.toMatchObject({ cause: { message: expect.stringContaining("within 10 seconds") } });
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1), { interval: 1 });
-    vi.advanceTimersByTime(10_000);
+    // The first query, the pause after it, and the last query.
+    for (const ms of [10_000, 50, 10_000]) {
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1), { interval: 1 });
+      vi.advanceTimersByTime(ms);
+    }
     await refused;
     expect(execute).not.toHaveBeenCalled();
   });
@@ -273,7 +295,8 @@ describe.skipIf(postgresUrl === undefined)("postgresStore", () => {
 
   it("runs nothing when the claim cannot be saved", async () => {
     const execute = vi.fn();
-    const send = setup(execute, { query: () => Promise.reject(new Error("connection refused")) });
+    const refused = Object.assign(new Error("no such table"), { code: "42P01" });
+    const send = setup(execute, { query: () => Promise.reject(refused) });
     await expect(send("refused")).rejects.toThrow(/failed to claim/);
     expect(execute).not.toHaveBeenCalled();
   });

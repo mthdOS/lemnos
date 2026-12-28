@@ -69,6 +69,9 @@ pub fn History.apply(mut history: History, line: Line) {
             history.steps.push(Step { name: name.clone(), result: result.clone(), error: error.clone() })
         }
         .ActionStart { attempt, index, execution_id, capability, input, approved } => if attempt == history.latest_attempt {
+            // An attempt asks a person after it has written this line, and a yes writes it again. A
+            // copy of the first that arrives later must not look like the action has started.
+            if !approved && history.actions.get_cloned(index) is .Some(asked) && asked.shown is .Some(shown) && shown.attempt == attempt { return }
             let action = history.actions.get_cloned(index) ?? Action { execution_id: execution_id.clone(), capability: capability.clone(), input: input.clone(), shown: .None, is_waiting: false, is_approved: false, outcome: .None }
             action.is_waiting = false
             if approved { action.is_approved = true }

@@ -86,11 +86,11 @@ type Swarm = {
 };
 ```
 
-| Option    | What it's for                                                         |
-| --------- | --------------------------------------------------------------------- |
-| `streams` | `ursulaStreams()`, or `memoryStreams()` while you develop             |
-| `agents`  | The agents whose tasks this process can do                            |
-| `approve` | Asks a person. Without it, actions that need approval are `rejected`. |
+| Option    | What it's for                                                                    |
+| --------- | -------------------------------------------------------------------------------- |
+| `streams` | `postgresStreams()` or `ursulaStreams()`, or `memoryStreams()` while you develop |
+| `agents`  | The agents whose tasks this process can do                                       |
+| `approve` | Asks a person. Without it, actions that need approval are `rejected`.            |
 
 It throws a `ParadeConfigurationError` if two agents have the same name.
 
@@ -118,7 +118,7 @@ It throws:
 
 - a `ParadeConfigurationError` if a field isn't allowed
 - an `InvalidInputError` if the input doesn't fit the agent's schema
-- an `Error` if the `runId` belongs to a run with another agent, input, user or budget, or if Ursula refuses the request or doesn't answer for a minute
+- an `Error` if the `runId` belongs to a run with another agent, input, user or budget, or if Postgres or Ursula refuses the request or doesn't answer for a minute
 - a `TypeError` if the input can't become JSON, such as a `bigint`
 
 ## run.outcome()
@@ -132,7 +132,7 @@ type RunOutcome<Result> = TaskOutcome<Result> & {
 };
 ```
 
-It throws if your `signal` aborts, or if Ursula doesn't answer for a minute. The run goes on in both cases.
+It throws if your `signal` aborts, or if Postgres or Ursula doesn't answer for a minute. The run goes on in both cases.
 
 ## swarm.decide()
 
@@ -177,16 +177,26 @@ type Worker = {
 };
 ```
 
-| Option          | Default              | What it's for                                                                         |
-| --------------- | -------------------- | ------------------------------------------------------------------------------------- |
-| `concurrency`   | 10                   | How many tasks it does at the same time                                               |
-| `stepTimeoutMs` | 600,000 (10 minutes) | How long a step or an action may take                                                 |
-| `silentAfterMs` | 10,000 (10 seconds)  | How long another worker may show no sign of life before this one takes its tasks      |
-| `onError`       | `console.error`      | Gets problems with the Ursula server, and runs that this version of Parade can't read |
+| Option          | Default              | What it's for                                                                          |
+| --------------- | -------------------- | -------------------------------------------------------------------------------------- |
+| `concurrency`   | 10                   | How many tasks it does at the same time                                                |
+| `stepTimeoutMs` | 600,000 (10 minutes) | How long a step or an action may take                                                  |
+| `silentAfterMs` | 10,000 (10 seconds)  | How long another worker may show no sign of life before this one takes its tasks       |
+| `onError`       | `console.error`      | Gets problems with Postgres or Ursula, and runs that this version of Parade can't read |
 
 It throws a `ParadeConfigurationError` if `concurrency` isn't a whole number above 0, or if a time isn't between 0 and 2,147,483,647.
 
 `stop()` gives the current tasks back at their next step, and returns when their steps have ended.
+
+## postgresStreams()
+
+Keeps a swarm's state [in Postgres](/postgres).
+
+```ts signature
+function postgresStreams(options: PostgresOptions): Streams;
+```
+
+The options are those of [`postgresStore()`](/actions-api).
 
 ## ursulaStreams()
 
@@ -216,7 +226,7 @@ function memoryStreams(): Streams;
 
 ## Streams
 
-What `createSwarm()` needs to keep its state. Write your own if you want to use another server than Ursula.
+What `createSwarm()` needs to keep its state. Write your own if you want to use another database.
 
 ```ts
 type Streams = {

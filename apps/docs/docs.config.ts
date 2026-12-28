@@ -13,7 +13,7 @@ const site: Site = {
   sections: {
     Start: ["index", "quickstart", "how-it-works"],
     Actions: ["write-an-action", "results", "keys", "ask-a-person", "cancel", "database"],
-    Swarms: ["write-an-agent", "run-workers", "crashes", "ursula", "deploy"],
+    Swarms: ["write-an-agent", "run-workers", "crashes", "postgres", "ursula", "deploy"],
     "Going live": ["test", "checklist"],
     Reference: ["actions-api", "swarms-api", "errors", "rust"],
   },

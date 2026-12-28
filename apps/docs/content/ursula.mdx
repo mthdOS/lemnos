@@ -1,6 +1,8 @@
 # Set up Ursula
 
-In production, a swarm keeps its state on [Ursula](https://github.com/tonbo-io/ursula), an open-source server for lists of events. Every worker reads and writes the state of your runs there.
+In production, a swarm keeps its state in [Postgres](/postgres) or on [Ursula](https://github.com/tonbo-io/ursula), an open-source server for lists of events.
+
+Ursula saves a step faster and tells workers about changes at once, but it's one more server to run.
 
 While you develop, use `memoryStreams()` instead. It works in one process, and forgets everything when that process ends.
 

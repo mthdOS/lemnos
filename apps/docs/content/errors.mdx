@@ -38,15 +38,17 @@ Parade compares the input of each request, and can't compare a value such as a `
 
 `Execution store failed to claim the operation.`
 
-Your database refused the request or didn't answer, and `error.cause` has its error. If the table `parade_executions` doesn't exist, [create it](/database#use-postgres). Nothing ran, so send the request again with the same key.
+Your database refused the request, or didn't answer for about 15 seconds. `error.cause` has its error. If the table `parade_executions` doesn't exist, [create it](/database#use-postgres). Nothing ran, so send the request again with the same key.
 
 ## Swarms
 
 ### Unreachable server
 
+`Postgres did not answer for a minute: …`
+
 `Ursula did not answer for a minute: …`
 
-The message ends with the last problem. Check that the server is running, and that `url` is right. If both are fine, the server's storage [may be full](/ursula#storage-limits).
+The message ends with the last problem. Check that the server is running, and that its address is right. If both are fine, Postgres may be overloaded, or all connections in your pool may be in use. With Ursula, the storage [may be full](/ursula#storage-limits).
 
 Workers keep trying. If `swarm.start()`, `swarm.decide()` or `run.outcome()` threw the error, call it again.
 

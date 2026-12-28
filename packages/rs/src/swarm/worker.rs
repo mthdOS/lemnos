@@ -190,7 +190,7 @@ impl Host {
             Message::Execution { claim, event, reply } => {
                 let Some(attempt) = self.attempts.get_mut(&claim) else { return Ok(()) };
                 attempt.reply = Some(reply);
-                if matches!(event, AttemptEvent::Claiming { .. }) {
+                if matches!(event, AttemptEvent::Claiming { .. } | AttemptEvent::Approved) {
                     attempt.stop_asking();
                 }
                 self.tell(&WorkerEvent::Attempt { claim, event })

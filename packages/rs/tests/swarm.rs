@@ -164,6 +164,41 @@ async fn an_approval_given_at_once_or_never() {
 }
 
 #[tokio::test]
+async fn an_approved_action_that_has_begun_runs_to_its_end() {
+    let (began, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let counts = (began.clone(), ended.clone());
+    let slow = Capability::builder("slow")
+        .authorize(|_: Request<()>| async { true })
+        .approval(|_| true)
+        .execute(move |(): (), _: Context| {
+            let (began, ended) = counts.clone();
+            async move {
+                began.fetch_add(1, SeqCst);
+                sleep(Duration::from_millis(500)).await;
+                ended.fetch_add(1, SeqCst);
+                Ok::<_, ActionError>(())
+            }
+        })
+        .build()
+        .unwrap();
+    let agent = Agent::new("slow", move |(): (), task: Task| {
+        let slow = slow.clone();
+        async move { Ok::<_, Error>(task.act(&slow, ()).await?.result.is_ok()) }
+    });
+    let swarm = Swarm::builder(Streams::memory())
+        .agent(&agent)
+        .approve(|_| async { Ok(Decision::Approved) })
+        .build()
+        .unwrap();
+    let options = WorkerOptions { step_timeout: Duration::from_millis(100), ..quick() };
+    let worker = swarm.work(options).unwrap();
+    let _ = run_to_end(&swarm, &agent, ()).await;
+    sleep(Duration::from_millis(600)).await;
+    assert_eq!((began.load(SeqCst), ended.load(SeqCst)), (1, 1));
+    worker.stop().await;
+}
+
+#[tokio::test]
 async fn a_step_that_fails_is_tried_again_and_a_saved_one_is_not() {
     let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
     let seen = counts.clone();

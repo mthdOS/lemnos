@@ -3,7 +3,7 @@
 /// A host runs the queries, and keeps the results of actions: they never pass through here. This
 /// says which query comes next, when to try again, and what a row means. docs/api.md has the SQL
 /// that creates the table.
-namespace parade.postgres
+namespace parade.store
 
 /// A dropped connection can leave a query without any answer.
 const QUERY_MS: f64 = 10000.0
@@ -11,18 +11,24 @@ const QUERY_MS: f64 = 10000.0
 const STAY_EVERY_MS: f64 = 10000.0
 /// How long to go on trying when the database fails and an outcome is at stake.
 const PATIENCE_MS: f64 = 30000.0
+/// The same for a claim, whose caller waits. It leaves room for one query that gets no answer.
+const CLAIM_PATIENCE_MS: f64 = 15000.0
 /// The pause before the first look or try again. It doubles each time.
 const PAUSE_MS: f64 = 50.0
 const MAX_PAUSE_MS: f64 = 1000.0
 
 /// Every value travels as text, so that a driver which does not ask Postgres for the types can send
 /// it too.
+///
+/// A claim whose answer got lost is sent again. It then finds its own row, and has claimed it.
 const CLAIM: str = """
-    insert into parade_executions
+    insert into parade_executions as e
       (execution_id, capability, principal_id, idempotency_key, input_hash, alive_until)
     values ($1::uuid, $2, $3, $4, $5, now() + interval '30 seconds')
-    on conflict (capability, principal_id, idempotency_key) do nothing
-    returning execution_id::text
+    on conflict (capability, principal_id, idempotency_key) do update
+      set alive_until = excluded.alive_until
+      where e.execution_id = excluded.execution_id and e.status is null
+    returning e.execution_id::text
     """
 
 const FIND: str = """
@@ -52,12 +58,13 @@ const STAY: str = """
 @std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
 pub enum Event {
     /// `evidence` carries the id that this request gets if it is the first.
-    Claim { evidence: parade.claims.Evidence }
+    Claim { evidence: parade.claims.Evidence, now: f64 }
     Record { execution_id: str, status: str, now: f64 }
     /// The actions that this process is running.
     Stay { running: Vec<str> }
     Answered { rows: Vec<Row>, now: f64 }
-    Failed { now: f64 }
+    /// `code` is the one that Postgres gives its errors.
+    Failed { code: Option<str>, now: f64 }
     Woke
 }
 
@@ -115,7 +122,8 @@ pub fn Exchange.new() -> Exchange {
 
 pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
     match event {
-        .Claim(evidence) => {
+        .Claim { evidence, now } => {
+            exchange.answered_at = now
             exchange.execution_id = evidence.execution_id.clone()
             exchange.names = [evidence.capability.clone(), evidence.principal_id.clone(), evidence.idempotency_key.clone()]
             exchange.input_hash = hash_of(evidence.input_fingerprint)
@@ -131,9 +139,10 @@ pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
             exchange.answered_at = now
             exchange.answered(rows)
         }
-        .Failed(now) => match exchange.phase {
-            // Nothing has run yet, so the caller can send the request again.
-            .Claiming | .Finding => [.GiveUp]
+        .Failed { code, now } => match exchange.phase {
+            // Nothing has run yet, so the caller can send the request again. But a claim that was
+            // saved while its answer got lost would then look like someone else's.
+            .Claiming | .Finding => if parade.streams.is_final(code) || now - exchange.answered_at > CLAIM_PATIENCE_MS { [.GiveUp] } else { [exchange.sleep()] }
             // The next sign of life is due soon. Until then, others may report `unknown`.
             .Staying => [.Done]
             .Recording => if now - exchange.answered_at > PATIENCE_MS { [.GiveUp] } else { [exchange.sleep()] }

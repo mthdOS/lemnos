@@ -1,6 +1,6 @@
 # How it works
 
-Parade is a library that runs inside your own processes. What it has to remember goes to your database or to your Ursula server.
+Parade is a library that runs inside your own processes. What it has to remember goes to your database, or for swarms to an Ursula server if you prefer.
 
 ## One action
 
@@ -42,24 +42,24 @@ You start a run by giving a task to one agent. That agent can give tasks to othe
 ```mermaid
 flowchart TB
   accTitle: How workers share the tasks of a run
-  accDescr: Your app starts a run on the Ursula server. Workers in any number of processes read it, claim tasks, and save each step there.
-  app[Your app] -->|starts a run| ursula[Ursula server<br>runs, tasks and saved steps]
-  ursula <--> one[Worker<br>on server 1]
-  ursula <-->|take tasks, save steps| two[Worker<br>on server 2]
-  ursula <--> three[Worker<br>on server 3]
+  accDescr: Your app starts a run on the server that holds the swarm's state. Workers in any number of processes read it, claim tasks, and save each step there.
+  app[Your app] -->|starts a run| store[Postgres or Ursula<br>runs, tasks and saved steps]
+  store <--> one[Worker<br>on server 1]
+  store <-->|take tasks, save steps| two[Worker<br>on server 2]
+  store <--> three[Worker<br>on server 3]
   one --> agents1[Your agents]
   two --> agents2[Your agents]
   three --> agents3[Your agents]
   class app,agents1,agents2,agents3 shaded
 ```
 
-A worker is the part of your process that runs tasks, and you can start one on every server you have. Workers don't contact each other. They all read and write one list of events for each run, on the Ursula server. To take a task, a worker adds a line to that list, and the worker whose line comes first gets the task. It then saves the result of each step on the same server.
+A worker is the part of your process that runs tasks, and you can start one on every server you have. Workers don't contact each other. They all read and write one list of events for each run, in [Postgres](/postgres) or on an [Ursula server](/ursula). To take a task, a worker adds a line to that list, and the worker whose line comes first gets the task. It then saves the result of each step in the same place.
 
 A lead agent doesn't keep a worker busy while it waits for the others. Its task goes back to the server, and a worker picks it up when the last answer is in.
 
 An action in a swarm takes the same path as [one action](#one-action), with these differences:
 
-- Its result is saved on the Ursula server instead of in your database.
+- Its result is saved with the run, and not in the table of `postgresStore()`.
 - If the input doesn't fit the schema, the agent gets the status `failed` instead of an error.
 - `approve` can [answer later](/ask-a-person#ask-from-a-swarm).
 - If Parade can't tell whether the action ran, [`recover`](/crashes) decides what happens next.
@@ -76,6 +76,6 @@ This is what Parade does when something goes wrong in a swarm:
 | A crash hides whether an action went through | Your `recover` setting decides. Without one, the result is `unknown`.                                               |
 | Ten workers stop at the same step of a task  | The task fails.                                                                                                     |
 | The budget runs out                          | The task that needed more fails. Other tasks go on while they can pay.                                              |
-| The Ursula server is down                    | Workers keep trying, and continue when it's back.                                                                   |
+| Postgres or Ursula is down                   | Workers keep trying, and continue when it's back.                                                                   |
 
 [Run workers](/run-workers) shows how to change how long a step may take, and how long a worker may be silent. [Recover from crashes](/crashes) explains `recover`.

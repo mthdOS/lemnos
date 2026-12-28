@@ -53,7 +53,7 @@ async fn main() -> Result<(), parade::Error> {
 }
 ```
 
-While you develop, use `Streams::memory()` in place of `Ursula::new()`. An agent has to [take the same steps every time](/write-an-agent#repeatable-steps), as in TypeScript.
+While you develop, use `Streams::memory()` in place of `Ursula::new()`. To keep the swarm [in Postgres](/postgres), use `Streams::postgres(pool)`, which needs the feature `postgres` and [a pool from `sqlx`](#run-an-action-without-a-swarm). An agent has to [take the same steps every time](/write-an-agent#repeatable-steps), as in TypeScript.
 
 ## Write an action
 
@@ -174,11 +174,11 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 | `createParade({ store })`         | `.store(…)` takes `Store::memory()` or `Store::postgres(pool)`. It can't take your own.                                  |
 | `createParade({ timeoutMs })`     | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
 | `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                  |
-| `Streams` can be your own         | Only `Streams::memory()` and `Ursula` work.                                                                              |
+| `Streams` can be your own         | Only `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` work.                                                   |
 | `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                |
 
 ## Mixed swarms
 
-Rust and TypeScript workers can share a bucket. The names of agents and actions have to match, and so does the JSON. A field called `payment_id` in Rust is only `paymentId` in TypeScript if you add `#[serde(rename_all = "camelCase")]`.
+Rust and TypeScript workers can share a swarm, on Ursula or in Postgres. The names of agents and actions have to match, and so does the JSON. A field called `payment_id` in Rust is only `paymentId` in TypeScript if you add `#[serde(rename_all = "camelCase")]`.
 
 If both have the same agent, either one can continue a task that the other began. Both then have to take the same steps, with the same names, in the same order. If you can't promise that, give the two agents different names.

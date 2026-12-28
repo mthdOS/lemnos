@@ -64,12 +64,15 @@ fn Attempt.approve(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>
     let decision = run.decision(attempt.approval_id(action))
     // A yes that was given at once also covers a repeat, like one that came later.
     if decision.is_none() && action.is_approved { decision = .Some(true) }
+    let is_same = if action.shown is .Some(shown) { shown.input_fingerprint == attempt.input_fingerprint } else { false }
     if decision is .Some(approved) {
-        let is_same = if action.shown is .Some(shown) { shown.input_fingerprint == attempt.input_fingerprint } else { false }
         return asks.push(.Decided(approved && is_same))
     }
     // An earlier try may have run, and waiting would hide that.
     if attempt.is_repeat { return asks.push(.Decided(false)) }
+    // Someone may be looking at the input of an earlier attempt, and one ID can only stand for one
+    // question. So a new version whose schema makes something else of the input cannot ask.
+    if action.shown.is_some() && !is_same { return asks.push(.Decided(false)) }
     // From here nothing is on its way, however long the person takes. A worker that dies now
     // leaves a task that asks again.
     attempt.is_executing = false

@@ -1,0 +1,178 @@
+namespace parade.streams
+
+priv fn row(stream: str, position: u64) -> Row { Row { stream: stream.clone(), position: "$position", is_new: .None } }
+priv fn append() -> Ask { .Query { text: APPEND, values: ["s"], has_events: true, limit_ms: 10000.0 } }
+priv fn read(known: str) -> Ask { .Query { text: READ, values: [known.clone()], has_events: false, limit_ms: 10000.0 } }
+priv fn found(positions: Vec<u64>, now: f64) -> Event {
+    let rows: Vec<Row> = []
+    for position in positions { rows.push(row("s", position)) }
+    .Answered { rows, now }
+}
+priv fn begin(mut exchange: Exchange, goal: Goal, offset: Option<str>) -> Vec<Ask> {
+    exchange.step(.Begin { goal, stream: "s", offset: offset.clone(), now: 0.0 })
+}
+priv fn failed(now: f64) -> Event { .Failed { code: .Some("08006"), message: "cut", now } }
+
+test "an append is one query" {
+    let exchange = Exchange.new()
+    assert begin(mut exchange, .Append, .None) == [append()]
+    assert exchange.step(found([4], 1.0)) == [Ask.Done]
+}
+
+test "a write reads only when someone else wrote in between" {
+    let alone = Exchange.new()
+    assert begin(mut alone, .Write, .Some("3")) == [append()]
+    assert alone.step(found([4], 1.0)) == [Ask.KeepSent("4")]
+
+    let other = Exchange.new()
+    let _ = begin(mut other, .Write, .Some("3"))
+    assert other.step(found([6], 1.0)) == [read("{\"s\":\"3\"}")]
+    assert other.step(found([4, 5, 6, 7], 1.0)) == [Ask.Keep("7")]
+}
+
+test "a write that makes its stream does not read, whatever the position" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Write, .None)
+    let made = Row { stream: "s", position: "5000", is_new: .Some(true) }
+    assert exchange.step(.Answered { rows: [made], now: 1.0 }) == [Ask.KeepSent("5000")]
+}
+
+test "a write whose first try was carried out reads both copies" {
+    let exchange = Exchange.new()
+    let _ = begin(mut exchange, .Write, .None)
+    assert exchange.step(failed(1.0)) == [Ask.Sleep(50.0)]
+    assert exchange.step(.Woke) == [append()]
+    assert exchange.step(found([2], 2.0)) == [read("{\"s\":\"0\"}")]
+}
+
+test "a read of a missing or unchanged stream keeps the offset" {
+    let missing = Exchange.new()
+    assert begin(mut missing, .Read, .None) == [read("{\"s\":\"0\"}")]
+    assert missing.step(found([], 1.0)) == [Ask.Keep("0")]
+    let unchanged = Exchange.new()
+    let _ = begin(mut unchanged, .Read, .Some("7"))
+    assert unchanged.step(found([], 1.0)) == [Ask.Keep("7")]
+}
+
+test "a database that is away is tried for a minute, and a mistake only once" {
+    let away = Exchange.new()
+    let _ = begin(mut away, .Append, .None)
+    for ms in [50.0f64, 100.0, 200.0, 400.0, 800.0, 1000.0, 1000.0] { assert away.step(failed(60000.0)) == [Ask.Sleep(ms)] }
+    assert away.step(failed(60001.0)) == [Ask.Fail("Postgres did not answer for a minute: cut")]
+
+    for (code, is_tried_again) in [("42P01", false), ("28P01", false), ("22P05", false), ("57P01", true), ("40001", true), ("25006", true), ("EPIPE", true), ("ECONNREFUSED", true)] {
+        let exchange = Exchange.new()
+        let _ = begin(mut exchange, .Append, .None)
+        let asks = exchange.step(.Failed { code: .Some(code.clone()), message: "", now: 1.0 })
+        assert asks == [if is_tried_again { Ask.Sleep(50.0) } else { Ask.GiveUp }]
+    }
+}
+
+priv fn look(known: str) -> Task { .Query { text: READ, values: [known.clone()], limit_ms: 10000.0 } }
+priv fn follow(mut followers: Followers, follower: u64, stream: str) -> Vec<Task> {
+    followers.step(.Follow { follower, stream: stream.clone(), now: 0.0 })
+}
+priv fn news(rows: Vec<Row>) -> Change { .Answered { rows: rows.clone(), now: 1.0 } }
+
+/// Follows `a`, which has two events, and sleeps.
+priv fn following() -> Followers {
+    let followers = Followers.new()
+    assert follow(mut followers, 1, "a") == [look("{\"a\":0}")]
+    assert followers.step(news([row("a", 1), row("a", 2)])) == [Task.Deliver { follower: 1, from: 0, to: 2, offset: "2" }, Task.Sleep(5.0)]
+    followers
+}
+
+test "one query looks for everyone" {
+    let followers = following()
+    assert follow(mut followers, 2, "b") == []
+    assert follow(mut followers, 3, "a") == []
+    assert followers.step(.Woke) == [look("{\"a\":0,\"b\":0}")]
+    assert followers.step(news([row("a", 1), row("a", 2), row("a", 3), row("b", 1)])) == [
+        Task.Deliver { follower: 1, from: 2, to: 3, offset: "3" },
+        Task.Deliver { follower: 2, from: 3, to: 4, offset: "1" },
+        Task.Deliver { follower: 3, from: 0, to: 3, offset: "3" },
+        Task.Sleep(5.0),
+    ]
+}
+
+test "a follower hears once that its stream is empty" {
+    let followers = Followers.new()
+    let _ = follow(mut followers, 1, "a")
+    assert followers.step(news([])) == [Task.Deliver { follower: 1, from: 0, to: 0, offset: "0" }, Task.Sleep(50.0)]
+    let _ = followers.step(.Woke)
+    assert followers.step(news([])) == [Task.Sleep(100.0)]
+}
+
+test "a follower that came after the query was sent waits for the next" {
+    let followers = Followers.new()
+    let _ = follow(mut followers, 1, "a")
+    assert follow(mut followers, 2, "a") == []
+    assert followers.step(news([])) == [Task.Deliver { follower: 1, from: 0, to: 0, offset: "0" }, Task.Sleep(5.0)]
+}
+
+test "quiet streams are looked at less and less often, until something happens" {
+    let followers = following()
+    for ms in [50.0f64, 100.0, 200.0, 400.0, 800.0, 1000.0, 1000.0] {
+        assert followers.step(.Woke) == [look("{\"a\":2}")]
+        assert followers.step(news([])) == [Task.Sleep(ms)]
+    }
+    assert followers.step(.Written("b")) == []
+    assert followers.step(.Written("a")) == [Task.Sleep(5.0)]
+    assert followers.step(.Written("a")) == []
+    let _ = followers.step(.Woke)
+    // What was written now may have come too late for the query.
+    assert followers.step(.Written("a")) == []
+    assert followers.step(news([])) == [Task.Sleep(5.0)]
+}
+
+test "a stream that was deleted and made again goes on after the old one" {
+    let followers = following()
+    let _ = follow(mut followers, 2, "a")
+    let _ = followers.step(.Woke)
+    assert followers.step(news([row("a", 5000), row("a", 5001)])) == [
+        Task.Deliver { follower: 1, from: 0, to: 2, offset: "5001" },
+        Task.Deliver { follower: 2, from: 0, to: 2, offset: "5001" },
+        Task.Sleep(5.0),
+    ]
+}
+
+test "a stream that lost events is read from its start" {
+    let followers = following()
+    let _ = followers.step(.Woke)
+    assert followers.step(news([row("a", 1)])) == [Task.Sleep(5.0)]
+    assert followers.step(.Woke) == [look("{\"a\":0}")]
+    assert followers.step(news([row("a", 1)])) == [Task.Deliver { follower: 1, from: 0, to: 1, offset: "1" }, Task.Sleep(5.0)]
+}
+
+test "a stream that lost events also reaches those who knew more of it" {
+    let followers = Followers.new()
+    let _ = follow(mut followers, 1, "a")
+    let _ = followers.step(news([row("a", 1), row("a", 2), row("a", 3), row("a", 4)]))
+    let _ = follow(mut followers, 2, "a")
+    let _ = followers.step(.Woke)
+    let rows: Vec<Row> = [row("a", 1), row("a", 2)]
+    assert followers.step(news(rows)) == [Task.Deliver { follower: 2, from: 0, to: 2, offset: "2" }, Task.Sleep(5.0)]
+    assert followers.step(.Woke) == [look("{\"a\":0}")]
+    assert followers.step(news(rows)) == [Task.Deliver { follower: 1, from: 0, to: 2, offset: "2" }, Task.Sleep(5.0)]
+}
+
+test "a process that follows nothing asks nothing" {
+    let followers = following()
+    assert followers.step(.Leave(1)) == []
+    assert followers.step(.Woke) == []
+    assert follow(mut followers, 2, "a") == [look("{\"a\":0}")]
+}
+
+test "followers survive an outage of a minute, and then hear of it" {
+    let followers = following()
+    let _ = follow(mut followers, 2, "b")
+    let _ = followers.step(.Woke)
+    assert followers.step(.Failed { code: .None, message: "cut", now: 60001.0 }) == [Task.Sleep(50.0)]
+    let _ = followers.step(.Woke)
+    assert followers.step(.Failed { code: .None, message: "cut", now: 60002.0 }) == [
+        Task.Fail { follower: 1, message: "Postgres did not answer for a minute: cut" },
+        Task.Fail { follower: 2, message: "Postgres did not answer for a minute: cut" },
+    ]
+    assert follow(mut followers, 3, "a") == [look("{\"a\":0}")]
+    assert followers.step(.Failed { code: .Some("42P01"), message: "", now: 1.0 }) == [Task.GiveUp(3)]
+}

@@ -86,7 +86,7 @@ To run an action from your own code, without a swarm, use [`createParade()`](htt
 
 The example keeps everything in memory, and forgets it when the process ends. Before you go live:
 
-- **Save your swarms.** Use [`ursulaStreams()`](https://parade.method.computer/ursula) instead of `memoryStreams()`, with an [Ursula](https://github.com/tonbo-io/ursula) server that keeps its data on disk and that only your own servers can reach.
+- **Save your swarms.** Use [`postgresStreams()`](https://parade.method.computer/postgres) instead of `memoryStreams()`. If you'd rather not use Postgres, [`ursulaStreams()`](https://parade.method.computer/ursula) works with an [Ursula](https://github.com/tonbo-io/ursula) server.
 - **Save single actions.** With `createParade()`, use [`postgresStore()`](https://parade.method.computer/database).
 - **Pass the key on.** `execute` gets an `idempotencyKey` in its second argument. Give it to your payment or email provider, so that the provider can ignore a repeated call.
 - **Check every `unknown`.** An action gets this status when a crash or an error hides whether it happened. In a swarm, [`recover`](https://parade.method.computer/crashes) can look it up first.
