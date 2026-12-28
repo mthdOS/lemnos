@@ -6,6 +6,8 @@ on:
       - "packages/rs/**"
       - "packages/blood/**"
       - "tooling/scripts/build-rules.mjs"
+      # Its examples are compiled as documentation tests.
+      - "apps/docs/content/rust.mdx"
       - ".github/actions/rules/**"
       - ".github/workflows/rust-package.yml"
   push:

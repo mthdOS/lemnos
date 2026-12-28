@@ -1,0 +1,95 @@
+# Handle the result
+
+Every request that starts ends with one of six statuses. The one that needs your attention is `unknown`.
+
+| Status      | Did it happen?                           | What to do                       |
+| ----------- | ---------------------------------------- | -------------------------------- |
+| `succeeded` | Yes                                      | Use `outcome.result`.            |
+| `denied`    | No, `authorize` stopped it               | Tell the caller.                 |
+| `rejected`  | No, it needed approval and didn't get it | Tell the caller.                 |
+| `cancelled` | Not by this request                      | Send it again with the same key. |
+| `failed`    | This request did nothing                 | Read `outcome.error`.            |
+| `unknown`   | Maybe                                    | Check before anyone tries again. |
+
+```ts
+const outcome = await parade.execute(refundPayment, request);
+
+if (outcome.status === "succeeded") {
+  showReceipt(outcome.result);
+} else if (outcome.status === "unknown") {
+  await askSupport("Check this refund by hand", outcome.evidence);
+} else {
+  showError(outcome.error);
+}
+```
+
+Parade saves the result under the key, and the same request gets it again. To try again after a no or a [`knownFailure()`](#known-failures), send a new key, such as `refund-order-123-2`.
+
+`outcome.evidence` has the name of the action, the user, the key, an ID for the request, and [the input as text](/keys#what-the-input-may-hold).
+
+## Check an unknown
+
+You get `unknown` when `execute` throws. The provider may have done the work and lost the connection before it could answer. A new key would do it a second time, so find out first:
+
+1. **Look it up at the provider.** If you passed the key on, search for it there.
+2. **If it went through,** you're done.
+3. **If there's no trace of it,** a slow request may still be on its way. Wait longer than your provider needs for one, and look again. Then send a new request with a new key.
+
+Sending the same request again doesn't run it. You get the saved `unknown` back.
+
+In a swarm, [`recover`](/crashes) can look the action up or repeat it before you get an `unknown`.
+
+### Stopped waiting
+
+A request that waits for an earlier copy of itself also returns `unknown` if your signal aborts or the time limit ends the wait. `outcome.error` then says `Stopped waiting for an identical request`. Send the same request again later, with the same key, to get the result.
+
+### Unsaved results
+
+If your database fails while Parade saves a result, you get `unknown`, even if the result was `denied`. `outcome.error` is the database's error. Send the same request again first. If the result was saved after all, you get it.
+
+If the process died before it could save a result, a repeat says `The outcome of this action was not saved`. [Save requests](/database#when-a-process-dies) shows how to find these and settle them.
+
+## Known failures
+
+Some errors prove that nothing happened. A card that was declined wasn't charged. Wrap such an error in `knownFailure()` and the status is `failed`:
+
+```ts
+import { capability, knownFailure } from "@mthd/parade";
+import { z } from "zod";
+
+const chargeCard = capability({
+  name: "cards.charge",
+  input: z.object({ cardId: z.string(), amount: z.number().positive() }),
+  authorize: ({ principalId, input }) => ownsCard(principalId, input.cardId),
+  execute: async (input, { idempotencyKey, signal }) => {
+    try {
+      return await payments.charge(input, { idempotencyKey, signal });
+    } catch (error) {
+      if (error instanceof CardDeclined) throw knownFailure(error);
+      throw error; // The card may have been charged.
+    }
+  },
+});
+```
+
+`outcome.error` is the error that you wrapped. In a swarm, and when a repeat gets it from Postgres, only its `name` and `message` are left, so don't check its class.
+
+Only use this for an answer from the provider. A timeout or a `500` doesn't prove anything. If you wrap one, the caller sees `failed`, tries again, and may charge the card twice.
+
+In a swarm, a repeat of an action that may have happened stays `unknown`, even if it throws a `knownFailure()`.
+
+## Reused keys
+
+You also get `failed` if the key belongs to an earlier request with different input. This request did nothing, but the earlier one may have. Look at that one before you choose a new key.
+
+## Thrown errors
+
+`parade.execute()` throws if the request can't start. Nothing runs, and no result is saved:
+
+| `error.name`                  | Cause                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `InvalidInputError`           | The input doesn't fit the schema. `error.issues` lists the problems.               |
+| `UnfingerprintableValueError` | The input holds something that [can't be compared](/keys#what-the-input-may-hold). |
+| `ParadeConfigurationError`    | The user or the key is empty, or your database couldn't be reached.                |
+
+If your schema itself throws, you get that error. If your database fails while a request waits for an earlier one, you get the database's error, and the earlier request may have run.

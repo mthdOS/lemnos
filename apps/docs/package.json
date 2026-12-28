@@ -3,35 +3,48 @@
   "version": "0.0.0",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
+  "workspaces": [
+    "sapling/packages/*",
+    "sapling/compose/packages/*"
+  ],
   "type": "module",
   "scripts": {
-    "build": "astro build",
-    "dev": "astro dev",
-    "preview": "astro preview",
-    "typecheck": "astro check",
-    "lint": "oxlint",
-    "format": "oxfmt --write .",
-    "format:check": "oxfmt --check .",
-    "clean": "rm -rf .astro dist node_modules/.tmp"
+    "setup": "git submodule update --init --recursive . && bun install && bun run symbols",
+    "symbols": "bun run --cwd sapling/compose/packages/symbols build",
+    "dev": "bun --bun astro dev",
+    "build": "bun --bun astro build",
+    "preview": "bun --bun astro preview",
+    "format": "oxfmt .oxfmtrc.json astro.config.ts docs.config.ts checks content logo README.md package.json tsconfig.json",
+    "check": "bun run check:format && bun run check:lint && bun run check:types && bun run check:examples && bun run check:errors",
+    "check:format": "oxfmt --check .oxfmtrc.json astro.config.ts docs.config.ts checks content logo README.md package.json tsconfig.json",
+    "check:lint": "oxlint astro.config.ts docs.config.ts checks logo",
+    "check:types": "bun --bun astro sync && tsc --noEmit",
+    "check:examples": "bun checks/examples.ts",
+    "check:errors": "bun checks/errors.ts"
   },
   "dependencies": {
-    "@astrojs/mdx": "^7.0.3",
-    "astro": "^7.1.3",
-    "figlet": "^1.11.4",
-    "react": "^19.2.6",
-    "react-dom": "^19.2.6",
-    "reicon": "^1.1.103",
-    "reicon-brands": "^1.0.2"
+    "@astrojs/react": "^7.1.11",
+    "@compose/symbols": "workspace:*",
+    "@compose/ui": "workspace:*",
+    "@method/sapling": "workspace:*",
+    "astro": "^7.5.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
   },
   "devDependencies": {
-    "@astrojs/check": "^0.9.9",
-    "@types/mdx": "^2.0.14",
-    "@types/node": "^25.9.1",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "agentation": "^3.0.2",
-    "oxfmt": "0.68.0",
+    "@compose/tsconfig": "workspace:*",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "oxfmt": "^0.68.0",
     "oxlint": "^1.68.0",
-    "typescript": "^6.0.3"
-  }
+    "typescript": "7.1.1-rc",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "bun@1.4.4"
 }

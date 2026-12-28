@@ -1,0 +1,67 @@
+# Write an action
+
+An action is one of your functions, plus the rules for calling it. You define it once. Your own code runs it with `parade.execute()`, and an agent runs it with `task.act()`. In code, it's called a `capability`.
+
+```ts
+import { capability } from "@mthd/parade";
+import { z } from "zod";
+
+export const refundPayment = capability({
+  name: "payments.refund",
+  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
+  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
+  approval: ({ input }) => input.amount > 100,
+  execute: (input, { idempotencyKey, signal }) =>
+    payments.refund(input, { idempotencyKey, signal }),
+});
+```
+
+Keep the `name` once you've used it. Requests are saved under it, so after a rename, a repeat of an old request runs again. In a swarm, a half-done task that has called the action fails.
+
+## Check the input
+
+`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). The other functions get what the schema returns, after its defaults and conversions.
+
+## Say who may do it
+
+`authorize` gets the user's `principalId` and the input. It can be async, so you can look the user up. Only `true` lets the request continue. If your function returns nothing or throws, the result is `denied`. Parade saves that result, even if the cause was a short outage. To try again, use a new key.
+
+## Require approval
+
+`approval` is optional. The request continues without a person only if it returns `false`. If it returns anything else, including a promise, a person has to approve, so don't make this function async. If it throws, the result is `rejected` and nobody is asked. [Ask a person first](/ask-a-person) covers how to reach them.
+
+## Do the work
+
+`execute` gets the input and three values:
+
+| Value            | Use it to                                                                 |
+| ---------------- | ------------------------------------------------------------------------- |
+| `idempotencyKey` | Tell your payment or email provider that a repeated call is the same one. |
+| `signal`         | Stop a request to another service when the caller gives up.               |
+| `principalId`    | Act for the right user.                                                   |
+
+Pass the key on wherever a provider accepts one. If the connection drops, Parade can't tell whether the call arrived. The provider can, and the key lets it ignore a repeat.
+
+Whatever `execute` returns counts as `succeeded`, so check for error answers. `fetch`, for example, doesn't throw on a `500`.
+
+If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#known-failures).
+
+## Call it
+
+In your own code, create one `parade` when your app starts and use it for every action:
+
+```ts
+import { createParade } from "@mthd/parade";
+
+const parade = createParade({ store, approve: askManager });
+
+const outcome = await parade.execute(refundPayment, {
+  principalId: user.id,
+  idempotencyKey: "refund-order-123",
+  input: { paymentId: "pay_1", amount: 50 },
+});
+```
+
+`askManager` is your function that [asks a person](/ask-a-person), and `store` [remembers requests](/database).
+
+An agent calls the action with [`task.act()`](/write-an-agent#run-an-action), which fills in the user and the key.

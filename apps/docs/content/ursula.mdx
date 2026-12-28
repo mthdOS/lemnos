@@ -1,0 +1,109 @@
+# Set up Ursula
+
+In production, a swarm keeps its state on [Ursula](https://github.com/tonbo-io/ursula), an open-source server for lists of events. Every worker reads and writes the state of your runs there.
+
+While you develop, use `memoryStreams()` instead. It works in one process, and forgets everything when that ends.
+
+## Start a server
+
+Save this as `ursula.toml`:
+
+```toml
+[server]
+listen = "0.0.0.0:4437"
+cluster_id = "support"
+
+[runtime]
+core_count = 1
+
+[raft]
+node_id = 1
+group_count = 8
+
+[raft.wal]
+path = "/var/lib/ursula"
+
+[[raft.peers]]
+node_id = 1
+url = "http://127.0.0.1:4437"
+```
+
+<Note>
+  Don't leave out `path`. Without it, your runs are gone after a restart, and starting
+  them again repeats their actions.
+</Note>
+
+Then start it, with a volume for the data:
+
+```bash
+docker run -d --name ursula --restart unless-stopped -p 127.0.0.1:4437:4437 \
+-v "$PWD/ursula.toml:/etc/ursula/ursula.toml:ro" \
+  -v ursula-data:/var/lib/ursula \
+  ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1
+```
+
+Parade is tested with version 0.13.0 and a configuration like this one. Choose `core_count` and `group_count` before the first start, because Ursula refuses to start on its old data if you change them.
+
+Only programs on the same machine can reach this server. For workers on other machines, publish the port on the address of your private network, such as `-p 10.0.0.5:4437:4437`. To keep running when one machine fails, [set up three or five Ursula servers](https://ursula.tonbo.io/docs/deploy-cluster).
+
+## Connect to it
+
+```ts
+import { createSwarm, ursulaStreams } from "@mthd/parade";
+
+const swarm = createSwarm({
+  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "support" }),
+  agents: [lead, clerk],
+});
+```
+
+A bucket holds the runs of one swarm, and Parade creates it. Its name has 4 to 64 lowercase letters, digits, `-` or `_`, and can't start with `__`. Use one bucket for each environment, so that a test can't touch real runs.
+
+## Keep it private
+
+Ursula has no login. Whoever can reach it can read every input and result, start runs and approve actions. Put it on a private network, or behind a proxy that checks a login. Parade sends your `headers` with each request:
+
+```ts
+const streams = ursulaStreams({
+  url: "https://ursula.internal.example.com",
+  bucket: "support",
+  headers: { authorization: `Bearer ${process.env.URSULA_TOKEN}` },
+});
+```
+
+## When Ursula is down
+
+Parade repeats each request to Ursula for up to a minute, so a quick restart goes unnoticed. After that, workers tell `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Ursula did not answer for a minute`, and you can call them again.
+
+An action that is running when the server goes away runs to its end. If its result can't be saved within a minute, [`recover`](/crashes) decides, as after a crash. A step whose result can't be saved is done again, and costs the same again.
+
+## Storage limits
+
+Parade never deletes anything on the server. The configuration above has room for 64 MB in each of its 8 groups. When a group is full, writes to it fail with `Ursula did not answer for a minute`, and the runs in it wait until you delete something.
+
+Ursula calls each list of events a stream. Parade uses these:
+
+| Stream                                       | What's in it                            |
+| -------------------------------------------- | --------------------------------------- |
+| `runs`                                       | The list of runs                        |
+| `run-` and the run's ID                      | Its tasks, its budget and its approvals |
+| `task-`, the run's ID, `-` and the task's ID | The saved steps and actions of one task |
+| `worker-` and an ID                          | The signs that one worker is alive      |
+
+Ursula allows 122 characters for the bucket, a `/` and the stream's name together. A long `runId` or several levels of delegation can make a name too long. Parade then keeps the start of the name, and ends it with `.` and the first 32 hex digits of the full name's SHA-256 hash.
+
+To delete a run that has ended, look up its tasks first, because Ursula can't list streams. Each line in the run's stream with the type `claim` names a `task`. Delete the streams of those tasks, and the run's own stream last:
+
+```bash
+curl http://127.0.0.1:4437/support/run-tickets-2027-01-04
+curl -X DELETE http://127.0.0.1:4437/support/task-tickets-2027-01-04-0
+curl -X DELETE http://127.0.0.1:4437/support/run-tickets-2027-01-04
+```
+
+Keep the `runs` stream. Once all the other streams of a run are deleted, you can use its `runId` again. If you leave a task's stream behind, the new run takes its old results from there. The new run also has the same keys as the old one, so a provider that still remembers a key won't do that action again.
+
+Ursula can also move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).
+
+## Large runs
+
+Each worker reads every open run in full, so split a very large job into several runs.

@@ -1,11 +1,15 @@
 {
-  "extends": "astro/tsconfigs/strict",
-  "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist"],
+  "extends": "@compose/tsconfig/web.json",
   "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["src/*"]
-    }
-  }
+    "types": ["astro/client", "node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    ".astro/types.d.ts",
+    "*.ts",
+    "demos",
+    "logo",
+    "checks/errors.ts",
+    "checks/examples.ts"
+  ]
 }

@@ -1,46 +1,41 @@
-# @parade/docs
+# Parade docs
 
-Public documentation for Parade, built with [Astro](https://astro.build).
+The documentation of Parade, for [parade.method.computer](https://parade.method.computer). It is built with [Sapling](https://sapling.method.computer), a docs framework that lives in the submodule `sapling`.
 
-## Local development
+## Run it
 
-```bash
-# from repo root
-bun --filter @parade/docs dev
-
-# or from this directory
-bun dev
-```
-
-Open [http://localhost:3000](http://localhost:3000).
-
-## Structure
-
-| Path                         | Purpose                                |
-| ---------------------------- | -------------------------------------- |
-| `src/pages/index.astro`      | Landing page                           |
-| `src/pages/docs/`            | Static documentation routes            |
-| `content/`                   | MDX pages                              |
-| `src/components/content/`    | MDX components and page behavior       |
-| `src/components/navigation/` | Desktop, mobile, and page navigation   |
-| `src/components/site/`       | Brand, footer, and landing demo        |
-| `src/content.config.ts`      | Astro content collection schema        |
-| `src/data/navigation.ts`     | Documentation information architecture |
-| `src/styles/global.css`      | Agentation-derived visual system       |
-
-## Content contracts
-
-Documentation lives in `content/`. The collection schema in
-`src/content.config.ts` controls frontmatter and page metadata.
-
-Label beta and experimental features. Do not claim a feature is released because
-it works locally.
-
-## Checks
+You need Bun 1.4.4 and Node.js 24 or later. In this folder:
 
 ```bash
-bun run build      # production build
-bun run typecheck  # Astro diagnostics
-bun run lint       # oxlint
-bun run format:check
+bun run setup
+bun run dev
 ```
+
+The site is at `localhost:4500` and shows your changes as you save them. `localhost:4500/stageshow` shows it in a browser window and on a phone.
+
+## Write a page
+
+Each page is one file in `content/`. It starts with a title and one sentence that says what the page is for. Sapling uses that sentence in search and in link previews. Add the file's name to `docs.config.ts` to give it a place in the menu.
+
+Write for someone who has never seen Parade. Say "you", start with the common case, and use one name for each thing. Sapling's [style guide](https://sapling.method.computer/style) has more.
+
+## The logo
+
+The three arches are agents, one behind the other. The circle in the front arch is the action. The arches behind it can take over when the front one stops. The logo has one colour, `#141414` on light backgrounds and `#f7f7f7` on dark ones.
+
+## Check it
+
+```bash
+bun run check
+bun run build
+```
+
+`check:examples` compiles every TypeScript example against the source of `packages/ts`. It also compares the types in the API pages with the exported ones, and fails if a page documents something that has changed. Names that an example leaves to the reader, such as `payments`, are declared in `checks/globals.ts`.
+
+`check:errors` makes sure that every message on the Errors page is still in the source.
+
+The build stops at a link to a page or heading that does not exist. The examples in `content/rust.mdx` are compiled by `cargo test` in `packages/rs`.
+
+## Put it online
+
+A push to `main` runs `.github/workflows/docs-site.yml`, which deploys the site when the repository has a `CLOUDFLARE_API_TOKEN` secret. `wrangler.jsonc` has the address. `public/_redirects` leads addresses that others link to, such as `/docs`, to the right page.

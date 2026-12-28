@@ -1,0 +1,11 @@
+# Addresses that search results and other sites link to.
+/introduction / 301
+/docs / 301
+/docs/getting-started /quickstart 301
+/docs/concepts/capability /write-an-action 301
+/docs/concepts/outcomes /results 301
+/docs/concepts/idempotency /keys 301
+/docs/concepts/stores /database 301
+/docs/concepts/cancellation /cancel 301
+/docs/reference/api /actions-api 301
+/docs/troubleshooting /errors 301

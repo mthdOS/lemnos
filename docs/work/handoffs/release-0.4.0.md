@@ -7,7 +7,7 @@ Goal: The first version of `@mthd/parade` on npm.
 
 The first release of Parade, a TypeScript framework for running agent swarms.
 
-- **Swarms.** `agent()` and `createSwarm()` run agents on one server or many. The result of every step is saved. If a server crashes, another one continues from the last saved step. A budget limits each run.
+- **Swarms.** You write each agent with `agent()`. `createSwarm()` runs them on your own compute and saves the result of every step. If a server crashes, another continues from the saved state. A budget limits each run.
 - **Actions.** `capability()` and `createParade()` run your functions with your rules: who may call them, and when a person has to approve. An action runs at most once for each idempotency key. When nobody can tell whether it happened, the outcome is `unknown`.
 - **Approvals that can wait.** In a swarm, an action can wait days for a person without occupying a worker.
 - **Storage.** `postgresStore()` for single actions, `ursulaStreams()` for swarms, and versions in memory for development.

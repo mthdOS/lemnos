@@ -1,0 +1,150 @@
+# Rust
+
+There is a Rust version of Parade that follows the same rules. It isn't on crates.io yet, and it can't save single actions in a database, so use it for swarms.
+
+Clone [Parade's repository](https://github.com/mthdOS/parade/tree/main/packages/rs), [compile its rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md), and add the crate by its path. It needs Rust 1.94 or newer and Tokio:
+
+```toml
+[dependencies]
+parade = { path = "../parade/packages/rs" }
+```
+
+## Run a swarm
+
+```rust no_run
+use parade::{Agent, RunRequest, Swarm, Task, Ursula, WorkerOptions};
+
+#[tokio::main]
+async fn main() -> Result<(), parade::Error> {
+    let reviewer = Agent::new("reviewer", |file: String, task: Task| async move {
+        // Ask your model here.
+        let review: String = task
+            .step("review", || async { Ok(format!("{file} is fine")) })
+            .await?;
+        Ok(review)
+    });
+
+    let helper = reviewer.clone();
+    let lead = Agent::new("lead", move |files: Vec<String>, task: Task| {
+        let helper = helper.clone();
+        async move {
+            let reviews = task.delegate(&helper, files).await?;
+            Ok(reviews.into_iter().filter(|review| review.is_ok()).count())
+        }
+    });
+
+    let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "reviews")?)
+        .agent(&lead)
+        .agent(&reviewer)
+        .build()?;
+    let worker = swarm.work(WorkerOptions::default())?;
+
+    let request = RunRequest {
+        run_id: "review-1".into(),
+        input: vec!["cart.rs".into(), "login.rs".into()],
+        principal_id: "support_bot".into(),
+        budget: 20.0,
+    };
+    let outcome = swarm.start(&lead, request).await?.outcome().await?;
+    worker.stop().await;
+
+    println!("{} files are fine", outcome.result?);
+    Ok(())
+}
+```
+
+While you develop, use `Streams::memory()` in place of `Ursula::new()`. An agent has to [take the same steps every time](/write-an-agent#repeatable-steps), as in TypeScript.
+
+## Write an action
+
+```rust no_run
+use parade::{ActionError, Capability, ConfigurationError, Context, Request};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Refund {
+    payment_id: String,
+    amount: u32,
+}
+
+enum Answer {
+    Refunded(String),
+    AlreadyRefunded,
+}
+
+async fn call_provider(refund: &Refund, key: &str) -> Result<Answer, std::io::Error> {
+    // Call your payment provider here.
+    Ok(match refund.amount {
+        0 => Answer::AlreadyRefunded,
+        _ => Answer::Refunded(format!("{}-{key}", refund.payment_id)),
+    })
+}
+
+fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
+    Capability::builder("payments.refund")
+        .authorize(|request: Request<Refund>| async move {
+            request.principal_id.starts_with("support_")
+        })
+        .approval(|request: &Request<Refund>| request.input.amount > 100)
+        .execute(|refund: Refund, context: Context| async move {
+            // After `?`, the refund may have gone through. A swarm repeats it, and
+            // gives `Status::Unknown` if that doesn't help.
+            match call_provider(&refund, &context.idempotency_key).await? {
+                Answer::Refunded(id) => Ok(id),
+                // The first try gives `Status::Failed`. A repeat stays `Status::Unknown`.
+                Answer::AlreadyRefunded => Err(ActionError::known("Already refunded.")),
+            }
+        })
+        .recover_by_repeating()
+        .build()
+}
+```
+
+Agents run it with `task.act()`. `.recover_by_repeating()` is `recover: "repeat"` in TypeScript, and `.recover(…)` takes a function that looks the action up. [Recover from crashes](/crashes) says which one to use.
+
+`Parade::builder().build()?` runs actions without a swarm, and forgets them when the process ends.
+
+## Ask a person
+
+Return `Decision::PendingFor` from `approve`, and call `swarm.decide()` when the person has answered. [Ask a person first](/ask-a-person#ask-from-a-swarm) has the rules.
+
+```rust no_run
+use std::time::Duration;
+
+use parade::{Agent, Approved, ConfigurationError, Decision, Streams, Swarm};
+
+fn build(clerk: &Agent<String, bool>, streams: Streams) -> Result<Swarm, ConfigurationError> {
+    Swarm::builder(streams)
+        .agent(clerk)
+        .approve(|request| async move {
+            println!("Allow {}? {:?}", request.capability, request.approval_id);
+            Ok(Decision::PendingFor(Duration::from_secs(3 * 24 * 60 * 60)))
+        })
+        .build()
+}
+
+/// Call this when the person has answered. It returns the answer that counts.
+async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Error> {
+    swarm.decide(approval_id, Approved::Yes).await
+}
+```
+
+## Differences from TypeScript
+
+| TypeScript                        | Rust                                                                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `input` is a schema               | The type of the input is the schema.                                                                                     |
+| `knownFailure(error)`             | `ActionError::known(error)`. A panic gives `Status::Unknown`.                                                            |
+| `context.signal`                  | There is none. An action that has started runs to its end.                                                               |
+| `task.signal`                     | There is none. The agent stops at its next `await`.                                                                      |
+| `createParade({ store })`         | There is no way to use your own store.                                                                                   |
+| `createParade({ timeoutMs })`     | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
+| `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                  |
+| `Streams` can be your own         | Only `Streams::memory()` and `Ursula` work.                                                                              |
+| `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                |
+
+## Use both in one swarm
+
+Rust and TypeScript workers can share a bucket. The names of agents and actions have to match, and so does the JSON. A field called `payment_id` in Rust is only `paymentId` in TypeScript if you add `#[serde(rename_all = "camelCase")]`.
+
+If both have the same agent, either one can continue a task that the other began. Both then have to take the same steps, with the same names, in the same order. If you can't promise that, give the two agents different names.
