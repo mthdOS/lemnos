@@ -1,4 +1,7 @@
-# Parade
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mthdOS/parade/main/apps/docs/header-dark.svg">
+  <img src="https://raw.githubusercontent.com/mthdOS/parade/main/apps/docs/header-light.svg" alt="Parade. Four servers around one shared store of saved steps. One server has crashed and its connection is broken. Another continues its task from the steps in the store.">
+</picture>
 
 **A TypeScript framework for running agent swarms.**
 
