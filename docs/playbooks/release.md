@@ -132,6 +132,8 @@ Also verify: a duplicate replay returns the recorded outcome,
    the repository sets `tag.gpgsign true` so plain `git tag` also signs.
 2. Create the GitHub Release for the tag, with `v<version>` as its title. End the
    notes with the sha256 of the published tarball.
+3. Check the footer of https://parade.method.computer. The new release starts a
+   run of `docs-site.yml`, which deploys the site again with the new version.
 
 ## ROLLBACK / REJECTION
 
