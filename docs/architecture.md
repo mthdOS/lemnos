@@ -105,7 +105,7 @@ What happens when something goes wrong:
 | The budget is spent | The task that needed more settles as failed, and the run winds down. |
 | A run holds lines from a later version of Parade | Workers that cannot read them hand its tasks back, report it to `onError`, and work on other runs. |
 | The stream server is unreachable | Workers keep trying and carry on when it returns. |
-| Another server of an Ursula cluster takes over a stream | Ursula does not end the old connection. A worker that writes to the run notices within about 2 seconds. An idle one can take up to 30 seconds to see new work in that run. |
+| Another server of an Ursula cluster takes over a stream | Ursula does not end the old connection. A process that writes to the run notices within about 2 seconds. Any other can take up to 30 seconds to see something new there, such as a task, an answer to an approval, or the result in `run.outcome()`. |
 | An action waits for a person | The task waits without a worker. The answer, or its expiry, makes it ready again. |
 | A worker is stopped with `stop()` | It hands its tasks back at their next step. |
 
