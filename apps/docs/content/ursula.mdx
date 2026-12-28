@@ -90,6 +90,8 @@ Ursula calls each list of events a stream. Parade uses these:
 | `task-`, the run's ID, `-` and the task's ID | The saved steps and actions of one task |
 | `worker-` and an ID                          | The signs that one worker is alive      |
 
+Ursula allows 122 characters for the bucket, a `/` and the stream's name together. A long `runId` or several levels of delegation can make a name too long. Parade then keeps the start of the name, and ends it with `.` and the first 32 hex digits of the full name's SHA-256 hash.
+
 To delete a run that has ended, look up its tasks first, because Ursula can't list streams. Each line in the run's stream with the type `claim` names a `task`. Delete the streams of those tasks, and the run's own stream last:
 
 ```bash
@@ -98,11 +100,10 @@ curl -X DELETE http://127.0.0.1:4437/support/task-tickets-2027-01-04-0
 curl -X DELETE http://127.0.0.1:4437/support/run-tickets-2027-01-04
 ```
 
-Keep the `runs` stream, and never use the `runId` of a deleted run again. Workers that are already running would do the whole run a second time, and workers that start later would ignore it.
+Keep the `runs` stream. Once all the other streams of a run are deleted, you can use its `runId` again. If you leave a task's stream behind, the new run takes its old results from there. The new run also has the same keys as the old one, so a provider that still remembers a key won't do that action again.
 
 Ursula can also move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).
 
-## Other limits
+## Large runs
 
-- **Large runs.** Each worker reads every open run in full, so split a very large job into several runs.
-- **Long names.** Ursula allows 122 characters for the bucket and the stream together. A task's ID gets longer each time an agent delegates, so keep the `runId` short if your agents delegate several levels deep.
+Each worker reads every open run in full, so split a very large job into several runs.

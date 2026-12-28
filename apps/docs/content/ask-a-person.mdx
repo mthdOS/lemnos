@@ -57,4 +57,4 @@ Pass `approve` in every process that runs workers. A worker without it rejects t
 - **A yes only covers the input that the person saw.** If a deploy changes what your schema returns, the action is `rejected`. The same happens if your schema fills in the current time or a random ID.
 - **The person may be asked twice.** If a server dies just after it sent the question, Parade calls `approve` again with the same `approvalId`. Use that ID to update your first message instead of sending a second one.
 
-`approve` can also answer a swarm at once with `{ approved: true }`, within [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes). That yes isn't saved, so Parade [can't repeat the action after a crash](/crashes#actions-that-need-approval).
+`approve` can also answer a swarm at once with `{ approved: true }`, within [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes). Parade saves that yes too, so it can [repeat the action after a crash](/crashes#actions-that-need-approval) without asking again.

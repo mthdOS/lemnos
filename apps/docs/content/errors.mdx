@@ -24,7 +24,7 @@ Pass `approve` to `createParade()`, and to `createSwarm()` if an agent runs the 
 
 `approve` said no. In a swarm, this can also mean that nobody answered in time, or that the input is no longer the one that the person saw.
 
-If the status is `unknown`, the action may have run before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#actions-that-need-approval), because the yes wasn't saved or the input has changed.
+If the status is `unknown`, the action may have run before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#actions-that-need-approval), because the yes was for other input, or because the action didn't need approval the first time.
 
 ### `approve() returned an invalid decision; expected { approved: boolean }.`
 
@@ -79,6 +79,10 @@ If that returns `unknown` after a wait, the request may have been saved although
 ### `… requires input to be a Standard Schema (missing "~standard" property).`
 
 Pass a schema from Zod 3.24 or newer, Valibot 1 or newer, or ArkType 2 or newer.
+
+### `ursulaStreams() bucket must be 4 to 64 lowercase letters, digits, - or _.`
+
+[Choose another name](/ursula#connect-to-it) for the bucket. Capital letters, dots and spaces aren't allowed.
 
 ### `createSwarm() agents must have different names.`
 

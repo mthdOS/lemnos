@@ -50,9 +50,9 @@ const sendInvoice = capability({
 
 ## Actions that need approval
 
-A yes that came through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm) is saved, so `"repeat"` can use it after a crash.
+With `"repeat"`, Parade uses the yes that the action already got, and doesn't ask again. It makes no difference whether `approve` said yes at once or the answer came through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
 
-A yes that `approve` returned at once isn't saved. Parade doesn't repeat the action then, and the result is `unknown`. So if an action needs approval and has `recover: "repeat"`, return `pending` from `approve`.
+The yes only covers the input that was approved. If your schema returns something else after the crash, for example because you deployed a change, Parade doesn't repeat the action and the result is `unknown`.
 
 ## Find the actions to check
 

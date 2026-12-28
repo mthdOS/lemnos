@@ -29,7 +29,7 @@ Give Parade a documentation site on Sapling that covers actions, swarms and Rust
 
 In `apps/docs`, with Sapling `9c2a982`:
 
-- `bun run check`: passes, with 57 examples and 31 error messages.
+- `bun run check`: passes, with 57 examples and 32 error messages.
 - `bun run build`: passes. It stops on links that lead nowhere.
 - Home, How it works, Save requests, Errors and the 404 page were looked at in a browser. No page scrolls sideways at 375 pixels.
 
@@ -45,9 +45,6 @@ In the repository root:
 - Sapling and Compose have no license file, and this repository is public.
 - In Safari's dark mode, the tab icon is dark on a dark tab. Safari ignores `prefers-color-scheme` inside an SVG icon, and `/favicon-32x32.png` is dark too. Sapling makes the icon links, so the fix belongs there. Update the submodule when Sapling has it, and list this in the pull request until then.
 - `AGENTS.md` doesn't match the code in three places. `streams/ursula.ts` imports `rules.ts`. `execution/` imports `rules.ts` and `store/fingerprint.ts`. `tooling/checks`, `packages/py` and `packages/go` are empty.
-- If someone deletes the streams of a run that has ended and starts the same `runId` again, workers that start later ignore it. The page Set up Ursula warns about it.
-- `ursulaStreams()` accepts capital letters in `bucket`, and Ursula refuses them.
-- When the names of the bucket and a task's stream are longer than 122 characters together, workers try forever and the run never ends.
 
 ## Next
 

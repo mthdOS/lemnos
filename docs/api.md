@@ -420,7 +420,7 @@ A worker can die after it called a payment provider and before it recorded the a
 
 A repeat that does not succeed is reported as `unknown`, even with `knownFailure()`, because the first try may have gone through. Likewise, `undefined` leads to `unknown`, not to another attempt, because a slow request can still arrive after the service said no. Parade asks or repeats up to five times over about six seconds. `parade.execute()` does not use `recover`.
 
-An action that `approve` approved at once is not repeated, because only an answer given through `swarm.decide()` is saved. Its outcome stays `unknown`. Asking with a function works in both cases.
+A repeat uses the yes that the action already got, and does not ask again. It makes no difference whether `approve` said yes at once or the answer came through `swarm.decide()`. The yes counts only for the input that was approved. If the schema now returns another input, the outcome stays `unknown`.
 
 ### Runs and workers
 
@@ -541,9 +541,13 @@ export function ursulaStreams(options: {
 }): Streams;
 ```
 
-A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. `bucket` has 4 to 64 letters, digits, `-` or `_`. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
+A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. `bucket` has 4 to 64 lowercase letters, digits, `-` or `_`. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
 
 **Ursula's default configuration keeps everything in memory.** A server that restarts then comes back empty, and actions can happen twice. Set `path` under `[raft.wal]` to a folder on a disk that lasts, on every server.
+
+Ursula allows 122 bytes for `bucket/stream`. Parade cuts a longer stream name and ends it with `.` and 32 hex digits of a hash, so the name on the server can differ from `task-<runId>-<taskId>`.
+
+Parade never deletes a stream. Once an operator has deleted all streams of a run, its `runId` can be used again. The new run has the same idempotency keys.
 
 Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
 

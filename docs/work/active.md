@@ -23,4 +23,3 @@ Nobody works on these.
 - The Postgres store is not tested behind a connection pooler such as PgBouncer.
 - Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
 - Swarms are not tested with workers on separate machines, or under power loss.
-- An action that `approve` approved at once is never repeated after a crash, even with `recover: "repeat"`, because that yes is not saved. No test covers it.
