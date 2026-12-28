@@ -96,7 +96,7 @@ The `runId` belongs to a run with another agent, input, user or budget. Choose a
 
 ### `There is no run "…".`
 
-`swarm.decide()` got an `approvalId` from another swarm. Check that both processes use the same server and bucket. `memoryStreams()` can't be shared between processes.
+`swarm.decide()` got an `approvalId` from another swarm. Check that both processes use the same database, or the same Ursula server and bucket. `memoryStreams()` can't be shared between processes.
 
 ### `decide() needs the approvalId that approve() was given.`
 
@@ -140,7 +140,15 @@ The step returned a value that JSON can't hold, such as a `bigint` or an object 
 
 ## Worker errors
 
-These go to `onError`. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw the ones about Ursula too.
+These go to `onError`. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw the ones about Postgres and Ursula too.
+
+### `Postgres did not answer for a minute: …`
+
+The end of the message has the last problem. Workers keep trying, and continue when the database is back.
+
+### `Postgres did not answer within … seconds.`
+
+A query took too long, or no connection in your pool was free. In a swarm, you see this at the end of the error above. Check the load of your database, and how many connections your pool may open.
 
 ### `Ursula did not answer for a minute: …`
 

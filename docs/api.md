@@ -537,6 +537,7 @@ export type StreamBatch = {
 };
 
 export function memoryStreams(): Streams;
+export function postgresStreams(options: PostgresOptions): Streams;
 export function ursulaStreams(options: {
   readonly url: string;
   readonly bucket: string;
@@ -544,11 +545,29 @@ export function ursulaStreams(options: {
 }): Streams;
 ```
 
-A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. `bucket` has 4 to 64 lowercase letters, digits, `-` or `_`. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
+A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. `postgresStreams()` holds it in Postgres. `bucket` has 4 to 64 lowercase letters, digits, `-` or `_`. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
 
 **Ursula's default configuration keeps everything in memory.** A server that restarts then comes back empty, and actions can happen twice. Set `path` under `[raft.wal]` to a folder on a disk that lasts, on every server.
 
 Ursula allows 122 bytes for `bucket/stream`. Parade cuts a longer stream name and ends it with `.` and 32 hex digits of a hash, so the name on the server can differ from `task-<runId>-<taskId>`.
+
+`postgresStreams()` needs two tables, which every process of the swarm shares:
+
+```sql
+create table parade_streams (
+  name text primary key,
+  length bigint not null
+) with (fillfactor = 50);
+
+create table parade_events (
+  stream text not null,
+  position bigint not null,
+  events text not null,
+  primary key (stream, position)
+);
+```
+
+It takes the same `pool` as `postgresStore()`, and it needs the primary server, because workers have to see every write that has finished. Each append locks the stream's row in `parade_streams` until it is saved, which puts the writes in one order. It is one row in `parade_events`. One query per process looks for what is new in all the runs that the process follows: about 5 ms after something new, then less and less often, and once a second when all is quiet. So another process can take up to a second to see a line. Queries that fail are repeated for a minute, except after an error that another try cannot solve, such as a missing table. The tables have no separation between swarms, so give each swarm a schema of its own with `search_path`.
 
 Parade never deletes a stream. Once an operator has deleted all streams of a run, its `runId` can be used again. The new run has the same idempotency keys.
 
@@ -567,6 +586,7 @@ export {
   knownFailure,
   memoryStore,
   memoryStreams,
+  postgresStreams,
   postgresStore,
   ursulaStreams,
 };
@@ -651,6 +671,6 @@ let outcome = run.outcome().await?;
 - `Store` cannot be implemented by the application. `Store::memory()` and `Store::postgres(pool)` are the two that exist.
 - Only the message of an error is kept, not its name.
 - There is no `timeoutMs`. Use `tokio::time::timeout` inside `execute`.
-- `Streams` cannot be implemented by the application. `Streams::memory()` and `Ursula` are the two that exist.
+- `Streams` cannot be implemented by the application. `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` are the ones that exist.
 - `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

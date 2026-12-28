@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { capability, createParade, knownFailure, postgresStore } from "../../src/index.ts";
 import type { StandardSchemaV1 } from "../../src/schema.ts";
-import { createDatabase, postgresUrl } from "./database.ts";
+import { createDatabase, postgresUrl } from "../database.ts";
 
 type Input = { readonly n: number; readonly text: string; readonly fails: boolean };
 const anything: StandardSchemaV1<Input> = {

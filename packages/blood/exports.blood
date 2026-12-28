@@ -12,15 +12,18 @@ enum Rules {
     /// Answers an [[parade.run.Asked]] with an [[parade.run.Approval]].
     Approval
     Ursula(parade.ursula.Exchange)
-    Postgres(parade.postgres.Exchange)
+    Store(parade.store.Exchange)
+    Stream(parade.streams.Exchange)
+    Followers(parade.streams.Followers)
 }
 
 struct Machine { rules: Rules, reply: str }
 
 /// `kind` is 0 for one action, 1 for the claims of an in-memory store, 2 for the spelling of one
 /// input, 3 for a worker of a swarm, 4 for how a run ends, 5 for how a person answered, 6 for one
-/// exchange with an Ursula server and 7 for one with a Postgres table. Returns 0 when there is no
-/// room: a host then loads a second copy of the rules.
+/// exchange with an Ursula server, 7 for one request of a single action in Postgres, 8 for one read
+/// or write of a stream in Postgres and 9 for everyone who follows streams there. Returns 0 when
+/// there is no room: a host then loads a second copy of the rules.
 @export("parade_new")
 pub fn new(kind: u32) -> u64 {
     let rules: Rules = match kind {
@@ -31,7 +34,9 @@ pub fn new(kind: u32) -> u64 {
         4 => .Run(parade.run.Run.new())
         5 => .Approval
         6 => .Ursula(parade.ursula.Exchange.new())
-        7 => .Postgres(parade.postgres.Exchange.new())
+        7 => .Store(parade.store.Exchange.new())
+        8 => .Stream(parade.streams.Exchange.new())
+        9 => .Followers(parade.streams.Followers.new())
         _ => return 0
     }
     match std.hot.try_box_new(Machine { rules: move rules, reply: "" }) {
@@ -66,9 +71,17 @@ pub fn step(handle: u64, event: [u8]) -> u64 {
             let reply = answer(event) { e: parade.ursula.Event => exchange.step(e) }
             (Rules.Ursula(move exchange), reply)
         }
-        .Postgres(exchange) => {
-            let reply = answer(event) { e: parade.postgres.Event => exchange.step(e) }
-            (Rules.Postgres(move exchange), reply)
+        .Store(exchange) => {
+            let reply = answer(event) { e: parade.store.Event => exchange.step(e) }
+            (Rules.Store(move exchange), reply)
+        }
+        .Stream(exchange) => {
+            let reply = answer(event) { e: parade.streams.Event => exchange.step(e) }
+            (Rules.Stream(move exchange), reply)
+        }
+        .Followers(followers) => {
+            let reply = answer(event) { e: parade.streams.Change => followers.step(e) }
+            (Rules.Followers(move followers), reply)
         }
         .Approval => (Rules.Approval, answer(event) { asked: parade.run.Asked => parade.run.approval(asked) })
         .Input => (Rules.Input, answer(event) { text: str => parade.input.sorted(text) })

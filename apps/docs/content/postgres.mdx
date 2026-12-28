@@ -1,0 +1,91 @@
+# Keep swarms in Postgres
+
+In production, a swarm keeps its state in Postgres or on an [Ursula server](/ursula). If your app already has a Postgres database, start with that, because there is nothing else to run. You can move to Ursula later, but not in the middle of a run.
+
+## Create the tables
+
+Create these once, with your other migrations:
+
+```sql
+create table parade_streams (
+  name text primary key,
+  length bigint not null
+) with (fillfactor = 50);
+
+create table parade_events (
+  stream text not null,
+  position bigint not null,
+  events text not null,
+  primary key (stream, position)
+);
+```
+
+## Connect your swarm
+
+Pass a connection pool, such as the one from [`pg`](https://node-postgres.com):
+
+```ts
+import { createSwarm, postgresStreams } from "@mthd/parade";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+pool.on("error", console.error); // Without this, a dropped connection ends the process.
+
+const swarm = createSwarm({
+  streams: postgresStreams({ pool }),
+  agents: [lead, clerk],
+});
+```
+
+Parade doesn't install `pg`, so add it to your app. The same pool also works for [`postgresStore()`](/database).
+
+Connect the pool to your primary server, because a replica can be behind. Don't pass a client that is inside a transaction.
+
+The tables hold one swarm. For a second one, such as a test environment, use another database, or another schema that you choose with `search_path`.
+
+## Restrict access
+
+Inputs, results and approvals are plain text in these tables. Whoever can write to them can start runs and approve actions, so give access only to your workers and your app.
+
+## How quickly workers see changes
+
+Each process asks the database what is new in all of its runs, with one query. It asks again within milliseconds while something happens, and once a second when all is quiet. So a worker can take up to a second to notice a new run, a free task or an answer to an approval.
+
+## Outages
+
+Parade repeats a failed query for up to a minute, so a quick restart goes unnoticed. After that, workers tell `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Postgres did not answer for a minute`, and you can call them again. They throw at once if trying again can't help, for example because a table is missing.
+
+An action that is running when the database goes away runs to its end. If its result can't be saved within a minute, [`recover`](/crashes) decides, as after a crash. A step whose result can't be saved is done again, and costs the same again.
+
+If your database fails over to a replica, the replica can miss the last writes. Actions in those can then run again. To prevent this, use synchronous replication. `synchronous_commit = off` has the same risk when the database server crashes.
+
+## Delete old runs
+
+Parade never deletes a row. This deletes one run that has ended, here `tickets-2027-01-04`:
+
+```sql
+with lines as (
+  select json_array_elements(replace(events, '\u0000', '\u0020')::json) as line
+  from parade_events
+  where stream = 'run-tickets-2027-01-04'
+),
+names as (
+  select 'run-tickets-2027-01-04' as name
+  union
+  select 'task-tickets-2027-01-04-' || (line ->> 'task')
+  from lines
+  where line ->> 'type' = 'claim'
+),
+events as (
+  delete from parade_events where stream in (select name from names)
+)
+delete from parade_streams where name in (select name from names);
+```
+
+After that, you can use its `runId` again. The actions of the new run have the same keys as before, so a provider that still remembers a key won't do that action again.
+
+Keep the stream called `runs`, which lists all runs. The streams that start with `worker-` hold the signs that a worker is alive. You can delete them once that worker has stopped.
+
+## Large runs
+
+Each worker reads every open run in full, so split a very large job into several runs.

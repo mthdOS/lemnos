@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { memoryStore } from "../../src/store/memory.ts";
 import { postgresStore } from "../../src/store/postgres.ts";
 import type { ExecutionClaim, ExecutionStore, StoredExecution } from "../../src/store/store.ts";
-import { createDatabase, postgresUrl } from "./database.ts";
+import { createDatabase, postgresUrl } from "../database.ts";
 
 let database: Awaited<ReturnType<typeof createDatabase>> | undefined;
 beforeAll(async () => {

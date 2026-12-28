@@ -1,6 +1,8 @@
 //! Append-only streams, which hold all of a swarm's state.
 
 pub(crate) mod memory;
+#[cfg(feature = "postgres")]
+mod postgres;
 pub(crate) mod ursula;
 
 use std::sync::Arc;
@@ -39,6 +41,12 @@ impl Writer {
             Kind::Ursula(ursula) => {
                 ursula.write(&self.stream, &events, offset, &mut producer).await
             }
+            #[cfg(feature = "postgres")]
+            Kind::Postgres(postgres) => {
+                // Postgres needs no turns.
+                drop(producer);
+                postgres.write(&self.stream, &events, offset).await
+            }
         }
     }
 }
@@ -51,6 +59,8 @@ pub struct Streams(Kind);
 enum Kind {
     Memory(Arc<Memory>),
     Ursula(Arc<Ursula>),
+    #[cfg(feature = "postgres")]
+    Postgres(Arc<postgres::Postgres>),
 }
 
 impl From<Ursula> for Streams {
@@ -66,6 +76,13 @@ impl Streams {
         Self(Kind::Memory(Arc::new(Memory::default())))
     }
 
+    /// Streams in two Postgres tables that all your processes share, also those that use the
+    /// TypeScript package. <https://parade.method.computer/postgres> has the SQL that creates them.
+    #[cfg(feature = "postgres")]
+    pub fn postgres(pool: sqlx::PgPool) -> Self {
+        Self(Kind::Postgres(Arc::new(postgres::Postgres::new(pool))))
+    }
+
     pub(crate) fn writer(&self, stream: String) -> Writer {
         Writer { streams: self.clone(), stream, producer: Arc::default() }
     }
@@ -75,6 +92,8 @@ impl Streams {
         match &self.0 {
             Kind::Memory(memory) => memory.append(stream, events),
             Kind::Ursula(ursula) => ursula.append(stream, &events).await?,
+            #[cfg(feature = "postgres")]
+            Kind::Postgres(postgres) => postgres.append(stream, &events).await?,
         }
         Ok(())
     }
@@ -84,6 +103,8 @@ impl Streams {
         match &self.0 {
             Kind::Memory(memory) => Ok(memory.read(stream, offset)),
             Kind::Ursula(ursula) => ursula.read(stream, offset).await,
+            #[cfg(feature = "postgres")]
+            Kind::Postgres(postgres) => postgres.read(stream, offset).await,
         }
     }
 
@@ -100,6 +121,8 @@ impl Streams {
                 Ok(())
             }
             Kind::Ursula(ursula) => ursula.follow(stream, on_batch).await,
+            #[cfg(feature = "postgres")]
+            Kind::Postgres(postgres) => postgres.follow(stream, on_batch).await,
         }
     }
 }

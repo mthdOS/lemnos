@@ -75,7 +75,7 @@ Parade v0 provides only these concerns:
 - saved steps, so that another worker can carry on
 - a time limit for each step and a budget for each run
 - recovery of actions whose outcome was lost
-- a stream interface, with one implementation in memory and one for Ursula
+- a stream interface, with implementations in memory, for Postgres and for Ursula
 
 ## Explicit non-goals
 

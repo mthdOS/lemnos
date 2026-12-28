@@ -3,7 +3,7 @@
 /// A host runs the queries, and keeps the results of actions: they never pass through here. This
 /// says which query comes next, when to try again, and what a row means. docs/api.md has the SQL
 /// that creates the table.
-namespace parade.postgres
+namespace parade.store
 
 /// A dropped connection can leave a query without any answer.
 const QUERY_MS: f64 = 10000.0

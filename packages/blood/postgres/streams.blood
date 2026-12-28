@@ -1,0 +1,302 @@
+/// Keeps the streams of a swarm in Postgres, which all of its workers share.
+///
+/// A host runs the queries and keeps the events, which never pass through here. This says which
+/// query comes next, when to try again, and who gets which events. docs/api.md has the SQL that
+/// creates the two tables.
+namespace parade.streams
+
+/// A dropped connection can leave a query without any answer.
+const QUERY_MS: f64 = 10000.0
+/// How long to go on trying when the database fails.
+const PATIENCE_MS: f64 = 60000.0
+/// The pause before the next try, or the next look at streams that are quiet. It doubles each time.
+const PAUSE_MS: f64 = 50.0
+const MAX_PAUSE_MS: f64 = 1000.0
+/// The pause while there is something new, so that one look finds more than one event.
+const SOON_MS: f64 = 5.0
+
+/// The first part of the errors that another try cannot solve, such as a table that is missing, a
+/// wrong password or text that Postgres cannot store.
+const FINAL: Vec<str> = ["0A", "22", "23", "28", "3D", "3F", "42", "54"]
+
+/// Every writer first takes the row of the stream, and holds it until its events are saved. So the
+/// events of one stream have one order without gaps, and nobody sees a later one first.
+const APPEND: str = """
+    with taken as (
+      insert into parade_streams as s (name, length) values ($1::text, 1)
+      on conflict (name) do update set length = s.length + 1
+      returning name, length
+    )
+    insert into parade_events (stream, position, events)
+    select name, length, $2::text from taken
+    returning stream, position::text
+    """
+
+/// Takes a JSON object with the last known position in each stream. A stream that is shorter than
+/// that was deleted and made again, and is read from its start.
+const READ: str = """
+    select e.stream, e.position::text, e.events
+    from json_each_text($1::text::json) as known
+    join parade_streams s on s.name = known.key and s.length <> known.value::bigint
+    join parade_events e on e.stream = s.name
+      and e.position > case when s.length < known.value::bigint then 0 else known.value::bigint end
+    order by e.stream, e.position
+    """
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Goal {
+    Append
+    /// Appends, then reads what follows the offset, including the new events.
+    Write
+    Read
+}
+
+/// Times are in milliseconds, from a clock that never jumps.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Event {
+    Begin { goal: Goal, stream: str, offset: Option<str>, now: f64 }
+    Answered { rows: Vec<Row>, now: f64 }
+    /// `code` is the one that Postgres gives its errors.
+    Failed { code: Option<str>, message: str, now: f64 }
+    Woke
+}
+
+/// What a query returned. The host keeps the `events` column.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Row { pub stream: str, pub position: str }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Ask {
+    /// `hasEvents` when the events to append go along as the last value.
+    Query { text: str, values: Vec<str>, has_events: bool, limit_ms: f64 }
+    Sleep { ms: f64 }
+    Done
+    /// The result is the events that were sent.
+    KeepSent { offset: str }
+    /// The result is the events in the last answer.
+    Keep { offset: str }
+    Fail { message: str }
+    /// Fails with the error of the last query.
+    GiveUp
+}
+
+/// One read or write of one stream.
+pub struct Exchange { goal: Goal, stream: str, offset: u64, is_appending: bool, pause_ms: f64, give_up_at: f64 }
+
+pub fn Exchange.new() -> Exchange {
+    Exchange { goal: .Read, stream: "", offset: 0, is_appending: false, pause_ms: PAUSE_MS, give_up_at: 0.0 }
+}
+
+pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
+    match event {
+        .Begin { goal, stream, offset, now } => {
+            exchange.goal = goal
+            exchange.stream = stream.clone()
+            exchange.offset = number(offset.clone() ?? "0")
+            exchange.is_appending = goal != .Read
+            exchange.give_up_at = now + PATIENCE_MS
+            [exchange.query()]
+        }
+        .Answered { rows, now } => {
+            exchange.give_up_at = now + PATIENCE_MS
+            [exchange.answered(rows)]
+        }
+        .Failed { code, message, now } => {
+            if is_final(code) { return [.GiveUp] }
+            if now > exchange.give_up_at { return [.Fail(gave_up(message))] }
+            let ms = exchange.pause_ms
+            exchange.pause_ms = longer(ms)
+            [.Sleep(ms)]
+        }
+        .Woke => [exchange.query()]
+    }
+}
+
+priv fn Exchange.answered(mut exchange: Exchange, rows: Vec<Row>) -> Ask {
+    let last = if rows.is_empty() { exchange.offset } else { number(rows[rows.len() - 1].position) }
+    if !exchange.is_appending { return .Keep("$last") }
+    if exchange.goal == .Append { return .Done }
+    if last == exchange.offset + 1 { return .KeepSent("$last") }
+    exchange.is_appending = false
+    exchange.query()
+}
+
+priv fn Exchange.query(exchange: Exchange) -> Ask {
+    if exchange.is_appending { return .Query { text: APPEND, values: [exchange.stream.clone()], has_events: true, limit_ms: QUERY_MS } }
+    let known: Map<str, str> = Map.new()
+    known.insert(exchange.stream.clone(), "${exchange.offset}")
+    .Query { text: READ, values: [std.json.encode(known)], has_events: false, limit_ms: QUERY_MS }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Change {
+    /// Someone wants everything in a stream, and then whatever is added. The host picks the id.
+    Follow { follower: u64, stream: str, now: f64 }
+    Leave { follower: u64 }
+    /// This process has appended to a stream.
+    Written { stream: str }
+    Answered { rows: Vec<Row>, now: f64 }
+    Failed { code: Option<str>, message: str, now: f64 }
+    Woke
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Task {
+    Query { text: str, values: Vec<str>, limit_ms: f64 }
+    /// Takes the place of an earlier sleep.
+    Sleep { ms: f64 }
+    /// Hands on the events in these rows of the last answer: `from` is in it, and `to` is not.
+    Deliver { follower: u64, from: u64, to: u64, offset: str }
+    /// The follower gets this error and is forgotten.
+    Fail { follower: u64, message: str }
+    /// The same, with the error of the last query.
+    GiveUp { follower: u64 }
+}
+
+@derive(Copy, std.Eq)
+enum Phase { Resting, Asking, Sleeping }
+
+struct Follower {
+    id: u64
+    stream: str
+    position: u64
+    /// The query that is on its way asks for this follower too.
+    is_asked: bool
+    /// It has got nothing yet, not even the news that its stream is empty.
+    is_new: bool
+}
+
+/// Everyone in one process who follows a stream. One query looks for all of them, so that a quiet
+/// process costs the database little, however many runs it follows.
+pub struct Followers {
+    all: Vec<Follower>
+    phase: Phase
+    /// Something happened that makes a look worthwhile right away.
+    is_soon: bool
+    pause_ms: f64
+    give_up_at: f64
+}
+
+pub fn Followers.new() -> Followers {
+    Followers { all: [], phase: .Resting, is_soon: false, pause_ms: PAUSE_MS, give_up_at: 0.0 }
+}
+
+pub fn Followers.step(mut followers: Followers, change: Change) -> Vec<Task> {
+    match change {
+        .Follow { follower, stream, now } => {
+            followers.all.push(Follower { id: follower, stream: stream.clone(), position: 0, is_asked: false, is_new: true })
+            if followers.phase != .Resting { return followers.hurry() }
+            followers.give_up_at = now + PATIENCE_MS
+            followers.look()
+        }
+        .Leave(follower) => {
+            followers.all.retain { it: Follower => it.id != follower }
+            []
+        }
+        .Written(stream) => {
+            for follower in followers.all { if follower.stream == stream { return followers.hurry() } }
+            []
+        }
+        .Answered { rows, now } => {
+            followers.give_up_at = now + PATIENCE_MS
+            let tasks = followers.deliver(rows)
+            if !tasks.is_empty() || followers.is_soon { followers.pause_ms = PAUSE_MS }
+            let ms = if !rows.is_empty() || followers.is_soon { SOON_MS } else { followers.next_pause() }
+            tasks.push(followers.sleep(ms))
+            tasks
+        }
+        .Failed { code, message, now } => {
+            if !is_final(code) && now <= followers.give_up_at { return [followers.sleep(followers.next_pause())] }
+            let tasks: Vec<Task> = []
+            for follower in followers.all {
+                tasks.push(if is_final(code) { Task.GiveUp(follower.id) } else { Task.Fail { follower: follower.id, message: gave_up(message) } })
+            }
+            followers.all = []
+            followers.phase = .Resting
+            tasks
+        }
+        .Woke => followers.look()
+    }
+}
+
+priv fn Followers.look(mut followers: Followers) -> Vec<Task> {
+    followers.is_soon = false
+    if followers.all.is_empty() {
+        followers.phase = .Resting
+        return []
+    }
+    followers.phase = .Asking
+    let known: Map<str, u64> = Map.new()
+    for follower in mut followers.all {
+        follower.is_asked = true
+        let least = std.num.min(follower.position, known.get_cloned(follower.stream) ?? follower.position)
+        known.insert(follower.stream.clone(), least)
+    }
+    [.Query { text: READ, values: [std.json.encode(known)], limit_ms: QUERY_MS }]
+}
+
+/// Looks soon, unless that is about to happen anyway.
+priv fn Followers.hurry(mut followers: Followers) -> Vec<Task> {
+    if followers.is_soon { return [] }
+    followers.is_soon = true
+    followers.pause_ms = PAUSE_MS
+    if followers.phase == .Sleeping { [.Sleep(SOON_MS)] } else { [] }
+}
+
+priv fn Followers.sleep(mut followers: Followers, ms: f64) -> Task {
+    followers.phase = .Sleeping
+    followers.is_soon = ms == SOON_MS
+    .Sleep(ms)
+}
+
+priv fn Followers.next_pause(mut followers: Followers) -> f64 {
+    let ms = followers.pause_ms
+    followers.pause_ms = longer(ms)
+    ms
+}
+
+priv fn Followers.deliver(mut followers: Followers, rows: Vec<Row>) -> Vec<Task> {
+    let tasks: Vec<Task> = []
+    // Where the rows of each stream begin and end.
+    let ranges: Map<str, (u64, u64)> = Map.new()
+    for i in 0..rows.len() {
+        let (from, _) = ranges.get_cloned(rows[i].stream) ?? (i, i)
+        ranges.insert(rows[i].stream.clone(), (from, i + 1))
+    }
+    for follower in mut followers.all {
+        // One that came after the query was sent has to wait for the next.
+        if !follower.is_asked { continue }
+        let (from, to) = ranges.get_cloned(follower.stream) ?? (0, 0)
+        if from < to {
+            let first = number(rows[from].position)
+            let last = number(rows[to - 1].position)
+            // The stream was deleted and made again.
+            if last < follower.position { follower.position = 0 }
+            // Another follower knew more of the old stream. The next look starts from 0.
+            if first > follower.position + 1 { continue }
+            from += follower.position + 1 - first
+            follower.position = last
+        }
+        if from < to || follower.is_new { tasks.push(.Deliver { follower: follower.id, from, to, offset: "${follower.position}" }) }
+        follower.is_new = false
+    }
+    tasks
+}
+
+/// Offsets come from here, so they are always numbers.
+priv fn number(offset: str) -> u64 { std.num.parse_u64(offset) catch { std.Malformed | std.Overflow => 0 } }
+
+priv fn longer(ms: f64) -> f64 { std.num.min(MAX_PAUSE_MS, ms * 2.0) }
+
+/// Problems with the network have codes too, such as `EPIPE`, and none of them is final.
+priv fn is_final(code: Option<str>) -> bool {
+    let .Some(text) = code else { return false }
+    text.len() == 5 && FINAL.contains(text[0..2])
+}
+
+priv fn gave_up(message: str) -> str { "Postgres did not answer for a minute: $message" }

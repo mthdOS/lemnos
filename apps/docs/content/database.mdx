@@ -2,7 +2,7 @@
 
 `memoryStore()` forgets every request when the process ends. In production, use `postgresStore()`. It keeps them in a table that all of your servers share, so a repeat is recognised everywhere.
 
-You only need a store for `createParade()`. A swarm keeps its actions on the [Ursula server](/ursula).
+You only need a store for `createParade()`. A swarm keeps its actions with the rest of its state, [in Postgres](/postgres) or [on Ursula](/ursula).
 
 ## Use Postgres
 

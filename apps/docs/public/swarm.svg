@@ -27,7 +27,7 @@
   <path class="line" d="M210 54V96" marker-end="url(#head)" />
   <text x="220" y="80" text-anchor="start" class="small">starts a run</text>
   <rect class="box" x="10" y="100" width="400" height="112" rx="4" />
-  <text x="210" y="124" text-anchor="middle">Ursula server</text>
+  <text x="210" y="124" text-anchor="middle">Postgres or Ursula</text>
   <rect class="box" x="26" y="138" width="178" height="58" rx="4" />
   <text x="115" y="162" text-anchor="middle">Runs</text>
   <text x="115" y="181" text-anchor="middle" class="small">tasks, budget, approvals</text>
@@ -60,5 +60,5 @@
   <rect class="yours" x="10" y="434" width="16" height="16" rx="4" />
   <text x="34" y="447" text-anchor="start" class="small">Your code</text>
   <rect class="box" x="120" y="434" width="16" height="16" rx="4" />
-  <text x="144" y="447" text-anchor="start" class="small">Parade and Ursula</text>
+  <text x="144" y="447" text-anchor="start" class="small">Parade and its database</text>
 </svg>

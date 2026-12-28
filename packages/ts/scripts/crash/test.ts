@@ -1,18 +1,21 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseArgs, promisify } from "node:util";
-import { createSwarm, ursulaStreams, type RunOutcome } from "../../src/index.ts";
+import { createSwarm, type RunOutcome } from "../../src/index.ts";
 import { crashAgents, type SentAction } from "./agents.ts";
+import { openPool, openStreams } from "./streams.ts";
 
 /**
- * Kills worker processes, and optionally the Ursula server, while a few runs
+ * Kills worker processes, and optionally the Ursula or Postgres server, while a few runs
  * are going, then checks that no action happened twice and that every action
  * reported as done did happen.
  *
  *   node scripts/crash/test.ts --url http://127.0.0.1:4437 [--container name] [--rust program]
  *
- * `--container` names the Docker container to kill and start again. `--rust` is
+ * With an address such as postgres://postgres:secret@127.0.0.1:5432/postgres, the swarm runs on
+ * Postgres. `--container` names the Docker container to kill and start again. `--rust` is
  * the built example `crash` of packages/rs, which then is every second worker.
  */
 const { values: options } = parseArgs({
@@ -25,7 +28,8 @@ const { values: options } = parseArgs({
     workers: { type: "string", default: "5" },
   },
 });
-if (options.url === undefined) throw new Error("Pass --url with the address of an Ursula server.");
+if (options.url === undefined)
+  throw new Error("Pass --url with the address of an Ursula or Postgres server.");
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const size = Number(options.size);
@@ -58,10 +62,17 @@ const service = createServer(async (request, response) => {
 await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
 const serviceUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
 
-const bucket = `crash-${Date.now()}`;
+const space = `crash_${Date.now()}`;
+if (options.url.startsWith("postgres")) {
+  const docs = readFileSync(new URL("../../../../docs/api.md", import.meta.url), "utf8");
+  const pool = openPool(options.url, space);
+  await pool.query(`create schema ${space}`);
+  for (const [sql] of docs.matchAll(/create table parade_[^;]*;/g)) await pool.query(sql);
+  await pool.end();
+}
 const { lead, writer } = crashAgents(serviceUrl);
 const swarm = createSwarm({
-  streams: ursulaStreams({ url: options.url, bucket }),
+  streams: openStreams(options.url, space),
   agents: [lead, writer],
 });
 const startedAt = performance.now();
@@ -83,7 +94,7 @@ const spawnWorker = () => {
     options.rust !== undefined && spawned % 2 === 0
       ? [options.rust]
       : [process.execPath, `${import.meta.dirname}/worker.ts`];
-  return spawn(worker[0]!, [...worker.slice(1), options.url!, bucket, serviceUrl], {
+  return spawn(worker[0]!, [...worker.slice(1), options.url!, space, serviceUrl], {
     stdio: ["ignore", "ignore", "inherit"],
   });
 };
@@ -117,13 +128,8 @@ async function killServer(container: string): Promise<void> {
     await docker(["kill", container]);
     await docker(["start", container]);
     counts.serverKilled += 1;
-    // A server that runs alone waits for a while before it serves again.
-    const isBack = () =>
-      fetch(`${options.url}/${bucket}/runs?offset=-1&consistency=leader`).then(
-        ({ ok }) => ok,
-        () => false,
-      );
-    while (!over && !(await isBack())) await pause(200);
+    // An Ursula server that runs alone waits for a while before it serves again.
+    await openStreams(options.url!, space).read("runs");
   }
 }
 
@@ -225,7 +231,7 @@ function checkAction(outcome: RunOutcome<unknown>, { key, kind, status, text }: 
 const spent = outcomes.reduce((sum, outcome) => sum + (outcome?.spent ?? 0), 0);
 console.log(
   JSON.stringify(
-    { bucket, seconds, ...counts, acted: acted.length, tasksGivenUp, spent, byStatus },
+    { space, seconds, ...counts, acted: acted.length, tasksGivenUp, spent, byStatus },
     null,
     2,
   ),

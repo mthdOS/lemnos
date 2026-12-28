@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { capability, createParade, knownFailure, postgresStore } from "../../src/index.ts";
 import type { PostgresOptions } from "../../src/index.ts";
 import type { StandardSchemaV1 } from "../../src/schema.ts";
-import { createDatabase, postgresUrl } from "./database.ts";
+import { createDatabase, postgresUrl } from "../database.ts";
 
 const anything: StandardSchemaV1 = {
   "~standard": { version: 1, vendor: "test", validate: (value) => ({ value }) },

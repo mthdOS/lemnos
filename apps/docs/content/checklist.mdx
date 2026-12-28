@@ -15,8 +15,10 @@ Go through this before your users depend on Parade. Each line in bold should be 
 
 ## Swarms
 
-- **Ursula keeps its data after a restart.** Without a [`path`](/ursula#start-a-server) in its configuration, it forgets every run.
-- **Ursula is private.** Whoever reaches it can approve actions, so [restrict access](/ursula#restrict-access) to it.
+- **A failover keeps every step.** This matters for swarms [in Postgres](/postgres#outages) as much as for requests.
+- **Only your app and workers can write to the swarm's tables.** Whoever can write there [can approve actions](/postgres#restrict-access).
+- **If you use Ursula, it keeps its data after a restart.** Without a [`path`](/ursula#start-a-server) in its configuration, it forgets every run.
+- **If you use Ursula, it's private.** Whoever reaches it can approve actions, so [restrict access](/ursula#restrict-access) to it.
 - **Each action has the right `recover`.** Without one, an action that was running during a crash ends as `unknown`. [Recover from crashes](/crashes) helps you choose.
 - **`createSwarm()` has an `approve` function.** It doesn't use the one that you gave to `createParade()`. Without its own, it rejects every action that needs approval.
 - **Your app checks who answers an approval.** `swarm.decide()` accepts an answer from anyone who can call it. [Ask from a swarm](/ask-a-person#ask-from-a-swarm) has an example.

@@ -1,4 +1,4 @@
-namespace parade.postgres
+namespace parade.store
 
 priv fn claim(mut exchange: Exchange) -> Vec<Ask> {
     exchange.step(.Claim(parade.claims.Evidence { execution_id: "1", capability: "refund", principal_id: "ana", idempotency_key: "k", input_fingerprint: "refund:50" }))

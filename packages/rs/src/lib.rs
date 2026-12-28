@@ -6,6 +6,8 @@ mod execute;
 mod input;
 mod outcome;
 mod parade;
+#[cfg(feature = "postgres")]
+mod postgres;
 mod rules;
 mod store;
 mod streams;

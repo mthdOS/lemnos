@@ -29,10 +29,9 @@ To use Parade, you need:
 
 - **Node.js 22 or newer.**
 - **A language model.** You choose it and call it yourself, with any client.
-- **An [Ursula](/ursula) server, for swarms.** Ursula is open source, and a swarm keeps its state there. You don't need it to try Parade.
-- **A Postgres table, for actions outside a swarm.** [Save requests](/database) has the SQL.
+- **A Postgres database.** Swarms keep their state [in two tables](/postgres), and actions outside a swarm [in a third](/database). You don't need it to try Parade. For swarms, you can use an [Ursula](/ursula) server instead.
 
-Parade has no hosted service. It contacts only your Ursula server and your database.
+Parade has no hosted service. It contacts only your database, and your Ursula server if you have one.
 
 ## Alternatives
 

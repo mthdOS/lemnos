@@ -6,21 +6,22 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgPool, Row as _};
 use tokio::{
     sync::watch,
     task::JoinHandle,
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep},
 };
 
 use super::{Claim, Saved};
 use crate::{
     Error, Evidence, Outcome, Status, Stopped,
     outcome::Ending,
+    postgres::{millis, optional, query},
     rules::{Kind, Machine, lock},
 };
 
-/// The events and replies of `packages/blood/postgres.blood`.
+/// The events and replies of `packages/blood/postgres/store.blood`.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Event<'a> {
@@ -182,7 +183,7 @@ struct Exchange {
 
 impl Exchange {
     fn new(pool: &PgPool, event: &Event<'_>, value: Option<String>) -> Result<Self, Error> {
-        let mut rules = Machine::new(Kind::Postgres)?;
+        let mut rules = Machine::new(Kind::Store)?;
         let asks = rules.step(event)?;
         let (pool, started) = (pool.clone(), Instant::now());
         Ok(Self { pool, rules, asks, started, value, found: None, problem: None })
@@ -222,18 +223,11 @@ impl Exchange {
         has_value: bool,
         limit_ms: f64,
     ) -> Result<Vec<Row>, Error> {
-        // The text comes from the rules, and everything that callers send is in the values.
-        let mut query = sqlx::query(AssertSqlSafe(text));
-        for value in values {
-            query = query.bind(value);
-        }
+        let mut values: Vec<_> = values.into_iter().map(Some).collect();
         if has_value {
-            query = query.bind(self.value.clone());
+            values.push(self.value.clone());
         }
-        let rows =
-            timeout(millis(limit_ms), query.fetch_all(&self.pool)).await.map_err(|_| {
-                format!("Postgres did not answer within {} seconds.", limit_ms / 1000.0)
-            })??;
+        let rows = query(&self.pool, text, values, limit_ms).await?;
         self.found = rows.first().and_then(|row| optional(row, "value"));
         rows.iter()
             .map(|row| {
@@ -262,14 +256,6 @@ impl Exchange {
     }
 }
 
-/// `None` also when the query does not return this column.
-fn optional<'r, Column>(row: &'r PgRow, name: &str) -> Option<Column>
-where
-    Column: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
-{
-    row.try_get(name).ok()
-}
-
 fn load(status: Ending, value: Option<&str>) -> serde_json::Result<Result<Value, Stopped>> {
     Ok(match status {
         // TypeScript saves nothing for a function that returns nothing.
@@ -281,8 +267,4 @@ fn load(status: Ending, value: Option<&str>) -> serde_json::Result<Result<Value,
             Err(Stopped { status, message })
         }
     })
-}
-
-fn millis(ms: f64) -> Duration {
-    Duration::from_secs_f64(ms / 1000.0)
 }

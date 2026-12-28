@@ -3,10 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use parade::{
-    ActionError, Agent, Capability, Context, Decision, Swarm, Task, Ursula, WorkerOptions,
+    ActionError, Agent, Capability, Context, Decision, Streams, Swarm, Task, Ursula, WorkerOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::sleep;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -68,7 +69,7 @@ fn action(kind: &'static str, service: &str) -> Capability<Text, String> {
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [url, bucket, service] = &arguments[..] else { return Err("url bucket service".into()) };
+    let [url, space, service] = &arguments[..] else { return Err("url space service".into()) };
     let actions = KINDS.map(|kind| action(kind, service));
 
     let writer = Agent::new("writer", move |Draft { n }: Draft, task: Task| {
@@ -109,7 +110,13 @@ async fn main() -> Result<(), Error> {
         }
     });
     let service = service.clone();
-    let swarm = Swarm::builder(Ursula::new(url, bucket)?)
+    let streams: Streams = if url.starts_with("postgres") {
+        let options = url.parse::<PgConnectOptions>()?.options([("search_path", space)]);
+        Streams::postgres(PgPoolOptions::new().connect_lazy_with(options))
+    } else {
+        Ursula::new(url, space)?.into()
+    };
+    let swarm = Swarm::builder(streams)
         .agent(&lead)
         .agent(&writer)
         .approve(move |request| {

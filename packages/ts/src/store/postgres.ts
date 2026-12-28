@@ -1,19 +1,10 @@
 import { loadError, saveError, type SavedError } from "../errors.ts";
 import type { ExecutionEvidence } from "../execution/result.ts";
+import { query, type PostgresOptions } from "../postgres.ts";
 import { Machine } from "../rules.ts";
 import type { ExecutionStore, StoredExecution } from "./store.ts";
 
-export type PostgresOptions = {
-  /**
-   * A connection pool, such as `Pool` from `pg`. Every call must be saved when
-   * it resolves, so do not pass a client that is inside a transaction.
-   */
-  readonly pool: {
-    query(text: string, values: (string | null)[]): Promise<{ readonly rows: readonly unknown[] }>;
-  };
-};
-
-/** The events and replies of packages/blood/postgres.blood. */
+/** The events and replies of packages/blood/postgres/store.blood. */
 type Event =
   | { readonly type: "claim"; evidence: ExecutionEvidence }
   | { readonly type: "record"; executionId: string; status: string; now: number }
@@ -64,7 +55,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
 
   /** Does what the rules ask for until they are done. */
   async function* exchange(event: Event, value: string | null = null): Exchange {
-    const rules = new Machine<Event, Ask[]>("postgres");
+    const rules = new Machine<Event, Ask[]>("store");
     // Callers may have stopped waiting for an outcome, but one must not get lost.
     const mayEnd = event.type !== "record";
     let row: Row | undefined;
@@ -76,7 +67,7 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
             case "query":
               try {
                 const values = ask.hasValue ? [...ask.values, value] : ask.values;
-                const rows = (await query(ask.text, values, ask.limitMs)) as Row[];
+                const rows = await query<Row>(pool, ask.text, values, ask.limitMs);
                 row = rows[0];
                 // A result can be large, and the rules do not need it.
                 event = {
@@ -116,23 +107,6 @@ export function postgresStore({ pool }: PostgresOptions): ExecutionStore {
       }
     } finally {
       rules.free();
-    }
-  }
-
-  async function query(
-    text: string,
-    values: (string | null)[],
-    limitMs: number,
-  ): Promise<readonly unknown[]> {
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => {
-      const error = new Error(`Postgres did not answer within ${limitMs / 1_000} seconds.`);
-      limit = setTimeout(() => reject(error), limitMs);
-    });
-    try {
-      return (await Promise.race([pool.query(text, values), late])).rows;
-    } finally {
-      clearTimeout(limit);
     }
   }
 
