@@ -6,7 +6,7 @@ Press <Kbd>⌘K</Kbd> and type a few words from a message to find it. A `…` st
 
 ## Action results
 
-You find these in `outcome.error`. With `parade.execute()`, the result is usually saved under the key. After you've fixed the cause of a `denied`, `rejected` or `failed`, send the request with a new key.
+You find these in `outcome.error`. With `parade.execute()`, the result is usually saved under the key. After you've fixed the cause of a `denied`, `rejected` or `failed`, send the request with a new key, unless the message below says otherwise.
 
 ### `Authorization denied the request.`
 
@@ -24,7 +24,7 @@ Pass `approve` to `createParade()`, and to `createSwarm()` if an agent runs the 
 
 `approve` said no. In a swarm, this can also mean that nobody answered in time, or that the input is no longer the one that the person saw.
 
-If the status is `unknown`, the action may have run before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#approved-actions), because the yes was for other input, or because the action didn't need approval the first time.
+If the status is `unknown`, an earlier try may have run the action before a crash, an error or a time limit. Parade [couldn't repeat it](/crashes#approved-actions), either because the yes was for other input, or because the action needed no approval on the first try and needs it now.
 
 ### `approve() returned an invalid decision; expected { approved: boolean }.`
 
@@ -48,7 +48,7 @@ The first request has no saved result yet. Send this one again later, with the s
 
 ### `An earlier attempt started this action and its outcome was lost. Check whether it happened.`
 
-A worker died during the action, the action ran out of time, or its result couldn't be saved. If `recover` is set, it found no answer in five tries. Look the action up at the provider. If `recover` isn't set, [set it](/crashes#set-recover) to let Parade look the action up or repeat it next time.
+A worker died during the action, the action ran out of time, or its result couldn't be saved. Look the action up at the provider. If `recover` is a function, Parade has already asked it five times. If the action has no `recover`, [set it](/crashes#set-recover), so that Parade can look the action up or repeat it after the next crash.
 
 ### `The outcome of this action was not saved. …`
 
@@ -144,7 +144,7 @@ These go to `onError`. `swarm.start()`, `swarm.decide()` and `run.outcome()` thr
 
 ### `Ursula did not answer for a minute: …`
 
-The end of the message has the last problem. Workers keep trying.
+The end of the message has the last problem. Workers keep trying. If the server is running, its storage [may be full](/ursula#storage-limits).
 
 ### `Ursula refused to … (…): …`
 

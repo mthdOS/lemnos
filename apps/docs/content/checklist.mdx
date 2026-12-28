@@ -1,31 +1,31 @@
 # Checklist
 
-Go through this before your users depend on Parade.
+Go through this before your users depend on Parade. Each line in bold should be true for your app.
 
 ## Actions
 
 - **The user comes from your login.** If the model or the request body can set `principalId`, anyone can act as anyone.
-- **The key names what is being done.** With a random key, a repeat runs again. See [Choose a key](/keys).
-- **The key goes to the provider.** If a call is repeated on the way there, only the provider can stop it.
+- **The key names what is being done.** With a random key, a repeat runs the action again. [Choose a key](/keys) has examples.
+- **The key goes to the provider.** If the same call reaches the provider twice, only the provider can ignore the second one, and it needs the key for that.
 - **Requests are in your database.** `memoryStore()` forgets them at every restart. Use [`postgresStore()`](/database).
-- **Someone is told about `unknown`.** Nothing else will find out what happened. See [how to check an `unknown`](/results#unknown-results).
-- **Requests that never ended are found.** If a process dies during a request, every repeat returns `unknown` until you [save what happened](/database#crashed-processes).
+- **Someone is told about every `unknown`.** Parade doesn't know what happened in that case. [Unknown results](/results#unknown-results) says how to find out.
+- **Someone looks for requests that never ended.** If a process dies during a request, every repeat returns `unknown` until you [find the request and save what happened](/database#crashed-processes).
 - **A failover keeps every request.** With asynchronous replication, the new server can miss the last ones, and [a repeat runs them again](/database#database-outages).
-- **There's a time limit.** Without [`timeoutMs`](/cancel), a request can wait forever for a person or a provider.
+- **No request waits forever.** Set [`timeoutMs`](/cancel) and pass `signal` to your provider, so that a slow call ends. The limit doesn't interrupt `approve`, so give that function a limit of its own.
 
 ## Swarms
 
-- **Ursula keeps its data after a restart.** It only does if you [set `path`](/ursula#start-a-server).
-- **Ursula is private.** Whoever reaches it can approve actions. See [how to keep Ursula private](/ursula#restrict-access).
+- **Ursula keeps its data after a restart.** Without a [`path`](/ursula#start-a-server) in its configuration, it forgets every run.
+- **Ursula is private.** Whoever reaches it can approve actions, so [restrict access](/ursula#restrict-access) to it.
 - **Each action has the right `recover`.** Without one, an action that was running during a crash ends as `unknown`. [Recover from crashes](/crashes) helps you choose.
-- **`approve` is on `createSwarm()` too.** It isn't shared with `createParade()`. Without it, every action that needs approval is `rejected`.
-- **Whoever answers an approval is checked.** `swarm.decide()` doesn't check who is calling. See [how to pass on an answer](/ask-a-person#ask-from-a-swarm).
-- **The budget has room for retries.** Every try of a step costs the same again. See [Set a budget](/run-workers#set-a-budget).
+- **`createSwarm()` has an `approve` function.** It doesn't use the one that you gave to `createParade()`. Without its own, it rejects every action that needs approval.
+- **Your app checks who answers an approval.** `swarm.decide()` accepts an answer from anyone who can call it. [Ask from a swarm](/ask-a-person#ask-from-a-swarm) has an example.
+- **The budget has room for retries.** Every try of a step [costs the same again](/run-workers#set-a-budget).
 - **Workers stop cleanly.** If your process ends without [`worker.stop()`](/run-workers#stop-a-worker), its tasks wait 10 to 15 seconds for another worker.
 - **You've killed a worker during an action.** [Test a crash](/test#test-a-crash) says what you should see.
 
 ## Test coverage
 
-Parade's own tests kill workers and the server while a swarm runs. They check that no key takes effect twice at a test provider that recognises keys. They do this on one machine. Nobody has tested a swarm across several machines, or cut the power of one.
+Check whether your setup goes beyond what Parade has been tested with. Its own tests kill workers and the server while a swarm runs. They check that no key takes effect twice at a test provider that recognises keys. All of this happens on one machine. Swarms haven't been tested across several machines, or through a power cut.
 
 The Postgres store is tested with Postgres 17, but not behind a connection pooler such as PgBouncer.

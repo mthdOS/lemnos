@@ -16,19 +16,19 @@ export const refundPayment = capability({
 });
 ```
 
-Keep the `name` once you've used it. Requests are saved under it, so after a rename, a repeat of an old request runs again. In a swarm, a half-done task that has called the action fails.
+Don't change the `name` once you've used it. Parade saves requests under that name, so after a rename, a repeat of an old request runs the action again. In a swarm, a rename fails every unfinished task that has already called the action.
 
 ## Check the input
 
-`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). The other functions get what the schema returns, after its defaults and conversions.
+`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). `authorize`, `approval` and `execute` get what the schema returns, with its defaults and conversions applied.
 
 ## Authorize the user
 
-`authorize` gets the user's `principalId` and the input. It can be async, so you can look the user up. Only `true` lets the request continue. If your function returns nothing or throws, the result is `denied`. Parade saves that result, even if the cause was a short outage. To try again, use a new key.
+`authorize` gets the user's `principalId` and the input. The function can be async, so you can look the user up. Only `true` lets the request continue. If your function returns anything else or throws, the result is `denied`. Parade saves that result even if the cause was a short outage, so use a new key to try again.
 
 ## Require approval
 
-`approval` is optional. The request continues without a person only if it returns `false`. If it returns anything else, including a promise, a person has to approve, so don't make this function async. If it throws, the result is `rejected` and nobody is asked. [Ask for approval](/ask-a-person) covers how to reach them.
+`approval` is optional, and decides whether a person has to approve the request. Only `false` lets the request continue without one. A promise isn't `false`, so an async function would ask for approval every time. If the function throws, the result is `rejected` and nobody is asked. [Ask for approval](/ask-a-person) shows how to reach the person.
 
 ## Execute the action
 
@@ -40,9 +40,9 @@ Keep the `name` once you've used it. Requests are saved under it, so after a ren
 | `signal`         | Stop a request to another service when the caller gives up.               |
 | `principalId`    | Act for the right user.                                                   |
 
-Pass the key on wherever a provider accepts one. If the connection drops, Parade can't tell whether the call arrived. The provider can, and the key lets it ignore a repeat.
+Pass the key to every provider that accepts one. If the connection drops, Parade can't tell whether the call arrived. The provider can, and with the key it can ignore a repeat.
 
-Whatever `execute` returns counts as `succeeded`, so check for error answers. `fetch`, for example, doesn't throw on a `500`.
+Whatever `execute` returns counts as `succeeded`, so throw an error if the provider answers with one. `fetch`, for example, doesn't throw on a `500` by itself. In Postgres and in a swarm, a result has to be saved as JSON, and one that [can't become JSON](/database#saved-data) gives `unknown`.
 
 If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#known-failures).
 

@@ -231,7 +231,9 @@ type StreamBatch = {
 };
 ```
 
-- **Every reader sees the same order.** This is how workers agree on who has a task.
+Your own version has to keep these promises:
+
+- **Every reader sees the same order.** Workers use the order to agree on who has a task.
 - **`append` creates a missing stream** and keeps its events together. It may write them twice if a reply gets lost.
 - **`read` returns everything after `offset`,** including every `append` that ended before it began. A missing stream is empty.
 - **`follow` does the same, and then waits for more** until `signal` aborts. If its connection dies, it has to notice and connect again.

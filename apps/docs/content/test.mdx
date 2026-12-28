@@ -31,7 +31,7 @@ Test what you do with `unknown` too. An `execute` that throws is enough to get o
 
 ## Test an agent
 
-A test shouldn't call a model or move money. So build your agents and actions in a function that takes the model and the payment provider as arguments, like `createClerk` here. Start a worker in the test, and stop it whatever happens. If you don't, it keeps the process running:
+A test shouldn't call a model or move money, so build your agents and actions in a function that takes the model and the payment provider as arguments, like `createClerk` here. Start a worker in the test, and stop it even if the test fails, because a running worker keeps the process alive:
 
 ```ts
 import assert from "node:assert/strict";
@@ -61,7 +61,7 @@ test("a broken product gets a refund", async () => {
 });
 ```
 
-The signal ends the wait if the run hangs. Give it 30 seconds, because a step that keeps failing takes up to 16 seconds to run out of tries, plus its own time.
+The signal ends the wait if the run hangs. Give it 30 seconds, because a step that keeps failing can take up to 16 seconds to run out of tries, plus the time that the step itself needs.
 
 ## Test a restart
 

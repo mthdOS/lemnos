@@ -16,9 +16,11 @@ const outcome = parade.execute(refundPayment, {
 controller.abort();
 ```
 
-The time limit starts with the request. It doesn't interrupt `authorize` or `approve`. If it passes while a person decides, the request still waits for the answer, and a yes becomes `cancelled`. There is no limit unless you set one.
+There is no time limit unless you set one. It starts with the request, and it doesn't interrupt `authorize` or `approve`. If the time runs out while a person decides, the request still waits for the answer, and a yes becomes `cancelled`.
 
 ## Results
+
+The result depends on what the request was doing when you cancelled it:
 
 | When you cancel                                        | Result                                                                                     |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
@@ -28,7 +30,7 @@ The time limit starts with the request. It doesn't interrupt `authorize` or `app
 | While `execute` runs, and it returns                   | `succeeded`. It was too late to stop.                                                      |
 | While waiting for the same request to finish elsewhere | `unknown`. The other one goes on. If that one is cancelled, this one is `cancelled` too.   |
 
-To try again after `cancelled`, send the request with the same key first. An earlier request with that key may have run, and then you get its result. If you get `cancelled` again, that is saved under the key, and you need a new one.
+To try again after `cancelled`, send the request with the same key first. An earlier request with that key may have run, and then you get its result. If you get `cancelled` again, that result is saved under the key, and you need a new key.
 
 ## Pass the signal
 
@@ -49,12 +51,12 @@ const readInvoice = capability({
 });
 ```
 
-Without it, a call can take much longer than `timeoutMs`.
+If you don't pass the signal on, a call can take much longer than `timeoutMs`.
 
 ## In a swarm
 
-`timeoutMs` belongs to `createParade()`. In a swarm, the worker's [`stepTimeoutMs`](/run-workers#set-a-time-limit) limits every step and action. An agent never gets `cancelled`. If an action runs out of time, [`recover`](/crashes) decides, and without it the result is `unknown`. That is so even if `authorize` was the slow part.
+`timeoutMs` belongs to `createParade()`. In a swarm, the worker's [`stepTimeoutMs`](/run-workers#set-a-time-limit) limits every step and action. An agent never gets `cancelled`. If an action runs out of time, even in `authorize`, [`recover`](/crashes) decides what happens. Without `recover`, the result is `unknown`.
 
-You can't cancel a run. It ends when its first task ends, and its [budget](/run-workers#set-a-budget) limits how much it can do until then. The signal that you pass to `run.outcome()` only stops the waiting.
+You can't cancel a single run. It ends when its first task ends, and its [budget](/run-workers#set-a-budget) limits how much it can do until then. The signal that you pass to `run.outcome()` only stops the waiting.
 
-To end every open run of an agent, replace all workers with ones whose agent has the same name and a `run` that throws. Each task fails after three tries. A task that waits for a person or for other tasks fails when that wait is over.
+You can end every open run of an agent at once. Replace all workers with ones whose agent has the same name and a `run` that throws. Each task then fails after three tries. A task that waits for a person or for other tasks fails when that wait is over.

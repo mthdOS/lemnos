@@ -1,8 +1,8 @@
 # Choose a key
 
-The `idempotencyKey` tells Parade which requests are the same one. The same key gets the first result back. A new key runs the action again.
+The `idempotencyKey` tells Parade which requests are the same one. If you send a request again with the same key, you get the first result back. With a new key, the action runs again.
 
-Build it from what is being done:
+Build the key from what is being done:
 
 | Situation                           | Key                                 |
 | ----------------------------------- | ----------------------------------- |
@@ -11,13 +11,13 @@ Build it from what is being done:
 | A user clicks a button              | An ID made when the form was opened |
 | A queue delivers a message          | The ID of the message               |
 
-Don't let the model make it up, and don't create one for each try. A repeat would then look like a new request, and run.
+Don't let the model make up the key, and don't create a new key for each try. In both cases, a repeat would look like a new request and run again.
 
 ## In a swarm
 
 `task.act()` makes the key for you, from the run, the task and the step. It stays the same when a task starts again after a crash.
 
-Two tasks have two keys, even if they refund the same payment, and so does the same task in a new run. If a payment may only be refunded once, give your provider a key of your own instead of the one from Parade:
+Two tasks in a run never share a key, even if they refund the same payment. A run with a new `runId` gets new keys too. If a payment may only be refunded once, give your provider a key of your own instead of the one from Parade:
 
 ```ts
 const refundPayment = capability({
@@ -29,9 +29,9 @@ const refundPayment = capability({
 });
 ```
 
-The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because you get that one when you [look for an `unknown` action](/crashes#unknown-actions).
+The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because a run [lists its `unknown` actions](/crashes#unknown-actions) by Parade's key, and your provider only knows yours.
 
-The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and inputs are [turned into JSON](/write-an-agent#return-plain-data) before your schema sees them.
+The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and every input is [turned into JSON](/write-an-agent#return-plain-data) before your schema sees it.
 
 ## Matching requests
 
@@ -43,7 +43,7 @@ If the three match but the input is different, the result is `failed` and nothin
 
 ## Key lifetime
 
-A key counts for as long as the request is in your database. [Delete old requests](/database#delete-old-requests) says how long to keep it.
+Parade recognises a key for as long as its request is in your database. [Delete old requests](/database#delete-old-requests) says how long to keep each request.
 
 ## Supported input
 
@@ -58,4 +58,4 @@ const input = z.object({
 });
 ```
 
-The text is part of `outcome.evidence`, as `inputFingerprint`. `postgresStore()` saves a hash of it, but `outcome.evidence` has the text itself. If the input holds a customer's address, so does this text. Don't write it to a log that isn't allowed to hold personal data.
+You get this text back in `outcome.evidence`, as `inputFingerprint`. If the input holds a customer's address, the text does too, so don't write it to a log that isn't allowed to hold personal data. `postgresStore()` saves only a hash of it.

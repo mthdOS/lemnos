@@ -43,13 +43,15 @@ Connect the pool to your primary server, because a replica can be behind. Don't 
 
 ## Saved data
 
+The table doesn't keep everything exactly as it was:
+
 - **Results are saved as JSON.** The first caller gets what `execute` returned, and a repeat gets the saved copy, so a date arrives as text. If the result can't become JSON, for example because it holds a `bigint`, both get `unknown`.
 - **Errors keep their name and message.** Other fields are lost.
 - **The input is saved as a hash.** Results and error messages are plain text, so protect the table as carefully as you protect that data elsewhere.
 
 ## Crashed processes
 
-A process that runs an action writes to the table every 10 seconds that it's still there. After 30 seconds without that sign, a repeat of the request returns `unknown`. Parade doesn't run the action again.
+While a process runs an action, it writes to the table every 10 seconds to show that it's still running. After 30 seconds without that sign, a repeat of the request returns `unknown`. Parade doesn't run the action again.
 
 Look for the requests that someone has to check:
 
@@ -69,6 +71,8 @@ where execution_id = '…';
 `value` holds the result as JSON. For any other status, it holds the error as `{"name": "…", "message": "…"}`. If the action didn't happen, you can also delete the row, and the same request can run again.
 
 ## Database outages
+
+What an outage does depends on when it happens:
 
 - **Before the action runs,** `parade.execute()` throws. Send the request again with the same key.
 - **After the action has run,** Parade tries to save the result for about 30 seconds. If that fails, you get `unknown`.
@@ -90,7 +94,9 @@ Write an object with two functions. Parade calls `claim` before anything runs, a
 | `{ status: "existing", outcome }`     | It came before with the same `inputFingerprint`. `outcome` is a promise for its result. |
 | `{ status: "conflict", executionId }` | It came before with another `inputFingerprint`.                                         |
 
-- **One caller gets `claimed`,** even if a hundred ask at the same moment. Use a unique key for this. If you look for a row first and insert it afterwards, two callers can both find nothing.
+Your functions also have to keep these promises:
+
+- **Only one caller gets `claimed`,** even if a hundred ask at the same moment. Use a unique key for this. If you look for a row first and insert it afterwards, two callers can both find nothing.
 - **`outcome` waits for other processes too.** The first request may be running on another server. If that one has died, end the wait with an `unknown`, or repeats wait forever.
 - **`record` never replaces a saved result,** not even an `unknown`.
 

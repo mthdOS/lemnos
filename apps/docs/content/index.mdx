@@ -4,7 +4,7 @@ Parade is a TypeScript framework for running agent swarms.
 
 You write each agent as a function. Parade runs them on your own compute and saves the result of every step, such as a call to the model. If a server crashes, another continues from the saved state.
 
-You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade calls again only if you've said that this is safe. Otherwise it marks the call as `unknown`, so that someone can check.
+Agents can also call your own functions. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade calls again only if you've said that this is safe. Otherwise it marks the call as `unknown`, so that someone can check.
 
 Here is an agent that answers one support ticket:
 
@@ -27,17 +27,22 @@ const clerk = agent({
 
 ## Requirements
 
-- **The model.** You choose it and call it yourself, with any client.
-- **A server for swarms.** A swarm keeps its state on [Ursula](/ursula), an open-source server that you run. You don't need it to try Parade.
-- **A table in Postgres,** if you run actions outside a swarm. [Save requests](/database) has the SQL.
+To use Parade, you need:
+
+- **Node.js 22 or newer.**
+- **A language model.** You choose it and call it yourself, with any client.
+- **An [Ursula](/ursula) server, for swarms.** Ursula is open source, and a swarm keeps its state there. You don't need it to try Parade.
+- **A Postgres table, for actions outside a swarm.** [Save requests](/database) has the SQL.
 
 Parade has no hosted service. It contacts only your Ursula server and your database.
 
 ## Alternatives
 
-- Your agent answers one question and changes nothing. Call the model directly.
-- You need timers or schedules. Use a workflow engine such as [Temporal](https://temporal.io). A Parade agent can wait for other agents or for a person, but not for a date.
-- Your app is written in Python or Go. Parade works in TypeScript, and there is a [Rust version](/rust) for swarms.
+Parade is for agents that work in several steps or change data. Use another tool in these cases:
+
+- **If your agent answers one question and changes nothing,** call the model directly.
+- **If work has to start on a schedule or after a delay,** use a workflow engine such as [Temporal](https://temporal.io). A Parade agent can wait for other agents or for a person, but it can't wait for a date.
+- **If your app is written in Python or Go,** use a framework for that language. Parade only has a TypeScript version and, for swarms, a [Rust version](/rust).
 
 ## Next steps
 
