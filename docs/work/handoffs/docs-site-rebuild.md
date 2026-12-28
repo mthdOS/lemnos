@@ -27,7 +27,7 @@ Give Parade a documentation site on Sapling that covers actions, swarms and Rust
 
 ## Verification
 
-In `apps/docs`, with Sapling `13a34aa`:
+In `apps/docs`, with Sapling `e4c8835`:
 
 - `bun run check`: passes, with 57 examples and 32 error messages.
 - `bun run build`: passes. It stops on links that lead nowhere.

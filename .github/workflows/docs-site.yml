@@ -49,6 +49,10 @@ jobs:
       - run: bun run symbols
       - run: bun run check
       - run: bun run build
+        env:
+          # The footer shows the repository's stars. Runners share addresses, so without a token
+          # GitHub may refuse to give the number.
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Deploy to Cloudflare
         if: >-
           github.event_name == 'push' &&
