@@ -112,7 +112,7 @@ Saved errors keep only their `name` and `message`, so check those. A check of th
 
 ## Failed steps
 
-If a step throws and you don't catch it, the task waits a moment and starts again from its last saved step. After three failures at the same step, the task fails with the last error.
+If a step throws and you don't catch it, the task waits a moment and starts again from its last saved step. After three failures at the same step, the task fails with the last error. It also fails if ten workers in a row die at the same step.
 
 If you catch the error and go on, Parade saves it as the result of that step. The step then throws the same error on every later try:
 

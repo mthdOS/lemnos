@@ -74,7 +74,7 @@ where execution_id = '…';
 
 What an outage does depends on when it happens:
 
-- **Before the action runs,** `parade.execute()` throws. Send the request again with the same key.
+- **Before the action runs,** `parade.execute()` throws. Send the request again with the same key. If that returns `unknown` after a wait, the request may have been saved although the answer got lost. [Settle it](#crashed-processes) by hand.
 - **After the action has run,** Parade tries to save the result for about 30 seconds. If that fails, you get `unknown`.
 - **If your database fails over to a replica,** the replica can miss the last requests, and a repeat of those runs their action again. To prevent this, use synchronous replication. `synchronous_commit = off` has the same risk when the database server crashes.
 
