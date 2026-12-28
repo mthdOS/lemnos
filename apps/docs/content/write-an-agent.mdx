@@ -1,6 +1,6 @@
 # Write an agent
 
-An agent is a function that does one task. It gets its input and a `task`, and does its work through three calls.
+An agent is a function that does one task. It gets its input and a `task`, and does its work through the functions of `task`.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -21,17 +21,19 @@ export const clerk = agent({
 
 `chooseAmount` is your own call to a model, and `refundPayment` is an [action](/write-an-action).
 
+There are three of them:
+
 | Call                           | Use it for                                                               |
 | ------------------------------ | ------------------------------------------------------------------------ |
 | `task.step(name, work)`        | Work that changes nothing outside the agent, such as a call to the model |
 | `task.act(action, input)`      | Work that changes data outside the agent, such as a refund               |
 | `task.delegate(agent, inputs)` | Work that other agents can do at the same time                           |
 
-Each call is a step. When it's done, Parade saves its result. After a crash, `run` starts again from the top, and every saved step returns its saved result at once. The same happens after `task.delegate()`, after a person has answered, and when a worker stops. So code outside a step runs many times.
+Each call is a step. When a step is done, Parade saves its result. After a crash, `run` starts again from the top, and every step that is done returns its saved result at once. `run` also starts again after `task.delegate()`, after a person has answered, and when a worker stops. Code outside a step can therefore run many times.
 
 ## Call the model in a step
 
-The function that you give to `task.step()` can run more than once, for example if the server dies while the model is answering. So it shouldn't send, pay or change anything. Use an action for that.
+The function that you give to `task.step()` can run more than once, for example if the server dies while the model is answering. If it sent an email, that email could go out twice. Use an action for anything that sends, pays or changes something.
 
 Give `task.signal` to the model's client, so that the call stops when the step runs out of time or the worker loses the task:
 
@@ -41,11 +43,11 @@ const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.si
 
 ## Run an action
 
-`task.act()` runs an [action](/write-an-action) for the user that the run belongs to, and makes the key for you. It returns the same [statuses](/results) as `parade.execute()`, except `cancelled`. An action that is denied, or whose input is wrong, doesn't stop the agent. You get the status and can go on.
+`task.act()` runs an [action](/write-an-action) for the user that the run belongs to, and makes the key for you. It returns the same [statuses](/results) as `parade.execute()`, except `cancelled`. If an action is denied, the agent gets the status `denied`. If its input is wrong, the agent gets `failed`. It can go on in both cases.
 
 ## Let the model call actions
 
-Models can ask you to call a function. Put the question in a step and the call in an action, and repeat until the model has its answer:
+A model can ask you to call a function. Ask the model in a step, run the function that it asks for as an action, and repeat until the model has its answer:
 
 ```ts
 const support = agent({
@@ -94,19 +96,19 @@ Each answer has the status `succeeded` and what the agent returned, or `failed` 
 
 ## Repeatable steps
 
-When a task starts again, Parade matches your calls to the saved steps by position and name. So `run` has to make the same calls in the same order.
+When a task starts again, Parade matches your calls to the saved steps by position and name. That only works if `run` makes the same calls in the same order every time:
 
-- **Put anything that can change inside a step.** That means the model, the time, random numbers, and data that you load.
-- **Wait for each step before the next one.** Two at once, as in `Promise.all`, fail the task. Use `task.delegate()` to work in parallel. Two calls inside one step are fine, but both run again if one of them fails.
-- **Put the item in the step's name** when you loop over a list whose order can change, as in `task.step("read " + file, …)`. Parade compares names, and not what the step works on. Two steps with the same name that swap places get each other's results.
+- **Put anything that can change inside a step.** Calls to the model can change, and so can the time, random numbers, and data that you load.
+- **Wait for each step before you start the next one.** If two steps run at once, as in `Promise.all`, the task fails. To work in parallel, use `task.delegate()`, or make several calls inside one step. If one of those calls fails, all of them run again.
+- **Put the item in the step's name** when you loop over a list whose order can change, as in `task.step("read " + file, …)`. Parade compares only the names, so two steps with the same name that swap places get each other's results.
 
 If a saved step has another name than the one you call, the task fails with a message that names both.
 
 ## Return plain data
 
-Inputs and results are saved as JSON. A date becomes text, so an agent's schema should accept text, for example with `z.coerce.date()`. `Map` and `Set` become empty objects and `NaN` becomes `null`, without an error. A `bigint` fails the task. Only an action gives you a status instead, which is `failed` if the `bigint` is in the input and `unknown` if it's in the result.
+Inputs and results are saved as JSON. A date becomes text, so an agent's schema should accept text, for example with `z.coerce.date()`. `Map` and `Set` become empty objects and `NaN` becomes `null`, without an error. A `bigint` fails the task, except with `task.act()`. There you get a status instead: `failed` for a `bigint` in the input, and `unknown` for one in the result.
 
-Errors keep only their `name` and `message`. Check those, and not the class of the error or its other fields.
+Saved errors keep only their `name` and `message`, so check those. A check of the error's class can work on the first try and fail after a restart.
 
 ## Failed steps
 

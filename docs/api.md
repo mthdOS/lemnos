@@ -553,7 +553,7 @@ Another store needs one order per stream that all readers agree on, and reads th
 
 ## Export boundary
 
-The intended v0 exports are:
+The package exports:
 
 ```ts
 export {

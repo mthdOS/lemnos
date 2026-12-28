@@ -18,7 +18,7 @@ const parade = createParade({
 
 Only `{ approved: true }` lets the action run. A no, an error and a missing `approve` all end as `rejected`.
 
-This only works while the process is running. If it stops before the answer comes, a repeat of the request returns `unknown`, and [someone has to check it](/database#crashed-processes).
+Your process has to keep running until the answer comes. If it stops before that, a repeat of the request returns `unknown`, and [someone has to check it](/database#crashed-processes).
 
 ## Ask from a swarm
 
@@ -47,9 +47,11 @@ app.post("/approvals", async (request, response) => {
 });
 ```
 
-Check who is answering, as above. `decide` accepts an answer from anyone who can call it.
+Check who is answering, as this handler does, because `decide` accepts an answer from anyone who can call it.
 
-Pass `approve` in every process that runs workers. A worker without it rejects the action, even after a yes.
+Pass `approve` to `createSwarm()` in every process that runs workers. A worker without it rejects the action, even after a yes.
+
+These rules apply to a pending approval:
 
 - **The first answer counts.** `decide` returns that one, so a second person sees what the first one chose. After the time limit, it returns `{ approved: false }`.
 - **Without an answer, the action is `rejected`** after `expiresInMs`, or after a day if you leave it out.
@@ -57,4 +59,4 @@ Pass `approve` in every process that runs workers. A worker without it rejects t
 - **A yes only covers the input that the person saw.** If a deploy changes what your schema returns, the action is `rejected`. The same happens if your schema fills in the current time or a random ID.
 - **The person may be asked twice.** If a server dies just after it sent the question, Parade calls `approve` again with the same `approvalId`. Use that ID to update your first message instead of sending a second one.
 
-`approve` can also answer a swarm at once with `{ approved: true }`, within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Parade saves that yes too, so it can [repeat the action after a crash](/crashes#approved-actions) without asking again.
+In a swarm, `approve` can also return `{ approved: true }` instead of `pending`. It has to do so within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Parade saves this yes too, so it can [repeat the action after a crash](/crashes#approved-actions) without asking again.

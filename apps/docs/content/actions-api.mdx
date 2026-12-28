@@ -137,7 +137,7 @@ type ExecutionEvidence = {
 };
 ```
 
-[Handle the result](/results) explains each status. `executionId` is empty if the request was cancelled before Parade looked up its key, if it stopped waiting for an identical request, or if a swarm refused its input. `inputFingerprint` can be empty too. Otherwise it [holds the input as text](/keys#supported-input).
+[Handle the result](/results) explains each status. `executionId` is empty if the request was cancelled before Parade looked up its key, if it stopped waiting for an identical request, or if a swarm refused its input. `inputFingerprint` [holds the input as text](/keys#supported-input). It is empty if the request was cancelled before Parade looked up its key, or if a swarm refused the input or lost the action's outcome.
 
 ## knownFailure()
 
@@ -191,7 +191,7 @@ type PostgresOptions = {
 };
 ```
 
-Each call to `query` must be saved when it returns, so don't pass a client that is inside a transaction.
+What a call to `query` writes must be saved when the call returns, so don't pass a client that is inside a transaction.
 
 ## memoryStore()
 

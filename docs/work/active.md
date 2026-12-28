@@ -3,16 +3,9 @@
 ## Publish Parade
 
 - State: `BLOCKED`, waiting for the account owner
-- Goal: Put the package on npm and the documentation online.
-- Exit condition: `npm install @mthd/parade` works, and `parade.method.computer` shows the documentation.
-- Handoff: `docs/work/handoffs/publish-parade.md`, and `docs/work/handoffs/release-0.4.0.md` for the package
-
-## Documentation site
-
-- State: `REVIEW`
-- Goal: A documentation site on Sapling that covers actions, swarms and Rust, and matches the code.
-- Exit condition: The branch is merged.
-- Handoff: `docs/work/handoffs/docs-site-rebuild.md`
+- Goal: Put the documentation online, and let CI stage the next version of `@mthd/parade`.
+- Exit condition: `parade.method.computer` shows the documentation, and npm accepts a staged version from `publish.yml`.
+- Handoff: `docs/work/handoffs/publish-parade.md`
 
 ## Open points
 
@@ -23,3 +16,5 @@ Nobody works on these.
 - The Postgres store is not tested behind a connection pooler such as PgBouncer.
 - Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
 - Swarms are not tested with workers on separate machines, or under power loss.
+- Sapling and Compose, which the documentation site uses, have no license file, and this repository is public.
+- `AGENTS.md` does not match the code in two places. It says that `streams/` depends only on errors, but `streams/ursula.ts` imports `rules.ts`. It also lists checks in `tooling/checks`, which is empty.

@@ -2,11 +2,11 @@
 
 When a server dies, another worker continues its tasks from their last saved step. You only have to decide what happens to an action that was running at that moment.
 
-Its call may have gone through. Parade can't tell, because the process that would have saved the result is gone. It also can't tell when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
+The action may have gone through. Parade can't tell, because the process that would have saved the result is gone. Parade has the same problem when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
 
 ## Set `recover`
 
-Set `recover` on each action that a swarm uses:
+For each action that a swarm uses, choose what Parade does when it can't tell whether the action happened:
 
 | `recover`  | What Parade does                                  | Use it when                                                                       |
 | ---------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -26,7 +26,7 @@ const refundPayment = capability({
 });
 ```
 
-Earlier calls can still be on their way when the next one starts. Only the key stops the provider from carrying out all of them.
+An earlier call can still be on its way when Parade makes the next one. Only the key stops the provider from carrying out both.
 
 With a function, return `{ result }` if you find the action, and `undefined` if you don't:
 
@@ -44,15 +44,17 @@ const sendInvoice = capability({
 });
 ```
 
-`undefined` doesn't mean that it didn't happen. The mail may show up a moment later. So Parade asks again, up to five times in about six seconds, and then gives you `unknown`. It never runs `execute` a second time.
+If your function returns `undefined`, the action may still have happened, because the mail can show up a moment later. Parade therefore asks up to five times in about six seconds, and then gives you `unknown`. It never runs `execute` a second time.
 
-`"repeat"` also stops after five tries. `parade.execute()` doesn't use `recover` at all, because your own code is there to handle the `unknown`.
+`"repeat"` also gives you `unknown` after five tries.
+
+Only swarms use `recover`. After `parade.execute()`, your own code is still there to handle the `unknown`.
 
 ## Approved actions
 
-With `"repeat"`, Parade uses the yes that the action already got, and doesn't ask again. It makes no difference whether `approve` said yes at once or the answer came through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
+If a person has approved an action, `"repeat"` runs it again without asking them again. The same goes for a yes that `approve` returned at once, without [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
 
-The yes only covers the input that was approved. If your schema returns something else after the crash, for example because you deployed a change, Parade doesn't repeat the action and the result is `unknown`.
+The yes only covers the input that was approved. If your schema returns something else after the crash, for example because you deployed a change, Parade doesn't repeat the action and the result is `unknown`. The same happens to an action that needed no approval on the first try, but needs it now.
 
 ## Unknown actions
 

@@ -1,18 +1,18 @@
 # Deploy new code
 
-A run can be open while you deploy. Its tasks then continue with your new code, and use the steps that the old code saved.
+If a run is still open when you deploy, its tasks continue with your new code and use the steps that the old code saved.
 
-That works as long as the agent still [takes the same steps](/write-an-agent#repeatable-steps):
+A half-done task only continues correctly if the agent still [takes the same steps](/write-an-agent#repeatable-steps). What happens to it depends on what you change:
 
-| What you change                                                                                                                          | What happens to a task that is half done                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| The prompt or the code inside a step                                                                                                     | It continues. Saved steps keep their old results.                                                            |
-| The rules or the code of an action, but not its name                                                                                     | It continues. Actions that have ended keep their results.                                                    |
-| You add a step after all the others                                                                                                      | It continues.                                                                                                |
-| You add, remove, move or rename a step that it has already done. The name of an action, or of an agent that you delegate to, counts too. | It fails, if the names no longer match. If they do match, it takes the wrong step's result without an error. |
-| The shape of what a step returns                                                                                                         | It continues with the old shape, so your code has to accept both.                                            |
-| The input's schema                                                                                                                       | It fails if the saved input doesn't fit.                                                                     |
-| The agent's name                                                                                                                         | It waits until a worker has an agent with the old name.                                                      |
+| What you change                                                                                                                                                                                                     | What happens to a task that is half done                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| The prompt or the code inside a step                                                                                                                                                                                | It continues. Saved steps keep their old results.                                                                   |
+| The rules or the code of an action, but not its name                                                                                                                                                                | It continues. Actions that have ended keep their results.                                                           |
+| You add a step after all the others                                                                                                                                                                                 | It continues.                                                                                                       |
+| You add, remove, move or rename a step that the task has already done. The names of its actions and of the agents that it delegates to count too, even for an action that is still running or waiting for approval. | It fails if a name no longer matches. If the names still match, it takes the wrong step's result, without an error. |
+| The shape of what a step returns                                                                                                                                                                                    | It continues with the old shape, so your code has to accept both.                                                   |
+| The input's schema                                                                                                                                                                                                  | It fails if the saved input doesn't fit.                                                                            |
+| The agent's name                                                                                                                                                                                                    | It waits until a worker has an agent with the old name.                                                             |
 
 A task that hasn't started yet uses the new code from its first step.
 
@@ -32,6 +32,6 @@ Parade can't list the runs that are open. Save the `runId` of each run that you 
 
 ## Update Parade
 
-Update everything that uses the swarm: workers, and the code that starts runs or passes on approvals.
+Read the [release notes](https://github.com/mthdOS/parade/releases) first. Then update everything that uses the swarm: the workers, and the code that starts runs or passes on approvals.
 
-Old and new workers can run side by side while you do. If a new one writes something that an old one can't read, the old one leaves that run to the others and sends an `UnreadableStreamError` to `onError`.
+Old and new workers can run side by side during the update. If a new worker writes something that an old one can't read, the old worker leaves that run to the others and sends an `UnreadableStreamError` to `onError`.

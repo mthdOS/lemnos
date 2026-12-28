@@ -2,7 +2,7 @@
 
 In production, a swarm keeps its state on [Ursula](https://github.com/tonbo-io/ursula), an open-source server for lists of events. Every worker reads and writes the state of your runs there.
 
-While you develop, use `memoryStreams()` instead. It works in one process, and forgets everything when that ends.
+While you develop, use `memoryStreams()` instead. It works in one process, and forgets everything when that process ends.
 
 ## Start a server
 
@@ -37,7 +37,7 @@ Then start it, with a volume for the data:
 
 ```bash
 docker run -d --name ursula --restart unless-stopped -p 127.0.0.1:4437:4437 \
--v "$PWD/ursula.toml:/etc/ursula/ursula.toml:ro" \
+  -v "$PWD/ursula.toml:/etc/ursula/ursula.toml:ro" \
   -v ursula-data:/var/lib/ursula \
   ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1
 ```
@@ -61,7 +61,7 @@ A bucket holds the runs of one swarm, and Parade creates it. Its name has 4 to 6
 
 ## Restrict access
 
-Ursula has no login. Whoever can reach it can read every input and result, start runs and approve actions. Put it on a private network, or behind a proxy that checks a login. Parade sends your `headers` with each request:
+Ursula has no login. Whoever can reach it can read every input and result, start runs and approve actions. Put it on a private network, or behind a proxy that checks a login. If you use a proxy, put what it expects in `headers`, and Parade sends them with each request:
 
 ```ts
 const streams = ursulaStreams({
@@ -79,7 +79,7 @@ An action that is running when the server goes away runs to its end. If its resu
 
 ## Storage limits
 
-Parade never deletes anything on the server. The configuration above has room for 64 MB in each of its 8 groups. When a group is full, writes to it fail with `Ursula did not answer for a minute`, and the runs in it wait until you delete something.
+Parade never deletes anything on the server. The configuration above has room for 64 MB in each of its 8 groups. When a group is full, writes to it fail with `Ursula did not answer for a minute`, as in an outage, and the runs in it wait until you delete something. To store more, let Ursula move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).
 
 Ursula calls each list of events a stream. Parade uses these:
 
@@ -100,9 +100,7 @@ curl -X DELETE http://127.0.0.1:4437/support/task-tickets-2027-01-04-0
 curl -X DELETE http://127.0.0.1:4437/support/run-tickets-2027-01-04
 ```
 
-Keep the `runs` stream. Once all the other streams of a run are deleted, you can use its `runId` again. If you leave a task's stream behind, the new run takes its old results from there. The new run also has the same keys as the old one, so a provider that still remembers a key won't do that action again.
-
-Ursula can also move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).
+Keep the `runs` stream. Once all the other streams of a run are deleted, you can use its `runId` again. If you leave a task's stream behind, the new run uses the old results in it. The actions of the new run also have the same keys as before, so a provider that still remembers a key won't do that action again.
 
 ## Large runs
 

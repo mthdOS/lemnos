@@ -15,38 +15,33 @@ main
   → human approval with 2FA
   → public registry
   → verification, tag, GitHub release
-  → first stable release only: the docs site says that the package is on npm
 ```
 
 Requirements:
 
 - npm CLI ≥ 11.15.0 locally (staged publishing GA, 2026-05-22); CI pins
   `npm@11.19.0`. Node ≥ 22.14 required by both staged and trusted publishing.
-- Package exists on the registry with a trusted publisher configured for
-  `publish.yml` and the `npm-release` environment. The workflow cannot stage a
-  package that does not exist, so publish the first version by hand.
+- The package has a trusted publisher for `publish.yml` and the `npm-release`
+  environment. The next section sets it up.
 - Account 2FA enabled. Approval always requires 2FA; a granular token with
   "bypass 2FA" cannot approve a staged package.
 
-## THE FIRST VERSION
+## SET UP TRUSTED PUBLISHING
 
-npm can only stage a version of a package that exists, so the first one is published by hand:
+Do this once. Until it is done, the workflow cannot stage a version.
 
-1. Build the tarball from a clean checkout of `main`: `bun install --frozen-lockfile`, `bun run rules`, `bun run build`, then `npm pack ./packages/ts`.
-2. Publish that file, with an account that may write to the `@mthd` organization: `npm publish ./mthd-parade-<version>.tgz --access public`.
-3. On npmjs.com, add a trusted publisher to the package: repository `mthdOS/parade`, workflow `publish.yml`, environment `npm-release`. Allow only `npm stage publish`.
-4. On GitHub, limit the `npm-release` environment to the `main` branch.
-5. Go on with "Verify public registry" and "Finalize" below.
-
-Every later version uses the steps from here on.
+1. On npmjs.com, add a trusted publisher to the package: repository
+   `mthdOS/parade`, workflow `publish.yml`, environment `npm-release`. Allow
+   only `npm stage publish`.
+2. On GitHub, limit the `npm-release` environment to the `main` branch.
 
 ## PREPARE
 
 1. Confirm the release source is `main`. The workflow fails on any other ref.
 2. Confirm CI is green on the release commit.
 3. Select the package version in `packages/ts/package.json`:
-   - `next` channel: prerelease version only, e.g. `0.3.0-rc.1`.
-   - `latest` channel: stable version only, e.g. `0.3.0`.
+   - `next` channel: prerelease version only, e.g. `0.5.0-rc.1`.
+   - `latest` channel: stable version only, e.g. `0.5.0`.
 4. Commit the version bump to `main` through a reviewed PR.
 5. Confirm the version does not already exist: `npm view @mthd/parade@<version>`.
 
@@ -107,7 +102,7 @@ npm stage approve <stage-id>        # publishes to the registry
 After approval:
 
 ```sh
-npm view @mthd/parade versions --json      # exact version present
+npm view @mthd/parade versions --json      # exact version present; 0.0.0-stage is npm's own placeholder
 npm view @mthd/parade dist-tags --json     # next → rc, latest → stable
 npm view @mthd/parade@<version> dist.integrity
 mkdir /tmp/parade-registry && cd /tmp/parade-registry && npm init -y && npm pkg set type=module
@@ -136,10 +131,6 @@ Also verify: a duplicate replay returns the recorded outcome,
    `git push origin v<version>`. Unsigned or unverified tags are a defect;
    the repository sets `tag.gpgsign true` so plain `git tag` also signs.
 2. Create the GitHub Release for the tag; attach the staged tarball sha256.
-3. First stable release only: remove the note in
-   `apps/docs/content/quickstart.mdx` that says the package is not on npm.
-   Never remove it before `npm view @mthd/parade dist-tags` shows
-   `latest` = the stable version.
 
 ## ROLLBACK / REJECTION
 
