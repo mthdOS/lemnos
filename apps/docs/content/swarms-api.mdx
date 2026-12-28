@@ -226,7 +226,10 @@ type Streams = {
   writer?(stream: string): StreamWriter;
 };
 
-type StreamWriter = (events: readonly unknown[], offset?: string) => Promise<StreamBatch>;
+type StreamWriter = (
+  events: readonly unknown[],
+  offset?: string,
+) => Promise<StreamBatch>;
 
 type StreamBatch = {
   readonly events: readonly unknown[];
