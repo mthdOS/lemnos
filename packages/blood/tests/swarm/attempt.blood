@@ -221,11 +221,31 @@ test "an action that waits for a person is not an unknown one, until it starts a
     assert last.attempt.history.unknown_actions() == [0]
 }
 
+/// Freezes a worker while it asks, or just after it got a yes, and lets another repeat the action.
+priv fn repeat_after_asking(print: str, approved: bool) -> Vec<Ask> {
+    let world = world()
+    let asking = freeze_in_action(mut world, .Repeat)
+    let _ = asking.tell(mut world, .Approving)
+    if approved { assert asking.tell(mut world, .Approved)[0] is .Claimed(_) }
+    // An append that is sent twice can arrive once more, much later.
+    world.task.push(world.task[1].clone())
+    let next = join(mut world, "b", .Some("a"))
+    let _ = next.tell(mut world, send("first", .Repeat))
+    let _ = next.tell(mut world, .Claiming(print.clone()))
+    next.tell(mut world, .Approving)
+}
+
+test "a yes that was given at once covers a repeat with the same input, and nothing else does" {
+    assert repeat_after_asking("print", true) == [Ask.Decided(true)]
+    assert repeat_after_asking("changed", true) == [Ask.Decided(false)]
+    assert repeat_after_asking("print", false) == [Ask.Decided(false)]
+}
+
 test "a time limit while asking is not a person's no" {
     let world = world()
     let asking = freeze_in_action(mut world, .None)
     assert asking.tell(mut world, .Approving)[0] is .AskPerson(_)
-    let _ = asking.tell(mut world, .Claiming("print"))
+    let _ = asking.tell(mut world, .Approved)
     let _ = asking.tell(mut world, .TimedOut(100.0))
     assert asking.tell(mut world, recording(.Rejected)) == [Ask.Recorded]
     assert asking.attempt.history.action(0).map { move action => action.outcome.is_none() } == .Some(true)

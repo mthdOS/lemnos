@@ -42,15 +42,15 @@ priv fn Attempt.execute(mut attempt: Attempt, input: str, is_repeat: bool, mut a
 }
 
 /// Keeps the claim in the task's stream, so that only the latest attempt can start an action.
-fn Attempt.claim_action(mut attempt: Attempt, mut asks: Vec<Ask>) {
+fn Attempt.claim_action(mut attempt: Attempt, approved: bool, mut asks: Vec<Ask>) {
     if attempt.phase != .Running { return asks.push(.StoreFailed(plain("The attempt has ended."))) }
     let index = attempt.next
     if attempt.history.action(index) is .Some(action) {
         if !action.is_waiting { return asks.push(.Claimed(action.execution_id)) }
-        return attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: action.execution_id, capability: action.capability, input: action.input }, mut asks)
+        return attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: action.execution_id, capability: action.capability, input: action.input, approved }, mut asks)
     }
     let .Some(.Act { name, input, .. }) = attempt.call.clone() else { return }
-    attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: attempt.new_id(), capability: name.clone(), input: input.clone() }, mut asks)
+    attempt.log(.ActionStart, .ActionStart { attempt: attempt.number, index, execution_id: attempt.new_id(), capability: name.clone(), input: input.clone(), approved }, mut asks)
 }
 
 /// Uses the answer that a person has given, or asks for one. A yes counts only for the input that
@@ -61,7 +61,10 @@ fn Attempt.approve(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>
         return
     }
     let .Some(action) = attempt.history.action(attempt.next) else { return }
-    if run.decision(attempt.approval_id(action)) is .Some(approved) {
+    let decision = run.decision(attempt.approval_id(action))
+    // A yes that was given at once also covers a repeat, like one that came later.
+    if decision.is_none() && action.is_approved { decision = .Some(true) }
+    if decision is .Some(approved) {
         let is_same = if action.shown is .Some(shown) { shown.input_fingerprint == attempt.input_fingerprint } else { false }
         return asks.push(.Decided(approved && is_same))
     }

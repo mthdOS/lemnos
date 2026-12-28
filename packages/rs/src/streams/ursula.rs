@@ -95,9 +95,12 @@ impl Ursula {
         headers: impl IntoIterator<Item = (Text, Text)>,
     ) -> Result<Self, ConfigurationError> {
         let bucket = bucket.into();
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        let is_plain =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
         if !(4..=64).contains(&bucket.len()) || !bucket.chars().all(is_plain) {
-            return Err(refused("An Ursula bucket must be 4 to 64 letters, digits, - or _."));
+            return Err(refused(
+                "An Ursula bucket must be 4 to 64 lowercase letters, digits, - or _.",
+            ));
         }
         let mut all = HeaderMap::new();
         for (name, value) in headers {

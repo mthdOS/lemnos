@@ -73,6 +73,15 @@ describe.each(implementations)("%s", (_, create) => {
     expect((await streams.read(stream)).events).toHaveLength(10);
   });
 
+  it("keeps streams with long names apart", async () => {
+    const streams = create();
+    const long = `${name()}-${"x".repeat(100)}`;
+    await streams.append(`${long}.1`, numbers(1, 1));
+    await streams.append(`${long}.2`, numbers(2, 1));
+    expect((await streams.read(`${long}.1`)).events).toEqual(numbers(1, 1));
+    expect((await streams.read(`${long}.2`)).events).toEqual(numbers(2, 1));
+  });
+
   it("carries text in any script", async () => {
     const streams = create();
     const stream = name();
@@ -83,3 +92,10 @@ describe.each(implementations)("%s", (_, create) => {
     expect(await followed).toEqual(events);
   });
 });
+
+it.each(["abc", "Uppercase", "with space", "x".repeat(65)])(
+  "refuses the bucket name %j",
+  (bucket) => {
+    expect(() => ursulaStreams({ url: "http://127.0.0.1:1", bucket })).toThrow("lowercase");
+  },
+);

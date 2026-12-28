@@ -22,6 +22,22 @@ test "an append creates what is missing" {
     assert exchange.step(answer(204, .None, false)) == [Ask.Done]
 }
 
+/// What Ursula calls this stream in a bucket with the longest name.
+priv fn named(stream: str) -> str {
+    let exchange = Exchange.new()
+    let asks = exchange.step(.Begin { goal: .Append, url: "http://u", bucket: "b".repeat(64), stream: stream.clone(), offset: .None, now: 0.0 })
+    let .Send { url, .. } = asks[0] else { return "" }
+    url[74..url.len()].clone()
+}
+
+test "a name that is too long for Ursula ends in a hash" {
+    let run = "r".repeat(46)
+    assert named("task-$run-0.1.2") == "task-$run-0.1.2"
+    let long = named("task-$run-0.1.23")
+    assert long.len() == 57 && long.starts_with("task-rrr")
+    assert long != named("task-$run-0.1.24") && long == named("task-$run-0.1.23")
+}
+
 test "a server that is busy is asked again, for a minute" {
     let exchange = Exchange.new()
     let _ = begin(mut exchange, .Read)
