@@ -114,10 +114,11 @@ pub fn Worker.step(mut worker: Worker, event: Event) -> Vec<Ask> {
 }
 
 priv fn Worker.listed(mut worker: Worker, lines: Vec<Listed>) {
-    let ended: Set<str> = Set.new()
-    for line in lines { if line.change == .Ended { let _ = ended.insert(line.run.clone()) } }
-    for line in lines {
-        if line.change == .Ended || ended.contains(line.run) || worker.runs.contains(line.run) { continue }
+    // A run's last line counts: its id is free again once its streams have been deleted.
+    let known: Set<str> = Set.new()
+    for i in 0..lines.len() {
+        let line = lines[lines.len() - 1 - i]
+        if !known.insert(line.run.clone()) || line.change == .Ended || worker.runs.contains(line.run) { continue }
         worker.runs.insert(line.run.clone(), parade.run.Run.new())
         worker.asks.push(.Follow { run: line.run.clone(), stream: "run-${line.run}" })
     }

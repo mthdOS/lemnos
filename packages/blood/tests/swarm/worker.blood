@@ -60,6 +60,19 @@ test "a worker lets go of a run that it cannot read, and of no other" {
     assert worker.busy.len() == 1
 }
 
+priv fn line(change: Change, run: str) -> Listed { Listed { change, run: run.clone() } }
+
+test "a worker that starts late follows only what is still open, and an id that is used again" {
+    let worker = Worker.new()
+    let asks = worker.step(.Listed(.Read([
+        line(.Started, "again"), line(.Started, "over"), line(.Started, "open"), line(.Ended, "over")
+        line(.Ended, "again"), line(.Started, "again"), line(.Ended, "again"), line(.Started, "again")
+    ])))
+    let followed: Vec<str> = []
+    for ask in asks { if ask is .Follow { run, .. } { followed.push(run.clone()) } }
+    assert followed == ["again", "open"]
+}
+
 test "lines of a type from a later version are unreadable, and ordinary ones are read" {
     for (change, readable) in [("paused", false), ("started", true)] {
         let text = "{\"type\":\"listed\",\"lines\": [ {\"type\":\"$change\",\"run\":\"r\"} ] }"

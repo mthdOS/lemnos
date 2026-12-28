@@ -1,11 +1,7 @@
 //! What only Rust can do for one attempt at a task: run the agent and its capabilities, and stop
 //! them at the time limit.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use tokio::{
     sync::{mpsc, oneshot},
@@ -210,7 +206,6 @@ impl Attempt {
             claim: tell.claim.clone(),
             tell: tell.tell.clone(),
             approve: shared.approve.clone(),
-            input_fingerprint: Mutex::default(),
         };
         let work = match capability.execute(input, evidence, host, caller) {
             Ok(work) => work,

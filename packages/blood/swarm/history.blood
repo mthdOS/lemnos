@@ -22,8 +22,9 @@ pub enum Line {
     Attempt { attempt: u64 }
     /// `error` is set instead of `result` when the agent caught this step's error.
     Step { attempt: u64, index: u64, name: str, @std.Json(raw: true, omit_empty: true) result: str = "", @std.Json(omit_empty: true) error: Option<parade.run.Failure> }
-    /// Written before an action runs, so a later attempt knows it may have happened.
-    ActionStart { attempt: u64, index: u64, execution_id: str, capability: str, @std.Json(raw: true, omit_empty: true) input: str = "" }
+    /// Written before an action runs, so a later attempt knows it may have happened. `approved`
+    /// when the approver has just said yes to the input that it was shown.
+    ActionStart { attempt: u64, index: u64, execution_id: str, capability: str, @std.Json(raw: true, omit_empty: true) input: str = "", approved: bool = false }
     /// A person has to approve the action first. It has not run, and cannot until it starts again.
     ActionWait { attempt: u64, index: u64, input_fingerprint: str }
     ActionOutcome { attempt: u64, index: u64, outcome: Outcome }
@@ -42,6 +43,8 @@ pub struct Action {
     pub shown: Option<Shown>
     /// A person has to answer first, and nothing has run.
     pub is_waiting: bool
+    /// The approver said yes at once. An answer that came later is in the run's stream.
+    pub is_approved: bool
     pub outcome: Option<Outcome>
 }
 
@@ -65,9 +68,10 @@ pub fn History.apply(mut history: History, line: Line) {
         .Step { attempt, index, name, result, error } => if attempt == history.latest_attempt && index == history.steps.len() {
             history.steps.push(Step { name: name.clone(), result: result.clone(), error: error.clone() })
         }
-        .ActionStart { attempt, index, execution_id, capability, input } => if attempt == history.latest_attempt {
-            let action = history.actions.get_cloned(index) ?? Action { execution_id: execution_id.clone(), capability: capability.clone(), input: input.clone(), shown: .None, is_waiting: false, outcome: .None }
+        .ActionStart { attempt, index, execution_id, capability, input, approved } => if attempt == history.latest_attempt {
+            let action = history.actions.get_cloned(index) ?? Action { execution_id: execution_id.clone(), capability: capability.clone(), input: input.clone(), shown: .None, is_waiting: false, is_approved: false, outcome: .None }
             action.is_waiting = false
+            if approved { action.is_approved = true }
             history.actions.insert(index, move action)
         }
         .ActionWait { attempt, index, input_fingerprint } => if attempt == history.latest_attempt && history.actions.get_cloned(index) is .Some(action) {

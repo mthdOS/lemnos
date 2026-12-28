@@ -15,12 +15,14 @@ type Refund = { amount: number };
 function refunds(approve?: SwarmApproveHandler, streams: Streams = memoryStreams()) {
   const authorize = vi.fn(() => true);
   const execute = vi.fn(({ amount }: Refund) => ({ refunded: amount }));
+  const recover = "repeat";
   const refund = capability({
     name: "payments.refund",
     input: anyObject<Refund>(),
     authorize,
     approval: () => true,
     execute,
+    recover,
   });
   const clerk = agent({
     name: "clerk",
@@ -59,6 +61,25 @@ describe("approval in a swarm", () => {
     const worker = swarm.work();
     expect(await (await start()).outcome(soon())).toMatchObject({ result: status });
     expect(execute).toHaveBeenCalledTimes(times);
+    await worker.stop();
+  });
+
+  it("repeats a lost action without asking again after a yes given at once", async () => {
+    const streams = memoryStreams();
+    const machine = machineOn(streams);
+    const approve = vi.fn(() => ({ approved: true }));
+    const { swarmOn, start, execute } = refunds(approve, streams);
+    execute.mockImplementationOnce(({ amount }) => {
+      machine.kill();
+      return { refunded: amount };
+    });
+    swarmOn(machine.streams).work({ silentAfterMs: 200 });
+    const run = await start();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+    const worker = swarmOn(streams).work({ silentAfterMs: 200 });
+    expect(await run.outcome(soon())).toMatchObject({ result: "succeeded", unknownActions: [] });
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(approve).toHaveBeenCalledTimes(1);
     await worker.stop();
   });
 

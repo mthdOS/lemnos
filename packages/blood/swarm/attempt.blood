@@ -61,8 +61,9 @@ pub enum Event {
     Claiming { @std.Json(rename: "inputFingerprint") input_fingerprint: str }
     /// The execution needs a person's approval.
     Approving
-    /// The person will answer later, but not after `expiresAt`. If they answer at once, the
-    /// execution comes back with `Claiming`, because it is about to run.
+    /// The answer was yes, at once. The execution is about to run, and waits for `Claimed`.
+    Approved
+    /// The person will answer later, but not after `expiresAt`.
     Pending { @std.Json(rename: "expiresAt") expires_at: f64 }
     Recording { outcome: parade.history.Outcome, problem: Option<str> }
     Executed
@@ -208,7 +209,11 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
         .Claiming(input_fingerprint) => {
             attempt.is_executing = attempt.phase == .Running
             attempt.input_fingerprint = input_fingerprint.clone()
-            attempt.claim_action(mut asks)
+            attempt.claim_action(false, mut asks)
+        }
+        .Approved => {
+            attempt.is_executing = attempt.phase == .Running
+            attempt.claim_action(true, mut asks)
         }
         .Approving => attempt.approve(run, mut asks)
         .Pending(expires_at) => if attempt.phase == .Running && attempt.history.action(attempt.next) is .Some(action) {
@@ -324,7 +329,7 @@ priv fn Attempt.logged(mut attempt: Attempt, reason: Reason, run: parade.run.Run
             attempt.begin_step(run, mut asks)
         }
         .Result => attempt.answer(run, mut asks)
-        .ActionStart => attempt.claim_action(mut asks)
+        .ActionStart => attempt.claim_action(false, mut asks)
         .ActionWait => if attempt.phase == .Running && attempt.history.action(attempt.next) is .Some(action) { asks.push(.AskPerson(attempt.approval_id(action))) }
         .ActionOutcome => asks.push(.Recorded)
         .LostOutcome | .FoundOutcome => attempt.act(run, mut asks)

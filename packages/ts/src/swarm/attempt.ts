@@ -148,10 +148,8 @@ export class Attempt {
    * as one started through `parade.execute()`.
    */
   async #execute({ input, idempotencyKey }: ActionAsk): Promise<void> {
-    let inputFingerprint = "";
     const store: ExecutionStore = {
-      claim: async (claim) => {
-        inputFingerprint = claim.inputFingerprint;
+      claim: async ({ inputFingerprint }) => {
         const reply = await this.#askRules({ type: "claiming", inputFingerprint });
         return { status: "claimed", executionId: (reply as Claimed).executionId };
       },
@@ -169,7 +167,7 @@ export class Attempt {
         return this.#askRules({ type: "pending", expiresAt: Date.now() + expiresInMs }) as never;
       }
       // The stream says that nothing has run, which is about to change.
-      if (decision?.approved === true) await this.#askRules({ type: "claiming", inputFingerprint });
+      if (decision?.approved === true) await this.#askRules({ type: "approved" });
       return decision;
     };
     const dependencies = { store, ...(approve === undefined ? {} : { approve: askOnce }) };

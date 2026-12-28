@@ -85,6 +85,7 @@ pub(super) enum AttemptEvent {
         input_fingerprint: String,
     },
     Approving,
+    Approved,
     Pending {
         expires_at: f64,
     },

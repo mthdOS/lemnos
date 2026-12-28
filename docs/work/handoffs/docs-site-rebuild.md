@@ -1,7 +1,7 @@
 # docs/site-rebuild
 
 State: REVIEW
-Base SHA: `41f51cf` (`main`)
+Base SHA: `2ffa5b8` (`main`)
 Head SHA: the tip of this branch
 
 ## Goal
