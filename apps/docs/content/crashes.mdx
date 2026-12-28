@@ -1,8 +1,8 @@
 # Recover from crashes
 
-When a server dies, another worker continues its tasks from their last saved step. You only have to decide what happens to an action that was running at that moment.
+When a server dies, another worker continues its tasks from their last saved step.
 
-The action may have gone through. Parade can't tell, because the process that would have saved the result is gone. Parade has the same problem when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
+You only have to decide what happens to an action that was running at that moment. It may have gone through. Parade can't tell, because the process that would have saved the result is gone. Parade has the same problem when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
 
 ## Set `recover`
 
