@@ -7,7 +7,7 @@ export async function GET() {
     .map((entry) => `${entry.data.title}: ${entry.data.description}\n${docHref(entry.id)}`)
     .join("\n\n");
 
-  return new Response(`# Kaji documentation\n\n${index}\n`, {
+  return new Response(`# Lemnos documentation\n\n${index}\n`, {
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 }

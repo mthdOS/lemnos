@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageDirectory = resolve(import.meta.dirname, "..");
-const temporaryDirectory = mkdtempSync(join(tmpdir(), "kaji-package-"));
+const temporaryDirectory = mkdtempSync(join(tmpdir(), "lemnos-package-"));
 
 try {
   const packed = JSON.parse(
@@ -36,7 +36,7 @@ try {
   writeFileSync(
     join(temporaryDirectory, "import.mjs"),
     [
-      'import { capability, createKaji, knownFailure, memoryStore } from "@hiyorios/kaji";',
+      'import { capability, createLemnos, knownFailure, memoryStore } from "@mthd/lemnos";',
       "const noop = capability({",
       '  name: "smoke.test",',
       "  input: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },",
@@ -55,20 +55,20 @@ try {
       "});",
       "if (claimed.status !== 'claimed') throw new Error('memoryStore() did not grant the first claim');",
       "",
-      "const kaji = createKaji({ store: memoryStore() });",
-      "const result = await kaji.execute(noop, {",
+      "const lemnos = createLemnos({ store: memoryStore() });",
+      "const result = await lemnos.execute(noop, {",
       "  input: { value: 1 },",
       '  principalId: "user_1",',
       '  idempotencyKey: "key_2",',
       "});",
-      "if (result.status !== 'succeeded') throw new Error('kaji.execute() did not succeed');",
+      "if (result.status !== 'succeeded') throw new Error('lemnos.execute() did not succeed');",
       "",
     ].join("\n"),
   );
   writeFileSync(
     join(temporaryDirectory, "consumer.ts"),
     [
-      'import { capability, createKaji, memoryStore } from "@hiyorios/kaji";',
+      'import { capability, createLemnos, memoryStore } from "@mthd/lemnos";',
       "",
       "// Hand-written Standard Schema: `version` needs `as const` and the",
       "// `types` field carries the validated output for callback inference.",
@@ -93,8 +93,8 @@ try {
       "const store = memoryStore();",
       "export type Store = typeof store;",
       "",
-      "const kaji = createKaji({ store });",
-      "export type ExecuteResult = ReturnType<typeof kaji.execute>;",
+      "const lemnos = createLemnos({ store });",
+      "export type ExecuteResult = ReturnType<typeof lemnos.execute>;",
       "",
     ].join("\n"),
   );
@@ -128,9 +128,7 @@ try {
     },
   );
 
-  readFileSync(
-    join(temporaryDirectory, "node_modules", "@hiyorios", "kaji", "dist", "index.d.mts"),
-  );
+  readFileSync(join(temporaryDirectory, "node_modules", "@mthd", "lemnos", "dist", "index.d.mts"));
 } finally {
   rmSync(temporaryDirectory, { force: true, recursive: true });
 }

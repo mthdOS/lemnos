@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install Kaji, define an action, run it, and handle the result.
+description: Install Lemnos, define an action, run it, and handle the result.
 ---
 
 import InstallTabs from "../src/components/content/install-tabs.astro";
@@ -9,20 +9,20 @@ import InstallTabs from "../src/components/content/install-tabs.astro";
 
 <InstallTabs
   commands={{
-    npm: "npm install @hiyorios/kaji zod",
-    bun: "bun add @hiyorios/kaji zod",
-    pnpm: "pnpm add @hiyorios/kaji zod",
+    npm: "npm install @mthd/lemnos zod",
+    bun: "bun add @mthd/lemnos zod",
+    pnpm: "pnpm add @mthd/lemnos zod",
   }}
 />
 
-Kaji validates input with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType. This guide uses Zod.
+Lemnos validates input with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType. This guide uses Zod.
 
 ## Define
 
 A capability is one action your app can perform, with its input, permission check, and the function that does the work.
 
 ```ts
-import { capability } from "@hiyorios/kaji";
+import { capability } from "@mthd/lemnos";
 import { z } from "zod";
 
 const refundPayment = capability({
@@ -42,9 +42,9 @@ const refundPayment = capability({
 ## Create
 
 ```ts
-import { createKaji, memoryStore } from "@hiyorios/kaji";
+import { createLemnos, memoryStore } from "@mthd/lemnos";
 
-const kaji = createKaji({ store: memoryStore() });
+const lemnos = createLemnos({ store: memoryStore() });
 ```
 
 `memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, use a store that saves to a database (see [Stores](/docs/concepts/stores)).
@@ -52,16 +52,16 @@ const kaji = createKaji({ store: memoryStore() });
 ## Run
 
 ```ts
-const outcome = await kaji.execute(refundPayment, {
+const outcome = await lemnos.execute(refundPayment, {
   input: { paymentId: "pay_123", amount: 50 },
   principalId: "user_123",
   idempotencyKey: "refund_pay_123_v1",
 });
 ```
 
-You supply `principalId` (who is asking) and `idempotencyKey` (a unique ID for this request). Kaji does not generate either one. Retry a request with the same key. Use a new key for a new request.
+You supply `principalId` (who is asking) and `idempotencyKey` (a unique ID for this request). Lemnos does not generate either one. Retry a request with the same key. Use a new key for a new request.
 
-If the input fails validation, `kaji.execute()` rejects with an `InvalidInputError`.
+If the input fails validation, `lemnos.execute()` rejects with an `InvalidInputError`.
 
 ## Handle
 
@@ -88,7 +88,7 @@ See [Outcomes](/docs/concepts/outcomes) for what each status means.
 
 ## Approve
 
-To require a person's sign-off for some requests, add `approval` to the capability and `approve` to `createKaji()`.
+To require a person's sign-off for some requests, add `approval` to the capability and `approve` to `createLemnos()`.
 
 ```ts
 const refundPayment = capability({
@@ -96,10 +96,10 @@ const refundPayment = capability({
   approval: ({ input }) => input.amount >= 1_000,
 });
 
-const kaji = createKaji({
+const lemnos = createLemnos({
   store: memoryStore(),
   approve: async (request) => approvalService.request(request),
 });
 ```
 
-`approval` returns `true` when a request needs approval. `approve` asks your approval system and returns `{ approved: true }` to let the action run. If approval is not given, the action does not run and Kaji returns `rejected`. See [Capabilities](/docs/concepts/capability#approval) for details.
+`approval` returns `true` when a request needs approval. `approve` asks your approval system and returns `{ approved: true }` to let the action run. If approval is not given, the action does not run and Lemnos returns `rejected`. See [Capabilities](/docs/concepts/capability#approval) for details.

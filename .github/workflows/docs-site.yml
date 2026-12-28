@@ -1,10 +1,10 @@
 name: Docs site
 
 # Only a real change under apps/docs (or to this workflow) starts the
-# docs motion: verify and build the site. Publishing itself is owned by
-# the Cloudflare Pages git integration, which rebuilds kaji.build from
-# the same pushes to main. Runs on a Blacksmith runner (billed by
-# Blacksmith, not GitHub Actions minutes).
+# docs motion: verify and build the site. The Cloudflare Pages project is
+# not connected to Git, so the deploy step below is the only automatic
+# publish. Runs on a Blacksmith runner (billed by Blacksmith, not GitHub
+# Actions minutes).
 on:
   pull_request:
     paths:
@@ -47,10 +47,10 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun --filter=@kaji/docs run format:check
-      - run: bun --filter=@kaji/docs run lint
-      - run: bun --filter=@kaji/docs run typecheck
-      - run: bun --filter=@kaji/docs run build
+      - run: bun --filter=@lemnos/docs run format:check
+      - run: bun --filter=@lemnos/docs run lint
+      - run: bun --filter=@lemnos/docs run typecheck
+      - run: bun --filter=@lemnos/docs run build
       - name: Deploy to Cloudflare Pages
         if: >-
           github.event_name == 'push' &&

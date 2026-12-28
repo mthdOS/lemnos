@@ -1,6 +1,6 @@
 import { expectTypeOf } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createKaji } from "../src/kaji.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import type { ExecutionResult } from "../src/execution/result.ts";
 import type { StandardSchemaV1 } from "../src/schema.ts";
@@ -31,10 +31,10 @@ const charge = capability({
   },
 });
 
-const kaji = createKaji({ store: memoryStore() });
+const lemnos = createLemnos({ store: memoryStore() });
 
 async function typeChecks() {
-  const result = await kaji.execute(charge, {
+  const result = await lemnos.execute(charge, {
     // `ExecutionRequest.input` is `unknown` per docs/api.md: static input
     // shape is not checked here, only at runtime by the schema's validate.
     // `execute()`'s RESULT type is what stays precise.
@@ -52,7 +52,7 @@ async function typeChecks() {
   }
 
   // @ts-expect-error principalId is required on ExecutionRequest.
-  await kaji.execute(charge, { input: "750", idempotencyKey: "key_1" });
+  await lemnos.execute(charge, { input: "750", idempotencyKey: "key_1" });
 }
 
 void typeChecks;

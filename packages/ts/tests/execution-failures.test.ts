@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createKaji } from "../src/kaji.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import { knownFailure } from "../src/errors.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import type { ExecutionStore } from "../src/store/store.ts";
@@ -15,9 +15,9 @@ describe("invalid request metadata", () => {
       authorize: vi.fn(),
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await expect(kaji.execute(refund, baseRequest({ principalId: "" }))).rejects.toThrow(
+    await expect(lemnos.execute(refund, baseRequest({ principalId: "" }))).rejects.toThrow(
       /principalId/,
     );
     expect(execute).toHaveBeenCalledTimes(0);
@@ -31,9 +31,9 @@ describe("invalid request metadata", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await expect(kaji.execute(refund, baseRequest({ idempotencyKey: "   " }))).rejects.toThrow(
+    await expect(lemnos.execute(refund, baseRequest({ idempotencyKey: "   " }))).rejects.toThrow(
       /idempotencyKey/,
     );
     expect(execute).toHaveBeenCalledTimes(0);
@@ -54,10 +54,10 @@ describe("invalid capability input", () => {
       approval,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
     await expect(
-      kaji.execute(refund, baseRequest({ input: { paymentId: "pay_1" } })),
+      lemnos.execute(refund, baseRequest({ input: { paymentId: "pay_1" } })),
     ).rejects.toThrow("invalid refund input");
     expect(authorize).toHaveBeenCalledTimes(0);
     expect(approval).toHaveBeenCalledTimes(0);
@@ -77,9 +77,9 @@ describe("authorization", () => {
       approval,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("denied");
     expect(approval).toHaveBeenCalledTimes(0);
@@ -97,9 +97,9 @@ describe("authorization", () => {
       },
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("denied");
     if (result.status === "denied") expect(result.error).toBe(cause);
@@ -118,9 +118,9 @@ describe("approval", () => {
       approval: () => false,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore(), approve });
+    const lemnos = createLemnos({ store: memoryStore(), approve });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(approve).toHaveBeenCalledTimes(0);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -137,9 +137,9 @@ describe("approval", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore(), approve });
+    const lemnos = createLemnos({ store: memoryStore(), approve });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(approve).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -155,9 +155,12 @@ describe("approval", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore(), approve: async () => ({ approved: false }) });
+    const lemnos = createLemnos({
+      store: memoryStore(),
+      approve: async () => ({ approved: false }),
+    });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("rejected");
     expect(execute).toHaveBeenCalledTimes(0);
@@ -172,9 +175,9 @@ describe("approval", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("rejected");
     expect(execute).toHaveBeenCalledTimes(0);
@@ -190,14 +193,14 @@ describe("approval", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({
+    const lemnos = createLemnos({
       store: memoryStore(),
       approve: async () => {
         throw cause;
       },
     });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("rejected");
     if (result.status === "rejected") expect(result.error).toBe(cause);
@@ -213,13 +216,13 @@ describe("approval", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({
+    const lemnos = createLemnos({
       store: memoryStore(),
       // @ts-expect-error deliberately malformed to test the fail-closed path
       approve: async () => ({ notApproved: true }),
     });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(result.status).toBe("rejected");
     expect(execute).toHaveBeenCalledTimes(0);
@@ -242,9 +245,9 @@ describe("store claim failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    await expect(kaji.execute(refund, baseRequest())).rejects.toMatchObject({ cause });
+    await expect(lemnos.execute(refund, baseRequest())).rejects.toMatchObject({ cause });
     expect(execute).toHaveBeenCalledTimes(0);
   });
 });
@@ -261,13 +264,13 @@ describe("ordinary execution failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     // Only application code knows whether its own side effect committed
     // before the error surfaced, so an ordinary thrown error is still
-    // ambiguous to Kaji and must not be presented as a definite failure.
+    // ambiguous to Lemnos and must not be presented as a definite failure.
     expect(result.status).toBe("unknown");
     if (result.status === "unknown") expect(result.error).toBe(cause);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -281,10 +284,10 @@ describe("ordinary execution failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
   });
@@ -302,11 +305,11 @@ describe("known failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
-    // Application code proved no side effect committed, so Kaji may
+    // Application code proved no side effect committed, so Lemnos may
     // record this as an ordinary failure instead of the unknown default.
     expect(result.status).toBe("failed");
     if (result.status === "failed") expect(result.error).toBe(cause);
@@ -324,11 +327,11 @@ describe("known failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
-    // Kaji never infers a known failure from an error's class, message,
+    // Lemnos never infers a known failure from an error's class, message,
     // or status code — only an explicit knownFailure() throw qualifies.
     expect(result.status).toBe("unknown");
     if (result.status === "unknown") expect(result.error).toBe(cause);
@@ -344,10 +347,10 @@ describe("known failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
   });
@@ -362,10 +365,10 @@ describe("known failure", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const first = await kaji.execute(refund, baseRequest());
-    const second = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
 
     expect(first.status).toBe("unknown");
     expect(second.status).toBe("unknown");
@@ -390,9 +393,9 @@ describe("settlement failure after a real side effect", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("unknown");
@@ -439,9 +442,9 @@ describe("execution ordering", () => {
         return input;
       },
     });
-    const kaji = createKaji({ store: instrumented, approve: async () => ({ approved: true }) });
+    const lemnos = createLemnos({ store: instrumented, approve: async () => ({ approved: true }) });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(calls).toEqual(["validate", "claim", "authorize", "approval", "execute", "settle"]);
   });
@@ -458,9 +461,9 @@ describe("execution ordering", () => {
       approval,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(approval).toHaveBeenCalledTimes(0);
     expect(execute).toHaveBeenCalledTimes(0);
@@ -479,9 +482,9 @@ describe("execution ordering", () => {
       approval: () => true,
       execute,
     });
-    const kaji = createKaji({ store, approve: async () => ({ approved: false }) });
+    const lemnos = createLemnos({ store, approve: async () => ({ approved: false }) });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(0);
   });
@@ -543,9 +546,9 @@ describe("async Standard Schema validation", () => {
         return input;
       },
     });
-    const kaji = createKaji({ store: instrumented, approve: async () => ({ approved: true }) });
+    const lemnos = createLemnos({ store: instrumented, approve: async () => ({ approved: true }) });
 
-    const pending = kaji.execute(refund, baseRequest());
+    const pending = lemnos.execute(refund, baseRequest());
     // Deterministic flush: let execute() reach the validation await.
     await Promise.resolve();
     await Promise.resolve();
@@ -587,9 +590,9 @@ describe("async Standard Schema validation", () => {
       approval,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const pending = kaji.execute(refund, baseRequest());
+    const pending = lemnos.execute(refund, baseRequest());
     await Promise.resolve();
     await Promise.resolve();
 

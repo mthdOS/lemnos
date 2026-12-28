@@ -18,37 +18,34 @@ explicit outcomes.
 
 ## Product Purpose
 
-Explain Kaji as an embedded execution layer that safely turns agent-requested
-application actions into real state changes, and provide a trustworthy path
-from installation through the frozen v0 contract.
+Explain that Lemnos is a library that checks, approves, and runs the actions
+agents request, and take a reader from installation through the frozen v0 API.
 
 ## Positioning
 
-Kaji gives application developers one small, framework-neutral execution
-boundary for capabilities that agents, MCP tools, workflows, or direct
-application code can request — without becoming an agent framework, workflow
-engine, or hosted platform.
+Lemnos gives application developers one function that runs a capability for
+agents, MCP tools, workflows, or direct application code. It works with any
+framework. It is not an agent framework, workflow engine, or hosted platform.
 
-Kaji v0 is TypeScript-only and pre-1.0. It ships no model providers, no agent
+Lemnos v0 is TypeScript-only and pre-1.0. It ships no model providers, no agent
 loop, no tool registry, no CLI, and no integration catalog. Python and Go are
-later scaffolds and do not expand the v0 API.
+planned for later and do not expand the v0 API.
 
 ## Conversion & proof
 
 - Primary and secondary CTA: read the getting-started guide, then define one
   capability.
-- The line a visitor remembers after 10 seconds: safely turn an
-  agent-requested action into a real side effect.
-- Belief ladder: Kaji is a library, not a platform; the execution path is
-  small and singular; ambiguous outcomes are preserved instead of guessed at;
-  the public API is intentionally frozen and small.
-- Proof on hand: `docs/api.md`, `docs/invariants.md`, and the runnable
-  `examples/refund` proof in the repository.
+- The line a visitor remembers after 10 seconds: an agent asked for this
+  action, and it ran at most once.
+- What a reader should come to believe, in order: Lemnos is a library. Every
+  request takes the same path. Lemnos reports `unknown` when it cannot tell what
+  happened. The public API is small and frozen.
+- Proof on hand: `docs/api.md`, `docs/invariants.md`, and the package test
+  suite in `packages/ts/tests`.
 
 ## Brand Personality
 
-Precise, quiet, and hand-crafted. The documentation should feel like a careful
-technical notebook rather than a generic product template.
+Precise and quiet. The documentation should read like a technical notebook.
 
 ## Anti-references
 
@@ -59,10 +56,9 @@ the explicit visual and interaction reference.
 ## Design Principles
 
 - Put readable, copyable technical content first.
-- Let the implementation demonstrate the product's small, inspectable
-  character.
+- Show real code and types before describing them.
 - Keep navigation compact and predictable.
-- Preserve one visual voice from overview through deep reference pages.
+- Use the same visual style on every page.
 - Use interaction only where it removes friction.
 
 ## Accessibility & Inclusion

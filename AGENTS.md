@@ -30,7 +30,6 @@ The repository is the source of truth. Important decisions must exist in code, t
 │   └── work/
 │       ├── active.md         # current repo-wide objective
 │       └── handoffs/         # task state transferred between agents
-├── examples/                 # executable proof of product value
 ├── tooling/
 │   ├── checks/               # structural/API/repository checks
 │   └── scripts/              # narrow automation only
@@ -90,7 +89,7 @@ Keep primary public concepts at `packages/ts/src/` while their implementation re
 
 - `capability.ts`
 - `schema.ts`
-- `kaji.ts`
+- `lemnos.ts`
 - `errors.ts`
 - `index.ts`
 
@@ -102,7 +101,7 @@ Create a directory when one concrete responsibility owns multiple cooperating fi
 
 Current responsibilities:
 
-- `execution/` — one capability invocation through Kaji
+- `execution/` — one capability invocation through Lemnos
 - `store/` — execution claim, settlement, replay, and storage
 
 Do not organize source around generic architectural labels such as `core/`, `internal/`, `services/`, `types/`, `utils/`, `helpers/`, `common/`, or `shared/`.
@@ -127,7 +126,7 @@ Source placement implies ownership and dependency direction.
 - capability must not depend on store or the execution orchestrator
 - store must not depend on execution orchestration
 - execution may consume capability, errors, schema, and the store contract
-- kaji constructs and configures execution but does not duplicate its pipeline
+- lemnos constructs and configures execution but does not duplicate its pipeline
 - index contains exports only
 
 Circular dependencies are prohibited.
@@ -315,13 +314,13 @@ Keep concurrent work outside the primary checkout.
 Recommended layout:
 
 ```text
-../kaji-wt/<branch-name-with-slashes-replaced>
+../lemnos-wt/<branch-name-with-slashes-replaced>
 ```
 
 Example:
 
 ```bash
-git worktree add ../kaji-wt/feat-execution-store -b feat/execution-store
+git worktree add ../lemnos-wt/feat-execution-store -b feat/execution-store
 ```
 
 One active owner controls one worktree at a time. Agents must not modify files owned by another active worktree unless ownership is explicitly transferred in the handoff.
@@ -356,7 +355,7 @@ SCOPED
 After merge:
 
 ```bash
-git worktree remove ../kaji-wt/<name>
+git worktree remove ../lemnos-wt/<name>
 git branch -d <branch>
 ```
 
@@ -543,7 +542,6 @@ unit/integration tests
 build
 public API snapshot
 package smoke install
-examples
 docs snippets
 ```
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createKaji } from "../src/kaji.ts";
+import { createLemnos } from "../src/lemnos.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import { baseRequest, refundSchema, type Refund } from "./execution-fixtures.ts";
 import type { StandardSchemaV1 } from "../src/schema.ts";
@@ -9,8 +9,8 @@ import type { StandardSchemaV1 } from "../src/schema.ts";
  * A fake external action that commits its effect before it can acknowledge
  * completion: the refund provider applies the refund, then the connection
  * fails before the response reaches the capability. This is the shape of
- * ambiguity Kaji's `unknown` outcome exists for — the side effect
- * genuinely happened, but the capability itself cannot prove that to Kaji.
+ * ambiguity Lemnos's `unknown` outcome exists for — the side effect
+ * genuinely happened, but the capability itself cannot prove that to Lemnos.
  */
 function ambiguousGateway() {
   let committed = false;
@@ -33,11 +33,11 @@ describe("completed replay", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const first = await kaji.execute(refund, baseRequest());
-    const second = await kaji.execute(refund, baseRequest());
-    const third = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
+    const third = await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
     expect(second).toEqual(first);
@@ -54,10 +54,10 @@ describe("completed replay", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const first = await kaji.execute(refund, baseRequest());
-    const second = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
     if (first.status === "succeeded" && second.status === "succeeded") {
@@ -90,11 +90,11 @@ describe("running duplicate", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const firstCall = kaji.execute(refund, baseRequest());
+    const firstCall = lemnos.execute(refund, baseRequest());
     await started;
-    const secondCall = kaji.execute(refund, baseRequest());
+    const secondCall = lemnos.execute(refund, baseRequest());
 
     releaseFirst();
     const [first, second] = await Promise.all([firstCall, secondCall]);
@@ -114,13 +114,13 @@ describe("conflicting duplicate", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const original = await kaji.execute(
+    const original = await lemnos.execute(
       refund,
       baseRequest({ input: { paymentId: "pay_1", amount: 10 } }),
     );
-    const conflicting = await kaji.execute(
+    const conflicting = await lemnos.execute(
       refund,
       baseRequest({ input: { paymentId: "pay_1", amount: 999 } }),
     );
@@ -130,7 +130,7 @@ describe("conflicting duplicate", () => {
 
     // The original completed execution must remain exactly as it was and
     // must still be replayable after the conflicting attempt.
-    const replay = await kaji.execute(
+    const replay = await lemnos.execute(
       refund,
       baseRequest({ input: { paymentId: "pay_1", amount: 10 } }),
     );
@@ -148,11 +148,11 @@ describe("unknown duplicate", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const first = await kaji.execute(refund, baseRequest());
-    const second = await kaji.execute(refund, baseRequest());
-    const third = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
+    const third = await lemnos.execute(refund, baseRequest());
 
     expect(first.status).toBe("unknown");
     expect(second.status).toBe("unknown");
@@ -168,11 +168,11 @@ describe("unknown duplicate", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
     const replays = await Promise.all(
-      Array.from({ length: 5 }, () => kaji.execute(refund, baseRequest())),
+      Array.from({ length: 5 }, () => lemnos.execute(refund, baseRequest())),
     );
 
     for (const result of replays) {
@@ -192,11 +192,11 @@ describe("ambiguous side effect", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const first = await kaji.execute(refund, baseRequest());
-    const second = await kaji.execute(refund, baseRequest());
-    const third = await kaji.execute(refund, baseRequest());
+    const first = await lemnos.execute(refund, baseRequest());
+    const second = await lemnos.execute(refund, baseRequest());
+    const third = await lemnos.execute(refund, baseRequest());
 
     expect(gateway.committed()).toBe(true);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -214,9 +214,9 @@ describe("ambiguous side effect", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    const result = await kaji.execute(refund, baseRequest());
+    const result = await lemnos.execute(refund, baseRequest());
 
     expect(execute).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("unknown");
@@ -236,13 +236,13 @@ describe("ambiguous side effect", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store: memoryStore() });
+    const lemnos = createLemnos({ store: memoryStore() });
 
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
     // A caller retrying after the ambiguous failure, believing the first
     // attempt may not have gone through, must not trigger a second commit.
-    await kaji.execute(refund, baseRequest());
-    await kaji.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
+    await lemnos.execute(refund, baseRequest());
 
     expect(commitCount).toBe(1);
   });
@@ -271,14 +271,14 @@ describe("fingerprinting validated output", () => {
       authorize: () => true,
       execute,
     });
-    const kaji = createKaji({ store });
+    const lemnos = createLemnos({ store });
 
-    const first = await kaji.execute(charge, {
+    const first = await lemnos.execute(charge, {
       input: "10",
       principalId: "user_1",
       idempotencyKey: "key_1",
     });
-    const second = await kaji.execute(charge, {
+    const second = await lemnos.execute(charge, {
       input: "10.0",
       principalId: "user_1",
       idempotencyKey: "key_1",

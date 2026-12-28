@@ -1,12 +1,12 @@
-# @kaji/docs
+# @lemnos/docs
 
-Public documentation for Kaji, built with [Astro](https://astro.build).
+Public documentation for Lemnos, built with [Astro](https://astro.build).
 
 ## Local development
 
 ```bash
 # from repo root
-bun --filter @kaji/docs dev
+bun --filter @lemnos/docs dev
 
 # or from this directory
 bun dev
@@ -21,7 +21,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `src/pages/index.astro`      | Landing page                           |
 | `src/pages/docs/`            | Static documentation routes            |
 | `content/`                   | MDX pages                              |
-| `src/components/content/`    | MDX primitives and page behavior       |
+| `src/components/content/`    | MDX components and page behavior       |
 | `src/components/navigation/` | Desktop, mobile, and page navigation   |
 | `src/components/site/`       | Brand, footer, and landing demo        |
 | `src/content.config.ts`      | Astro content collection schema        |
@@ -33,8 +33,8 @@ Open [http://localhost:3000](http://localhost:3000).
 Documentation lives in `content/`. The collection schema in
 `src/content.config.ts` controls frontmatter and page metadata.
 
-Keep beta and experimental surfaces labeled explicitly; do not turn local or
-unprotected evidence into a release claim.
+Label beta and experimental features. Do not claim a feature is released because
+it works locally.
 
 ## Checks
 

@@ -1,15 +1,15 @@
 {
-  "name": "@hiyorios/kaji",
+  "name": "@mthd/lemnos",
   "version": "0.3.2",
   "description": "Run application actions like refunding a payment safely when an agent, automation, or API asks for them.",
-  "homepage": "https://kaji.build",
+  "homepage": "https://lemnos.method.computer",
   "bugs": {
-    "url": "https://github.com/hiyoriOS/kaji/issues"
+    "url": "https://github.com/mthdOS/lemnos/issues"
   },
   "license": "FSL-1.1-ALv2",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hiyoriOS/kaji.git",
+    "url": "git+https://github.com/mthdOS/lemnos.git",
     "directory": "packages/ts"
   },
   "files": [

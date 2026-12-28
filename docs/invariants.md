@@ -3,10 +3,10 @@
 ## One execution path
 
 Rule:
-All capability execution must use one canonical execution path.
+Every capability execution must use the same execution path.
 
 Why:
-A second path can omit a required safety boundary.
+A second path can skip a required check.
 
 Failure example:
 A convenience method calls a capability's `execute` function directly and skips approval.
@@ -14,24 +14,24 @@ A convenience method calls a capability's `execute` function directly and skips 
 ## Application owns domain logic
 
 Rule:
-Kaji must not embed business-specific behavior, and a capability's `execute` function must remain ordinary application code.
+Lemnos must not embed business-specific behavior, and a capability's `execute` function must remain application code.
 
 Why:
 Only the application knows what a refund, cancellation, or document edit means.
 
 Failure example:
-Kaji adds a refund policy that changes which payments an application may refund.
+Lemnos adds a refund policy that changes which payments an application may refund.
 
 ## Principal is explicit
 
 Rule:
-Every execution must include a non-empty `principalId` string, and Kaji must not infer identity from global or process state.
+Every execution must include a non-empty `principalId` string, and Lemnos must not infer identity from global or process state.
 
 Why:
 Authorization and evidence need a clear actor.
 
 Failure example:
-Kaji reads a module-level current user when the caller omits `principalId`.
+Lemnos reads a module-level current user when the caller omits `principalId`.
 
 ## Validation precedes execution
 
@@ -47,35 +47,35 @@ An invalid refund amount reaches `refundPayment()` after authorization succeeds.
 ## Authorization precedes side effects
 
 Rule:
-An authorization failure must prevent capability execution. Kaji must enforce the authorization boundary without becoming the application's IAM system.
+An authorization failure must prevent capability execution. Lemnos must enforce the authorization boundary without becoming the application's IAM system.
 
 Why:
-The application owns policy, while Kaji enforces the decision before effects occur.
+The application owns policy, while Lemnos enforces the decision before effects occur.
 
 Failure example:
-Kaji calls an email provider after the authorization hook returns `false`.
+Lemnos calls an email provider after the authorization hook returns `false`.
 
 ## Approval is fail-closed
 
 Rule:
-When an action requires approval, Kaji must not execute it unless it obtains a valid approval decision.
+When an action requires approval, Lemnos must not execute it unless it obtains a valid approval decision.
 
 Why:
 Missing, invalid, rejected, or failed approval cannot authorize a side effect.
 
 Failure example:
-Kaji executes a high-value refund because the approval provider timed out.
+Lemnos executes a high-value refund because the approval provider timed out.
 
 ## Application owns approval evidence
 
 Rule:
-Kaji can accept optional approval evidence, but it must not present minimal execution evidence as an approval audit record.
+Lemnos can accept optional approval evidence, but it must not present execution evidence as an approval audit record.
 
 Why:
 The application approval system owns evidence retention, access, and audit requirements.
 
 Failure example:
-An application assumes that `ExecutionStore` retained approval evidence that Kaji discarded.
+An application assumes that `ExecutionStore` retained approval evidence that Lemnos discarded.
 
 ## Idempotency is explicit
 
@@ -102,31 +102,31 @@ Two requests with the same key both send the same email.
 ## Ambiguous outcomes are preserved
 
 Rule:
-When a side effect may have happened but completion cannot be proven, Kaji must record the outcome as `unknown`.
+When a side effect may have happened but completion cannot be proven, Lemnos must record the outcome as `unknown`.
 
 Why:
-`unknown` is not an ordinary failure and cannot be blindly retried.
+`unknown` is not a failure. Retrying it without checking can repeat the side effect.
 
 Failure example:
-Kaji converts a network failure after a remote refund request into `failed` and retries it automatically.
+Lemnos converts a network failure after a remote refund request into `failed` and retries it automatically.
 
 ## Known failure is explicit
 
 Rule:
-Kaji must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`.
+Lemnos must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`.
 
-Kaji must never infer this classification from an error class, message, or status code.
+Lemnos must never infer this classification from an error class, message, or status code.
 
 Why:
 Only application code knows whether its side effect committed before an error surfaced. Inference from the error can cause an unsafe retry.
 
 Failure example:
-Kaji treats any error whose message contains "declined" as `failed` without application code asserting that no side effect occurred.
+Lemnos treats any error whose message contains "declined" as `failed` without application code asserting that no side effect occurred.
 
 ## Cancellation is cooperative
 
 Rule:
-Kaji must use native `AbortSignal` semantics. Cancellation before capability execution must prevent the action.
+Lemnos must use native `AbortSignal` semantics. Cancellation before capability execution must prevent the action.
 
 Cancellation after capability execution begins must not imply rollback.
 
@@ -134,18 +134,18 @@ Why:
 Cancellation can stop cooperation but cannot undo an already committed remote effect.
 
 Failure example:
-Kaji reports a sent email as unsent because its signal aborted after the provider accepted it.
+Lemnos reports a sent email as unsent because its signal aborted after the provider accepted it.
 
 ## Timeout is cooperative
 
 Rule:
-`timeoutMs` must abort the effective `AbortSignal` after the configured duration. Kaji must continue awaiting `execute()` until it settles.
+`timeoutMs` must abort the effective `AbortSignal` after the configured duration. Lemnos must continue awaiting `execute()` until it settles.
 
 Why:
-Kaji cannot forcibly stop application code. The capability or downstream API must observe the signal for the timeout to interrupt work.
+Lemnos cannot forcibly stop application code. The capability or downstream API must observe the signal for the timeout to interrupt work.
 
 Failure example:
-Kaji describes `timeoutMs` as a wall-clock limit even though an `execute()` function that ignores the signal can later return `succeeded`.
+Lemnos describes `timeoutMs` as a wall-clock limit even though an `execute()` function that ignores the signal can later return `succeeded`.
 
 ## Evidence is minimal
 
@@ -156,7 +156,7 @@ Why:
 v0 needs execution evidence, not a general event-sourcing system.
 
 Failure example:
-Kaji stores arbitrary application events and conversation transcripts for every execution.
+Lemnos stores arbitrary application events and conversation transcripts for every execution.
 
 ## Store semantics are atomic where required
 
@@ -172,37 +172,37 @@ Two workers both observe that a key is absent and each create a claim.
 ## Framework neutrality
 
 Rule:
-Core types and execution primitives must not depend on an agent framework.
+Core types and execution code must not depend on an agent framework.
 
 This restriction includes OpenAI, Anthropic, LangGraph, Vercel AI SDK, and MCP.
 
 Why:
-Kaji must govern the same capability regardless of the caller.
+Lemnos must govern the same capability regardless of the caller.
 
 Failure example:
 A capability type requires an OpenAI tool-call object.
 
-## Small public surface
+## Small public API
 
 Rule:
-Internal implementation machinery must remain internal, and a new public export requires a demonstrated caller requirement.
+Implementation code must remain internal, and a new public export requires a demonstrated caller requirement.
 
 Why:
 A small contract is easier to preserve and port.
 
 Failure example:
-Kaji exports its lock, persistence, and error-normalization internals without a caller need.
+Lemnos exports its lock, persistence, and error-normalization internals without a caller need.
 
-## Native primitives first
+## Platform features first
 
 Rule:
-Kaji must prefer platform primitives such as `AbortSignal` before introducing Kaji-specific equivalents.
+Lemnos must use platform features such as `AbortSignal` before introducing Lemnos-specific equivalents.
 
 Why:
-Standard primitives reduce concepts and interoperate with application code.
+Developers already know the platform features, and application code already accepts them.
 
 Failure example:
-Kaji adds a custom cancellation token alongside `AbortSignal`.
+Lemnos adds a custom cancellation token alongside `AbortSignal`.
 
 ## Human-readable implementation
 
@@ -210,7 +210,7 @@ Rule:
 Names, files, types, and control flow must expose intent without requiring historical context.
 
 Why:
-Engineers must be able to maintain the execution boundary safely.
+Engineers must be able to change this code without breaking a check.
 
 Failure example:
 A public `process()` method hides validation, approval, and outcome recording behind unnamed helpers.
@@ -218,7 +218,7 @@ A public `process()` method hides validation, approval, and outcome recording be
 ## Unknown states remain explicit
 
 Rule:
-Kaji must not collapse distinct states when doing so could make unsafe behavior possible.
+Lemnos must not collapse distinct states when doing so could make unsafe behavior possible.
 
 Why:
 Callers need to distinguish a denied action, a failed action, and an ambiguous action.
@@ -226,4 +226,4 @@ Callers need to distinguish a denied action, a failed action, and an ambiguous a
 Failure example:
 The API reports both a rejected approval and a possibly committed remote timeout as `failed`.
 
-An implementation that violates an invariant must change. Only a deliberate product decision can update an invariant.
+An implementation that violates an invariant must change. Only a product decision can update an invariant.

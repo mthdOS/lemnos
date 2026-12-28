@@ -1,5 +1,5 @@
 ---
-import KajiWordmark from "@/components/site/nav-wordmark.astro";
+import LemnosWordmark from "@/components/site/nav-wordmark.astro";
 import { navigation } from "@/data/navigation";
 import { Github } from "reicon-brands";
 
@@ -24,7 +24,7 @@ const githubIcon = Github.toSvg({
 ---
 
 <nav class="side-nav" aria-label="Documentation">
-  <KajiWordmark current={currentHref === "/"} />
+  <LemnosWordmark current={currentHref === "/"} />
 
   <div class="nav-links">
     {
@@ -80,10 +80,10 @@ const githubIcon = Github.toSvg({
     <span class="nav-dot" aria-hidden="true">·</span>
     <a
       class="nav-github"
-      href="https://github.com/hiyoriOS/kaji"
+      href="https://github.com/mthdOS/lemnos"
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Kaji on GitHub"
+      aria-label="Lemnos on GitHub"
     >
       <Fragment set:html={githubIcon} />
     </a>

@@ -3,7 +3,7 @@
  *
  * This stays intentionally small: no store, registry, session, or engine
  * reference. Identity is exactly `principalId`. Cancellation uses the
- * platform's native `AbortSignal` instead of a Kaji-specific token.
+ * platform's native `AbortSignal` instead of a Lemnos-specific token.
  */
 export type ExecutionContext = {
   readonly principalId: string;

@@ -29,10 +29,7 @@ export const navigation: NavigationSection[] = [
   },
   {
     label: "Reference",
-    items: [
-      { href: "/docs/reference/api", label: "API reference" },
-      { href: "/docs/reference/refund-example", label: "Refund example" },
-    ],
+    items: [{ href: "/docs/reference/api", label: "API reference" }],
   },
   {
     label: "Help",

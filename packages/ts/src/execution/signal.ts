@@ -1,7 +1,7 @@
 /**
- * Combines the caller's signal (if any) with Kaji's optional `timeoutMs`
+ * Combines the caller's signal (if any) with Lemnos's optional `timeoutMs`
  * into one effective `AbortSignal`, using only native `AbortSignal`/
- * `AbortController` primitives (docs/invariants.md "Native primitives
+ * `AbortController` primitives (docs/invariants.md "Platform features
  * first"). `cleanup()` must be called once execution finishes so the
  * timeout timer does not keep the process alive.
  */

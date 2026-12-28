@@ -1,23 +1,18 @@
 # Active work
 
-Task: `docs/signed-release-tags`
+Task: `refactor/rename-to-lemnos`
 
 - State: `REVIEW`
 - Owner: implementation
-- Branch: `docs/signed-release-tags`
-- Worktree: `/Users/enkyuan/Desktop/Projects/kaji-wt/docs-signed-release-tags`
-- Base SHA: `56248865fe634994c60c51c0808dcfa59018e5a2`
-- Goal: Make signed release tags a durable contract — local signing default plus playbook requirement.
-- Package source diff: none
-- Public API diff: none
-
-## Scope
-
-- Repo git config: `tag.gpgsign true` (applied outside this branch).
-- `docs/playbooks/release.md`: FINALIZE uses `git tag -s` + `git tag -v` before push; new invariant under `## Invariants`.
+- Branch: `refactor/rename-to-lemnos`
+- Worktree: `.claude/worktrees/kaji-japanese-translation-e016d6`
+- Base SHA: `51cb76f4ea01ae617ea2c98853480edf9bfbd46e`
+- Goal: Rename the project to Lemnos, move the docs to `lemnos.method.computer`, remove the examples, and rewrite the docs in plain words.
+- Package source diff: names only
+- Public API diff: `createLemnos` and `LemnosConfigurationError` replace the Kaji names
 
 ## Exit condition
 
 PR merged into `main`, worktree removed, branch deleted.
 
-Handoff: `docs/work/handoffs/docs-signed-release-tags.md`
+Handoff: `docs/work/handoffs/rename-to-lemnos.md`

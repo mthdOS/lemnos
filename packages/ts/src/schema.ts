@@ -1,14 +1,14 @@
 /**
- * Kaji's capability input contract is Standard Schema V1
+ * Lemnos's capability input contract is Standard Schema V1
  * (https://github.com/standard-schema/standard-schema). The specification
  * permits consumers to define its interface locally instead of adding a
  * dependency, so the structural types below mirror the current V1 spec
- * without making `@standard-schema/spec` a package dependency. Kaji
+ * without making `@standard-schema/spec` a package dependency. Lemnos
  * consumes only the validation protocol: it never converts schemas, never
  * calls a validator's own methods, and never depends on a validator.
  *
  * Only the validation protocol is vendored. Standard JSON Schema, metadata
- * extensions, and future versions are out of Kaji's scope.
+ * extensions, and future versions are out of Lemnos's scope.
  */
 export interface StandardSchemaV1<Input = unknown, Output = Input> {
   readonly "~standard": StandardSchemaProps<Input, Output>;
@@ -54,9 +54,9 @@ export interface StandardSchemaTypes<Input = unknown, Output = Input> {
 }
 
 /**
- * The schema OUTPUT type Kaji's callbacks receive. Standard Schema
+ * The schema OUTPUT type Lemnos's callbacks receive. Standard Schema
  * distinguishes a schema's input type from its validated output type;
- * Kaji receives `ExecutionRequest.input` as `unknown` and passes the
+ * Lemnos receives `ExecutionRequest.input` as `unknown` and passes the
  * validated output to authorize, approval, fingerprinting, and execute.
  *
  * Inference rides the spec's optional `types` field, so declare `types`
@@ -71,7 +71,7 @@ export type SchemaOutput<Schema extends StandardSchemaV1> = NonNullable<
 /**
  * Thrown when `validateInput()` reports Standard Schema issues, before any
  * claim, authorization, approval, or execution. It surfaces to the
- * `kaji.execute()` caller as an ordinary `Error` whose `issues` property
+ * `lemnos.execute()` caller as an ordinary `Error` whose `issues` property
  * carries the structured Standard Schema issues verbatim — never
  * flattened into the message string alone.
  */
@@ -105,7 +105,7 @@ function formatPath(path: ReadonlyArray<PropertyKey | StandardSchemaPathSegment>
 /**
  * Validates unknown input against a capability's Standard Schema.
  *
- * This is the one canonical validation primitive in Kaji. The executor
+ * This is the one canonical validation primitive in Lemnos. The executor
  * calls this exact function, so there is never a second path that could
  * let invalid input reach application code. It consumes the full Standard
  * Schema V1 result contract: synchronous or asynchronous validation, and
