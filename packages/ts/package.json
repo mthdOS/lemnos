@@ -1,7 +1,7 @@
 {
   "name": "@mthd/parade",
   "version": "0.3.2",
-  "description": "Run application actions like refunding a payment safely when an agent, automation, or API asks for them.",
+  "description": "Checks every action an agent wants to take in your app, and runs each one at most once.",
   "homepage": "https://parade.method.computer",
   "bugs": {
     "url": "https://github.com/mthdOS/parade/issues"

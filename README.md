@@ -1,23 +1,22 @@
 # Parade
 
-**Parade lets AI agents do real things in your app, like refunding a payment, without doing them twice or without permission.**
+**Parade checks every action an agent wants to take in your app, and runs each one at most once.**
 
-It is a TypeScript library that sits between the agent and your code:
+An agent is a program that decides for itself what to do next, usually by asking a language model. An action is any function in your app that you let it call. Parade is a TypeScript library that sits between the two:
 
 ```text
-agent asks for a refund  →  Parade checks the request  →  your refund function runs
+agent asks for an action  →  Parade checks it  →  your function runs
 ```
 
-## Why you need it
+For every request, Parade:
 
-Say you give an AI support agent your `refundPayment()` function. Sooner or later:
+1. checks that the input is valid
+2. checks that this user is allowed to do it
+3. asks a person first, if you want that
+4. runs your function, or returns the earlier answer if the request is a repeat
+5. tells you what happened, even when that is "it may or may not have finished"
 
-- the agent asks for the same refund twice
-- it refunds $5,000 when someone should have looked at it first
-- it acts for a user who isn't allowed to do that
-- the server crashes halfway, and nobody knows whether the money was sent
-
-Parade handles these cases in one place, so you don't write the same checks for every function.
+You write the rules once for each action, and they apply to every agent that uses it.
 
 ## What you can build
 
@@ -25,7 +24,7 @@ Parade handles these cases in one place, so you don't write the same checks for 
 - A booking assistant that can cancel a trip, but only for the customer it is talking to
 - A job where hundreds of agents each work through one document, and carry on after a server crashes
 
-You bring the AI model and your own functions. Parade doesn't call a model, write prompts, or host anything for you.
+You bring the language model and your own functions. Parade doesn't call a model, write prompts, or host anything for you.
 
 ## Try it
 
@@ -54,7 +53,7 @@ const refundPayment = capability({
   // When does a person have to say yes first?
   approval: ({ input }) => input.amount > 100,
 
-  // The real work. Call your payment provider here.
+  // What the action does. Call your payment provider here.
   execute: async ({ paymentId, amount }) => {
     console.log(`  (sending back $${amount})`);
     return { refundId: `refund_${paymentId}` };
@@ -125,7 +124,7 @@ const clerk = agent({
   name: "clerk",
   input: z.object({ paymentId: z.string(), message: z.string() }),
   run: async ({ paymentId, message }, task) => {
-    // step() saves its result. Do anything that can vary, like calling your AI model, inside one.
+    // step() saves its result. Do anything that can vary, like calling a language model, inside one.
     const amount = await task.step("decide", () => (message.includes("broken") ? 20 : 0));
     if (amount === 0) return "no refund";
 
@@ -178,7 +177,7 @@ The examples keep everything in memory, so **a restart forgets every request, an
 1. **Save requests in your database.** Replace `memoryStore()` with a store you write. It has two functions, `claim` and `record`. Parade doesn't include a database store yet. See [execution store](https://github.com/mthdOS/parade/blob/main/docs/api.md#execution-store).
 2. **Save swarms on a server.** Replace `memoryStreams()` with `ursulaStreams({ url, bucket })`. It needs an [Ursula](https://github.com/tonbo-io/ursula) server that is set to keep its data on disk, which is not its default, and that only your own servers can reach. See [streams](https://github.com/mthdOS/parade/blob/main/docs/api.md#streams).
 3. **Pass the key on.** Give `context.idempotencyKey`, from the second argument of your `execute` function, to your payment or email provider if it accepts one. Then the provider also ignores repeats.
-4. **Ask a real person.** Connect `approve` to your chat or admin page. Give it to `createSwarm()` too, or swarms reject every action that needs approval.
+4. **Ask a person.** Connect `approve` to your chat or admin page. Give it to `createSwarm()` too, or swarms reject every action that needs approval.
 5. **Handle `unknown`.** Decide who checks these, and how. In a swarm, also set [`recover`](https://github.com/mthdOS/parade/blob/main/docs/api.md#recovery-of-an-action) on each action, so that it can be checked or repeated after a crash.
 
 You only need steps 1 or 2 for the part you use: `createParade()` uses the store, and swarms use the server.
