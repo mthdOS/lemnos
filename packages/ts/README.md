@@ -2,9 +2,7 @@
 
 **A TypeScript framework for running agent swarms.**
 
-An agent is a function you write that uses a language model to do a task. A swarm is many agents working on one job. A lead agent splits the job into tasks, and the others work on them at the same time, on one server or many.
-
-Parade hands out the tasks and saves the result of every step, such as a call to the model. If a server crashes, another one continues from the last saved step.
+You write each agent as a function. Parade runs them on one server or many, and saves the result of every step, such as a call to the model. If a server crashes, another one continues from the last saved step.
 
 You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade doesn't call again. It marks the call as `unknown`, so that someone can check.
 
