@@ -1,18 +1,18 @@
 # Active work
 
-Task: `refactor/rename-to-parade`
+## Rename to Parade
 
-- State: `REVIEW`
-- Owner: implementation
-- Branch: `refactor/rename-to-parade`
-- Worktree: `.claude/worktrees/lemnos-name-meaning-c3d114`
-- Base SHA: `5d6a00411f1a80834c96a962264a8d4e729acd8d`
-- Goal: Rename the project from Lemnos to Parade.
-- Package source diff: names only
-- Public API diff: `createParade` and `ParadeConfigurationError` replace the Lemnos names
+- State: `BLOCKED`, waiting for the account owner
+- Goal: Publish the package and the docs site under the new name. The code is renamed and merged.
+- Exit condition: `@mthd/parade` is on npm, and `parade.method.computer` shows the docs.
+- Handoff: `docs/work/handoffs/rename-to-parade.md`
 
-## Exit condition
+## Open points
 
-PR merged into `main`, worktree removed, branch deleted.
+Nobody works on these yet.
 
-Handoff: `docs/work/handoffs/rename-to-parade.md`
+- The Rust crate is not published. It has no store contract, and `execute` cannot notice that its time limit has passed.
+- Streams are never deleted.
+- Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
+- Swarms are not tested with workers on separate machines, or under power loss.
+- The documentation site does not mention swarms, approvals, or Rust.

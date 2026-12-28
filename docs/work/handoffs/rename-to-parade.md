@@ -1,10 +1,9 @@
 # refactor/rename-to-parade
 
-State: REVIEW
-Branch: `refactor/rename-to-parade`
-Worktree: `.claude/worktrees/lemnos-name-meaning-c3d114`
+State: BLOCKED on the account owner, for the steps under "Remaining"
+Branch: `refactor/rename-to-parade`, merged into `main` in #3
 Base SHA: `5d6a00411f1a80834c96a962264a8d4e729acd8d`
-Head SHA: the tip of this branch
+Head SHA: `5966124`
 
 ## Goal
 
@@ -53,4 +52,4 @@ These need the account owner, in this order:
 
 ## Next
 
-Merge the pull request after step 4.
+The steps under "Remaining", in order. Add the `CLOUDFLARE_API_TOKEN` secret only after step 4.

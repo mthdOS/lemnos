@@ -16,7 +16,9 @@ The repository is the source of truth. Important decisions must exist in code, t
 ├── apps/
 │   └── docs/                 # public documentation site
 ├── packages/
-│   ├── ts/                   # reference implementation
+│   ├── blood/                # the rules that every language shares, compiled to WebAssembly
+│   ├── ts/                   # TypeScript API and host
+│   ├── rs/                   # Rust API and host
 │   ├── py/                   # language port/scaffold
 │   └── go/                   # language port/scaffold
 ├── docs/
@@ -103,6 +105,8 @@ Current responsibilities:
 
 - `execution/` — one capability invocation through Parade
 - `store/` — execution claim, settlement, replay, and storage
+- `streams/` — the append-only log contract and its implementations
+- `swarm/` — agents, runs, approvals, and the workers that share their tasks
 
 Do not organize source around generic architectural labels such as `core/`, `internal/`, `services/`, `types/`, `utils/`, `helpers/`, `common/`, or `shared/`.
 
@@ -126,8 +130,18 @@ Source placement implies ownership and dependency direction.
 - capability must not depend on store or the execution orchestrator
 - store must not depend on execution orchestration
 - execution may consume capability, errors, schema, and the store contract
+- streams must not depend on anything but errors
+- swarm may consume everything above; nothing above may depend on swarm
 - parade constructs and configures execution but does not duplicate its pipeline
 - index contains exports only
+
+### The rules and their hosts
+
+`packages/blood` decides everything, and does nothing: it takes events and returns what to do next. A host (`packages/ts`, `packages/rs`) calls the application's functions, sends requests, and keeps time.
+
+- A decision that two languages would both have to make belongs in `packages/blood`.
+- The rules never read a clock, make a random number, or do I/O. The host passes these in.
+- After a change to `packages/blood`, run `bun run rules`. The compiled module is not committed.
 
 Circular dependencies are prohibited.
 

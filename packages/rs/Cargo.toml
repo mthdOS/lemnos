@@ -1,0 +1,27 @@
+[package]
+name = "parade"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "Run application actions like refunding a payment safely when an agent, automation, or API asks for them."
+homepage = "https://parade.method.computer"
+repository = "https://github.com/mthdOS/parade"
+license-file = "../../LICENSE"
+include = ["src", "build.rs", "rules.wasm", "NOTICES.md"]
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+# Without `float_roundtrip`, reading back a number can change its last digit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+wasmtime = { version = "52", default-features = false, features = ["runtime", "std"] }
+
+[build-dependencies]
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "all-arch", "std"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

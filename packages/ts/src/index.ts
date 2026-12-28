@@ -1,5 +1,5 @@
 export { capability } from "./capability.ts";
-export type { Capability } from "./capability.ts";
+export type { Capability, Recovery } from "./capability.ts";
 export { createParade } from "./parade.ts";
 export { knownFailure } from "./errors.ts";
 export type { ExecutionContext } from "./execution/context.ts";
@@ -12,3 +12,17 @@ export type {
   StoredExecution,
 } from "./store/store.ts";
 export { memoryStore } from "./store/memory.ts";
+export { agent } from "./swarm/agent.ts";
+export type { Agent, Task, TaskOutcome } from "./swarm/agent.ts";
+export type {
+  SwarmApprovalDecision,
+  SwarmApproveHandler,
+  SwarmDecision,
+} from "./swarm/approval.ts";
+export { createSwarm } from "./swarm/swarm.ts";
+export type { RunOutcome, RunRequest, Swarm, SwarmOptions } from "./swarm/swarm.ts";
+export type { Worker, WorkerOptions } from "./swarm/worker.ts";
+export { memoryStreams } from "./streams/memory.ts";
+export type { StreamBatch, Streams } from "./streams/streams.ts";
+export { ursulaStreams } from "./streams/ursula.ts";
+export type { UrsulaOptions } from "./streams/ursula.ts";

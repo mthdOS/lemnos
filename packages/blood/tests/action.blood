@@ -1,0 +1,87 @@
+namespace parade.action
+
+priv fn begin(setup: Setup, signal: Signal) -> Event {
+    .Begin { capability: "refund", principal_id: "ana", idempotency_key: "k1", setup, signal }
+}
+
+priv fn events(setup: Setup) -> Vec<Event> {
+    let all: Vec<Event> = [.Conflict, .Existing, .GaveUp, .Executed, .Recorded, .Threw(false), .Threw(true)]
+    for signal in [Signal.Live, Signal.Aborted, Signal.Broken] {
+        all.push(begin(setup, signal))
+        all.push(.Valid { input: "{}", signal })
+        all.push(.Claimed(signal))
+        for answer in [Answer.Yes, Answer.No, Answer.Other] { all.push(.Answered { answer, signal }) }
+    }
+    all
+}
+
+/// What has happened on the way to a state.
+@derive(Copy)
+struct Path { claimed: bool, authorized: bool, approved: bool, executes: u64, records: u64 }
+
+/// Tries every event after every event, and returns how many states that visits.
+priv fn explore(action: Action, asked: Ask, setup: Setup, path: Path, left: u64) -> u64 {
+    if left == 0 { return 1 }
+    let visited: u64 = 1
+    for event in events(setup) {
+        let next = action.clone()
+        let ask = next.step(event)
+        if ask is .Nothing { continue }
+        let after = path
+        if asked is .Claim(_) && event is .Claimed(_) { after.claimed = true }
+        if asked is .Authorize && event is .Answered { answer: .Yes, .. } { after.authorized = true }
+        if asked is .Policy && event is .Answered { answer: .No, .. } { after.approved = true }
+        if asked is .Approve && event is .Answered { answer: .Yes, .. } { after.approved = true }
+        if ask is .Execute {
+            after.executes += 1
+            assert after.claimed && after.authorized && (after.approved || !setup.has_policy)
+            assert event is .Answered { signal: .Live, .. }
+        }
+        if ask is .Record(_) { after.records += 1 }
+        assert after.executes <= 1 && after.records <= 1
+        let outcome: Option<Status> = match ask { .Record(outcome) | .Finish(outcome) => .Some(outcome.status), _ => .None }
+        if outcome is .Some(status) {
+            // A held claim is always settled, unless it was never this caller's.
+            assert after.records == 1 || !after.claimed
+            if after.executes == 0 { assert status != .Succeeded }
+            if after.executes == 1 { assert status is .Succeeded | .Failed | .Unknown }
+        }
+        visited += explore(next, ask, setup, after, left - 1)
+    }
+    visited
+}
+
+test "no order of events executes twice, or before claim, authorization and approval" {
+    for has_policy in [false, true] {
+        for has_approver in [false, true] {
+            let setup = Setup { has_policy, has_approver }
+            let path = Path { claimed: false, authorized: false, approved: false, executes: 0, records: 0 }
+            assert explore(Action.new(), .Nothing, setup, path, 10) > 20
+        }
+    }
+}
+
+test "a failed wait refuses instead of leaving the host without an answer" {
+    let action = Action.new()
+    let _ = action.step(begin(Setup {}, .Live))
+    let _ = action.step(.Valid { input: "{}", signal: .Live })
+    assert action.step(.Existing) == .Wait
+    assert action.step(.Threw(false)) == .Refuse(.Thrown)
+}
+
+test "a denied request never asks for approval" {
+    let action = Action.new()
+    let _ = action.step(begin(Setup { has_policy: true, has_approver: true }, .Live))
+    let claim = action.step(.Valid { input: "{\"b\":1,\"a\":2}", signal: .Live })
+    assert claim == .Claim("refund:{\"a\":2,\"b\":1}")
+    let _ = action.step(.Claimed(.Live))
+    let ask = action.step(.Answered { answer: .No, signal: .Live })
+    let .Record(outcome) = ask else { assert false; return }
+    assert outcome.status == .Denied
+    assert action.step(.Recorded) == .Done
+}
+
+test "blank means what JavaScript's trim leaves empty" {
+    for text in ["", " ", "\t\n", "\u{a0}\u{feff}", "\u{3000}"] { assert is_blank(text) }
+    for text in ["a", " a ", "\u{200b}"] { assert !is_blank(text) }
+}

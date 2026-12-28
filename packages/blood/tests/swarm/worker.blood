@@ -1,0 +1,69 @@
+/// What a worker sends to the streams, and what it does with lines it does not know.
+namespace parade.worker
+
+priv fn start(tasks: u64) -> Vec<parade.run.Line> {
+    let children: Vec<parade.run.Child> = []
+    for _ in 0..tasks { children.push(parade.run.Child { agent: "agent" }) }
+    [
+        .Start { op: "s", principal_id: "ana", budget: 100.0, task: parade.run.Child { agent: "lead" } }
+        .Claim { op: "c", task: "0", worker: "other", replaces: .None }
+        .Delegate { op: "d", task: "0", claim: "c", step: 0, children }
+    ]
+}
+
+/// Has claimed three tasks. The first claim is on its way, and the others wait for it.
+priv fn busy_worker() -> (Worker, Vec<Ask>) {
+    let worker = Worker.new()
+    let _ = worker.step(.Begin(Setup { worker: "w", agents: ["agent"], concurrency: 3, silent_after_ms: 1000.0, seed: 1 }))
+    let _ = worker.step(.Listed(.Read([Listed { change: .Started, run: "r" }])))
+    let asks = worker.step(.Followed { run: "r", lines: .Read(start(3)) })
+    (move worker, move asks)
+}
+
+/// How many lines each write in `asks` holds.
+priv fn writes(asks: Vec<Ask>) -> Vec<u64> {
+    let sizes: Vec<u64> = []
+    for ask in asks { if ask is .Write { lines, .. } { sizes.push(lines.len()) } }
+    sizes
+}
+
+test "what comes during one write goes together in the next" {
+    let (worker, asks) = busy_worker()
+    assert writes(asks) == [1]
+    assert writes(worker.step(.Wrote { stream: "run-r", error: .None })) == [2]
+    assert writes(worker.step(.Wrote { stream: "run-r", error: .None })) == []
+}
+
+test "a large line goes alone" {
+    let worker = Worker.new()
+    let large = "x".repeat(MAX_BATCH_BYTES)
+    for op in ["a", large, "b"] { worker.write("r", .HandBack { op: op.clone(), task: "0", claim: "c" }) }
+    let _ = worker.step(.Stop)
+    assert writes(worker.step(.Wrote { stream: "run-r", error: .None })) == [1]
+    assert writes(worker.step(.Wrote { stream: "run-r", error: .None })) == [1]
+}
+
+test "a worker lets go of a run that it cannot read, and of no other" {
+    let (worker, _) = busy_worker()
+    let _ = worker.step(.Listed(.Read([Listed { change: .Started, run: "fine" }])))
+    let asks = worker.step(.Followed { run: "r", lines: .Unreadable })
+    assert asks.any { ask => ask is .Leave(_) }
+    assert asks.any { ask => ask is .Report(_) }
+    assert worker.runs.keys() == ["fine"]
+    let handed_back: u64 = 0
+    for ask in worker.step(.Wrote { stream: "run-r", error: .None }) {
+        if ask is .Write { lines, .. } { for line in lines { if line is .HandBack { .. } { handed_back += 1 } } }
+    }
+    assert handed_back == 3
+    // There is room for other tasks again.
+    let _ = worker.step(.Followed { run: "fine", lines: .Read(start(1)) })
+    assert worker.busy.len() == 1
+}
+
+test "lines of a type from a later version are unreadable, and ordinary ones are read" {
+    for (change, readable) in [("paused", false), ("started", true)] {
+        let text = "{\"type\":\"listed\",\"lines\": [ {\"type\":\"$change\",\"run\":\"r\"} ] }"
+        let .Ok(.Listed(lines)) = try std.json.decode<Event>(text) else { assert false; return }
+        assert lines is .Read(_) == readable
+    }
+}

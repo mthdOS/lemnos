@@ -1,6 +1,13 @@
 # Architecture
 
-Parade is a library that runs inside your process. It has no server, queue, or background worker. Each `parade.execute()` call takes one request through the steps below.
+Parade is a library for TypeScript and Rust that runs inside your process. It has two entry points, named here as in TypeScript:
+
+- `createParade()` runs one action. It needs no server.
+- `createSwarm()` runs agents in any number of processes. It keeps its state in streams on a server such as Ursula, and runs each action the same way as `createParade()`.
+
+## One action
+
+Each `parade.execute()` call takes one request through the steps below.
 
 Solid boxes are in the package. You provide the dashed boxes.
 
@@ -56,18 +63,94 @@ The drawing leaves out four rules:
 - If the store cannot save an outcome, the caller gets `unknown`.
 - If the process stops after a claim and before the outcome is saved, Parade does not resume the request. The claim stays open in a database store until your code settles it.
 
+## A swarm
+
+```mermaid
+flowchart LR
+A["your app<br/>swarm.start()"]
+subgraph S["Streams"]
+  L["runs<br/>which runs are open"]
+  R["run-…<br/>tasks, claims, budget"]
+  T["task-…<br/>saved steps, actions"]
+  H["worker-…<br/>a sign of life"]
+end
+subgraph W["Worker process, any number"]
+  F["live run<br/>follows the run"]
+  C["claim<br/>first line wins"]
+  X["attempt<br/>runs your agent"]
+  E["execute<br/>the path above"]
+end
+A --> L
+A --> R
+L --> F
+R --> F
+F --> C
+C --> R
+C --> X
+X --> T
+X -->|act| E
+E --> T
+W --> H
+```
+
+What happens when something goes wrong:
+
+| Event | What Parade does |
+| --- | --- |
+| A worker dies or freezes | Its own stream stops growing. After `silentAfterMs`, another worker claims the task and continues after the last saved step. |
+| The frozen worker wakes up | Its lines no longer count, and its attempt stops. |
+| A step throws, or takes longer than `stepTimeoutMs` | The task is tried again. After three failures at the same step it settles as failed. |
+| A task takes ten workers down at the same step | The task settles as failed. |
+| An action's outcome is lost | `recover` decides. Without it, the outcome is `unknown`. |
+| The budget is spent | The task that needed more settles as failed, and the run winds down. |
+| A run holds lines from a later version of Parade | Workers that cannot read them hand its tasks back, report it to `onError`, and work on other runs. |
+| The stream server is unreachable | Workers keep trying and carry on when it returns. |
+| An action waits for a person | The task waits without a worker. The answer, or its expiry, makes it ready again. |
+| A worker is stopped with `stop()` | It hands its tasks back at their next step. |
+
+A parent that delegates does not occupy a worker while it waits. It becomes ready again when its last child settles.
+
+## Rules and hosts
+
+The rules live once, in `packages/blood`, and are compiled to one WebAssembly module. They take an event, such as "the read returned these lines", and answer with what to do next, such as "append this line" or "run the action". They never do anything themselves.
+
+A host does what they ask: it calls your functions, sends requests, and keeps time. `packages/ts` and `packages/rs` are the two hosts. Their workers can share one swarm, because the same rules read and write its streams. `docs/decisions/0002-one-set-of-rules-in-blood.md` gives the reasons.
+
 ## Files
 
-Everything is in `packages/ts/src/`.
+The rules, in `packages/blood/`:
 
 | File | Contents |
 | --- | --- |
-| `index.ts` | Public exports only |
-| `parade.ts` | `createParade()`, which checks its options and calls `execution/execute.ts` |
-| `capability.ts` | `capability()`, which defines one action |
-| `schema.ts` | Input validation through Standard Schema |
-| `errors.ts` | `knownFailure()` and configuration errors |
-| `execution/` | The steps for one request, with approval, signals, and result types |
-| `store/` | The store contract, input fingerprints, and `memoryStore()` |
+| `action.blood` | One action: the steps of the first drawing |
+| `claims.blood` | What `memoryStore()` remembers |
+| `input.blood` | How an input is spelled, so that equal inputs compare as equal |
+| `ursula.blood` | Requests to Ursula, and what to do when one fails |
+| `swarm/run.blood` | The state of a run: tasks, claims, budget, approvals |
+| `swarm/history.blood` | A task's saved steps and actions |
+| `swarm/attempt.blood` | One attempt at one task |
+| `swarm/steps.blood` | The attempt's agent and its steps |
+| `swarm/actions.blood` | The attempt's actions: at most once, approved, and recovered |
+| `swarm/worker.blood` | Which tasks a worker claims, when it takes over from others, and which lines it writes together |
+| `swarm/lines.blood` | Lines as a host passes them on, which a later version may have written |
+| `exports.blood` | The functions that hosts call |
+
+The hosts, in `packages/ts/src/` and `packages/rs/src/`:
+
+| TypeScript | Rust | Contents |
+| --- | --- | --- |
+| `index.ts` | `lib.rs` | Public exports only |
+| `parade.ts` | `parade.rs` | Runs one action |
+| `capability.ts` | `capability.rs` | Defines one action |
+| `schema.ts` | | Input validation through Standard Schema. Rust uses its types. |
+| `errors.ts`, `execution/` | `execute.rs`, `outcome.rs` | Calls the application's functions for one request, and its result |
+| `store/` | `memory.rs`, `input.rs` | Outcomes in memory, and input fingerprints. In TypeScript also the store contract. |
+| `rules.ts` | `rules.rs` | Loads and calls the module |
+| `streams/` | `streams/` | Streams in memory and on Ursula |
+| `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |
+| `swarm/agent.ts` | `swarm/agent.rs` | An agent, and the `Task` it works through |
+| `swarm/worker.ts` | `swarm/worker.rs` | Does what the worker's rules ask |
+| `swarm/attempt.ts` | `swarm/attempt.rs`, `swarm/action.rs` | Does what an attempt's rules ask |
+| `swarm/protocol.ts` | `swarm/protocol.rs` | The events and requests that pass between rules and host |
 
 `AGENTS.md` lists which of these may import the others. `docs/invariants.md` lists the guarantees that every change must keep.

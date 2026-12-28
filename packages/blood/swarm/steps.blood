@@ -1,0 +1,84 @@
+/// The agent's side of an attempt: runs it, answers its calls and saves its steps.
+namespace parade.attempt
+
+fn Attempt.start(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    let .Some(at) = run.held(attempt.task, attempt.claim) else { return attempt.leave("The task has moved to another worker.", mut asks) }
+    let task = run.tasks[at]
+    attempt.phase = .Running
+    if task.lost_workers >= MAX_LOST_WORKERS {
+        let step = if task.reached == 0 { "the start" } else { "step ${task.reached - 1}" }
+        let error = parade.run.Failure { name: "WorkerLostError", message: "${task.lost_workers} workers went silent while running $step." }
+        return attempt.fail(error, true, run, mut asks)
+    }
+    asks.push(.Run { run: attempt.run.clone(), task: attempt.task.clone(), principal_id: run.principal_id.clone(), agent: task.agent.clone(), input: task.input.clone() })
+}
+
+fn Attempt.called(mut attempt: Attempt, call: Call, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    if attempt.call.is_some() {
+        return attempt.fail(plain("Step \"${name_of(.Some(call.clone()))}\" began before the one before it finished. Await each step."), true, run, mut asks)
+    }
+    attempt.call = .Some(call.clone())
+    attempt.tries = 0
+    // A step that threw was not saved, so the next attempt tries it again. Only now that the
+    // agent has carried on is the error part of its history.
+    if std.mem.replace(mut attempt.thrown, .None) is .Some(thrown) {
+        return attempt.log(.CaughtError, .Step { attempt: attempt.number, index: attempt.next, name: thrown.name.clone(), error: .Some(thrown.error.clone()) }, mut asks)
+    }
+    attempt.begin_step(run, mut asks)
+}
+
+fn Attempt.begin_step(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.next < attempt.history.steps.len() { return attempt.answer(run, mut asks) }
+    let (task, claim) = (attempt.task.clone(), attempt.claim.clone())
+    if attempt.is_stopping {
+        attempt.writing = .HandBack
+        return asks.push(.Write(.HandBack { op: attempt.new_id(), task, claim }))
+    }
+    // An action that waited for a person was paid for when it asked.
+    if attempt.call is .Some(.Act { .. }) && attempt.history.action(attempt.next) is .Some(action) && action.is_waiting { return attempt.act(run, mut asks) }
+    if attempt.call.clone() is .Some(.Delegate { agent, children, problem }) {
+        if children.is_empty() { return attempt.save("[]", mut asks) }
+        // An earlier attempt created these tasks, and this one could only claim the task again
+        // because all of them have settled.
+        if settled_children(run, attempt.task, attempt.next) is .Some(outcomes) { return attempt.save(std.json.encode(outcomes), mut asks) }
+        if problem is .Some(why) { return attempt.fail(plain("An input for agent \"$agent\" is not JSON: $why"), true, run, mut asks) }
+        attempt.writing = .Delegate
+        return asks.push(.Write(.Delegate { op: attempt.new_id(), task, claim, step: attempt.next, children: children.clone() }))
+    }
+    attempt.writing = .Spend
+    asks.push(.Write(.Spend { op: attempt.new_id(), task, claim, step: attempt.next, amount: cost_of(attempt.call) }))
+}
+
+fn Attempt.save(mut attempt: Attempt, result: str, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    attempt.log(.Result, .Step { attempt: attempt.number, index: attempt.next, name: name_of(attempt.call), result: result.clone(), error: .None }, mut asks)
+}
+
+/// Gives the agent the saved form of the step, so every attempt sees exactly the same.
+fn Attempt.answer(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    let step = attempt.history.steps[attempt.next].clone()
+    let name = name_of(attempt.call)
+    if step.name != name {
+        return attempt.fail(plain("Step ${attempt.next} was saved as \"${step.name}\", but the agent now calls \"$name\". $CHANGED"), true, run, mut asks)
+    }
+    attempt.next += 1
+    attempt.call = .None
+    asks.push(.Answer { result: step.result.clone(), error: step.error.clone() })
+}
+
+fn Attempt.throw(mut attempt: Attempt, error: parade.run.Failure, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    attempt.thrown = .Some(Thrown { name: name_of(attempt.call), error: error.clone() })
+    attempt.call = .None
+    asks.push(.Rethrow)
+}
+
+fn Attempt.returned(mut attempt: Attempt, result: str, problem: Option<str>, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    if attempt.call.is_some() { return attempt.fail(plain("The agent returned before its last step finished. Await each step."), true, run, mut asks) }
+    if problem is .Some(why) { return attempt.fail(plain("The agent's result is not JSON: $why"), true, run, mut asks) }
+    attempt.phase = .Finishing
+    attempt.writing = .End
+    asks.push(.Write(.Finish { op: attempt.new_id(), task: attempt.task.clone(), claim: attempt.claim.clone(), result: result.clone(), unknown_actions: attempt.unknown_actions() }))
+}

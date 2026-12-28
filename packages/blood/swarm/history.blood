@@ -1,0 +1,93 @@
+/// One task's own stream: the steps it finished and the actions it started.
+///
+/// A frozen worker can wake up and write here long after losing the task. Every attempt
+/// therefore begins with a line of its own, and from then on nothing that an earlier attempt
+/// writes counts, except the news that an action succeeded. So there is never more than one
+/// history, and once an attempt has begun, it knows every action that can have started before.
+namespace parade.history
+
+/// An action's outcome. The rules look only at its status.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Outcome {
+    pub status: parade.action.Status
+    @std.Json(raw: true, omit_empty: true) pub result: str = ""
+    @std.Json(omit_empty: true) pub error: Option<parade.run.Failure>
+    @std.Json(raw: true) pub evidence: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "kebab-case", rename_all_fields: "camelCase")
+pub enum Line {
+    /// The first line of an attempt. Claims are numbered, so an old one is known.
+    Attempt { attempt: u64 }
+    /// `error` is set instead of `result` when the agent caught this step's error.
+    Step { attempt: u64, index: u64, name: str, @std.Json(raw: true, omit_empty: true) result: str = "", @std.Json(omit_empty: true) error: Option<parade.run.Failure> }
+    /// Written before an action runs, so a later attempt knows it may have happened.
+    ActionStart { attempt: u64, index: u64, execution_id: str, capability: str, @std.Json(raw: true, omit_empty: true) input: str = "" }
+    /// A person has to approve the action first. It has not run, and cannot until it starts again.
+    ActionWait { attempt: u64, index: u64, input_fingerprint: str }
+    ActionOutcome { attempt: u64, index: u64, outcome: Outcome }
+}
+
+pub struct Step { pub name: str, pub result: str, pub error: Option<parade.run.Failure> }
+
+@derive(std.Eq)
+pub struct Shown { pub input_fingerprint: str, pub attempt: u64 }
+
+pub struct Action {
+    pub execution_id: str
+    pub capability: str
+    pub input: str
+    /// The fingerprint of the input that a person was shown, and the attempt that showed it.
+    pub shown: Option<Shown>
+    /// A person has to answer first, and nothing has run.
+    pub is_waiting: bool
+    pub outcome: Option<Outcome>
+}
+
+pub struct History { pub steps: Vec<Step>, pub latest_attempt: u64, actions: Map<u64, Action> }
+
+pub fn History.new() -> History { History { steps: [], latest_attempt: 0, actions: Map.new() } }
+
+pub fn History.action(history: History, index: u64) -> Option<Action> { history.actions.get_cloned(index) }
+
+/// Steps whose action may have happened without anyone knowing.
+pub fn History.unknown_actions(history: History) -> Vec<u64> {
+    let unknown: Vec<u64> = []
+    history.actions.for_each { index, action => if !is_known(action.outcome) && !action.is_waiting { unknown.push(index) } }
+    unknown
+}
+
+pub fn History.apply(mut history: History, line: Line) {
+    match line {
+        .Attempt(attempt) => if attempt > history.latest_attempt { history.latest_attempt = attempt }
+        // The index also rules out a line that was written twice.
+        .Step { attempt, index, name, result, error } => if attempt == history.latest_attempt && index == history.steps.len() {
+            history.steps.push(Step { name: name.clone(), result: result.clone(), error: error.clone() })
+        }
+        .ActionStart { attempt, index, execution_id, capability, input } => if attempt == history.latest_attempt {
+            let action = history.actions.get_cloned(index) ?? Action { execution_id: execution_id.clone(), capability: capability.clone(), input: input.clone(), shown: .None, is_waiting: false, outcome: .None }
+            action.is_waiting = false
+            history.actions.insert(index, move action)
+        }
+        .ActionWait { attempt, index, input_fingerprint } => if attempt == history.latest_attempt && history.actions.get_cloned(index) is .Some(action) {
+            // An attempt waits once. A copy of the line that arrives late must not hide that the
+            // action has started.
+            if action.shown is .Some(shown) && shown.attempt == attempt { return }
+            let waiting = action.clone()
+            waiting.shown = .Some(Shown { input_fingerprint: input_fingerprint.clone(), attempt })
+            waiting.is_waiting = true
+            history.actions.insert(index, move waiting)
+        }
+        // An earlier attempt knows only its own try. That it succeeded is certain. That it was
+        // refused or failed says nothing about the tries after it.
+        .ActionOutcome { attempt, index, outcome } => if attempt == history.latest_attempt || outcome.status == .Succeeded {
+            let .Some(action) = history.actions.get_cloned(index) else { return }
+            if is_known(action.outcome) { return }
+            action.outcome = .Some(outcome.clone())
+            history.actions.insert(index, move action)
+        }
+    }
+}
+
+pub fn is_known(outcome: Option<Outcome>) -> bool { if outcome is .Some(known) { known.status != .Unknown } else { false } }

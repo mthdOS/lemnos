@@ -13,10 +13,18 @@
     "directory": "packages/ts"
   },
   "files": [
-    "dist"
+    "dist",
+    "rules"
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#rules": {
+      "types": "./rules/rules.d.mts",
+      "workerd": "./rules/workers.mjs",
+      "default": "./rules/embedded.mjs"
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -31,12 +39,12 @@
     "build": "tsdown",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src tests scripts",
-    "format": "oxfmt --write package.json tsconfig.json tsdown.config.ts src tests scripts",
-    "format:check": "oxfmt --check package.json tsconfig.json tsdown.config.ts src tests scripts",
+    "lint": "oxlint src tests scripts examples",
+    "format": "oxfmt --write package.json tsconfig.json tsdown.config.ts src tests scripts examples",
+    "format:check": "oxfmt --check package.json tsconfig.json tsdown.config.ts src tests scripts examples",
     "test": "vitest run",
     "package:check": "bun run build && publint && attw --pack . --profile esm-only",
-    "package:smoke": "bun run build && bun run scripts/smoke-package.ts"
+    "package:smoke": "bun run build && bun run scripts/smoke.ts"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",

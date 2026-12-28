@@ -1,0 +1,38 @@
+name: Rust package
+
+on:
+  pull_request:
+    paths: &paths
+      - "packages/rs/**"
+      - "packages/blood/**"
+      - "tooling/scripts/build-rules.mjs"
+      - ".github/actions/rules/**"
+      - ".github/workflows/rust-package.yml"
+  push:
+    branches:
+      - main
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    defaults:
+      run:
+        working-directory: packages/rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: ./.github/actions/rules
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
