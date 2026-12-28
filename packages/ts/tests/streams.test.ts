@@ -163,6 +163,22 @@ describe.runIf(ursulaUrl !== undefined)("requests to Ursula", () => {
     expect((await streams.read(stream)).events).toEqual(numbers(0, 2));
   });
 
+  it("notices that a live connection is dead", async () => {
+    const { streams, stream } = open(url());
+    await streams.append(stream, numbers(0, 1));
+    const real = globalThis.fetch;
+    let opened = 0;
+    vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      if (!address.includes("live=sse") || (opened += 1) > 1) return await real(address, init);
+      return new Response(new ReadableStream());
+    });
+    const seen = followUntil(streams, stream, 2);
+    await vi.waitFor(() => expect(opened).toBe(1));
+    await open(`parade-requests/${stream}`).streams.append(stream, numbers(1, 1));
+    expect(await seen).toEqual(numbers(0, 2));
+    expect(opened).toBe(2);
+  });
+
   it("goes on in a stream that was deleted and made again", async () => {
     const at = url();
     const { streams, stream } = open(at);

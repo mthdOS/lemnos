@@ -80,3 +80,11 @@ test "lines of a type from a later version are unreadable, and ordinary ones are
         assert lines is .Read(_) == readable
     }
 }
+
+test "a worker shows that it is alive only while it has a task" {
+    let idle = Worker.new()
+    let _ = idle.step(.Begin(Setup { worker: "w", agents: ["agent"], concurrency: 3, silent_after_ms: 1000.0, seed: 1 }))
+    assert idle.step(.Tick(1.0)) == []
+    let (busy, _) = busy_worker()
+    assert busy.step(.Tick(1.0))[0] == Ask.Append { stream: "worker-w", line: "{\"type\":\"alive\"}" }
+}

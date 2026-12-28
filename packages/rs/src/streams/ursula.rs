@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Mutex,
+    time::Duration,
+};
 
 use reqwest::{
     Client, Method, Response,
@@ -6,13 +10,16 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout},
+};
 
 use super::Batch;
 use crate::{
     ConfigurationError, Error,
     parade::refused,
-    rules::{Kind, Machine},
+    rules::{Kind, Machine, lock},
 };
 
 /// The events and replies of `packages/blood/ursula.blood`.
@@ -45,9 +52,8 @@ enum Event<'a> {
     Arrived {
         text: String,
     },
-    Quiet {
-        now: f64,
-    },
+    Quiet,
+    Written,
     Closed,
 }
 
@@ -71,7 +77,7 @@ enum Ask {
     Deliver { offset: String },
     Pass { events: Vec<Value>, offset: String },
     Listen { url: String, limit_ms: f64, quiet_ms: f64 },
-    Wait,
+    Wait { quiet_ms: f64 },
     Done,
     Fail { message: String },
 }
@@ -94,6 +100,8 @@ pub struct Ursula {
     client: Client,
     url: String,
     bucket: String,
+    /// Tells whoever follows a stream that this process has appended to it.
+    followed: Mutex<HashMap<String, watch::Sender<()>>>,
 }
 
 impl Ursula {
@@ -126,7 +134,7 @@ impl Ursula {
         }
         all.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let client = Client::builder().default_headers(all).build().map_err(refused)?;
-        Ok(Self { client, url: url.into(), bucket })
+        Ok(Self { client, url: url.into(), bucket, followed: Mutex::default() })
     }
 
     pub(super) async fn append(&self, stream: &str, events: &[Value]) -> Result<(), Error> {
@@ -134,7 +142,9 @@ impl Ursula {
             return Ok(());
         }
         let sent = Sent { body: serde_json::to_vec(events)?, producer: None };
-        self.exchange(Goal::Append, stream, None, sent, |_| true).await
+        self.exchange(Goal::Append, stream, None, sent, |_| true).await?;
+        self.tell_followers(stream);
+        Ok(())
     }
 
     /// `producer` belongs to the writer, and is empty after a write that did not use its number.
@@ -154,6 +164,7 @@ impl Ursula {
         if used.next > number {
             *producer = Some(used);
         }
+        self.tell_followers(stream);
         Ok(batch)
     }
 
@@ -185,6 +196,21 @@ impl Ursula {
         self.exchange(Goal::Follow, stream, None, Sent::default(), on_batch).await
     }
 
+    fn tell_followers(&self, stream: &str) {
+        let mut followed = lock(&self.followed);
+        if let Some(followers) = followed.get(stream)
+            && followers.send(()).is_err()
+        {
+            followed.remove(stream);
+        }
+    }
+
+    fn written(&self, stream: &str) -> watch::Receiver<()> {
+        let mut followed = lock(&self.followed);
+        followed.retain(|_, followers| followers.receiver_count() > 0);
+        followed.entry(stream.into()).or_default().subscribe()
+    }
+
     /// Does what the rules ask for until they are done, and passes on what was read.
     async fn exchange(
         &self,
@@ -201,7 +227,7 @@ impl Ursula {
         let mut event = Event::Begin { goal, url, bucket, stream, offset, now: now() };
         let mut answer = String::new();
         let mut kept = Vec::new();
-        let mut live = Live::closed();
+        let mut live = None;
         loop {
             let mut asks: VecDeque<Ask> = rules.step(&event)?;
             event = loop {
@@ -252,10 +278,13 @@ impl Ursula {
                         }
                     }
                     Ask::Listen { url, limit_ms, quiet_ms } => {
-                        live = Live::open(&self.client, &url, limit_ms, quiet_ms).await;
-                        break live.next(now).await;
+                        let written = self.written(stream);
+                        let opened = Live::open(&self.client, &url, limit_ms, written).await;
+                        break live.insert(opened).next(quiet_ms).await;
                     }
-                    Ask::Wait => break live.next(now).await,
+                    Ask::Wait { quiet_ms } => {
+                        break live.as_mut().ok_or("Nothing is live.")?.next(quiet_ms).await;
+                    }
                     Ask::Done => return Ok(()),
                     Ask::Fail { message } => return Err(message.into()),
                 }
@@ -304,27 +333,28 @@ impl Head {
 /// One live connection. Cut connections are ordinary, so every end is the same.
 struct Live {
     response: Option<Response>,
-    quiet: Duration,
+    written: watch::Receiver<()>,
     /// The start of a character whose other bytes have not arrived yet.
     cut: Vec<u8>,
 }
 
 impl Live {
-    fn closed() -> Self {
-        Self { response: None, quiet: Duration::ZERO, cut: Vec::new() }
-    }
-
-    async fn open(client: &Client, url: &str, limit_ms: f64, quiet_ms: f64) -> Self {
+    async fn open(client: &Client, url: &str, limit_ms: f64, written: watch::Receiver<()>) -> Self {
         let opened = timeout(millis(limit_ms), client.get(url).send()).await;
         let response = opened.ok().and_then(Result::ok).filter(|it| it.status().is_success());
-        Self { response, quiet: millis(quiet_ms), cut: Vec::new() }
+        Self { response, written, cut: Vec::new() }
     }
 
-    async fn next(&mut self, now: impl Fn() -> f64) -> Event<'static> {
+    async fn next(&mut self, quiet_ms: f64) -> Event<'static> {
         let Some(response) = &mut self.response else { return Event::Closed };
-        match timeout(self.quiet, response.chunk()).await {
-            Err(_) => Event::Quiet { now: now() },
-            Ok(Ok(Some(bytes))) => {
+        let arrived = tokio::select! {
+            biased;
+            chunk = response.chunk() => chunk,
+            Ok(()) = self.written.changed() => return Event::Written,
+            () = sleep(millis(quiet_ms)) => return Event::Quiet,
+        };
+        match arrived {
+            Ok(Some(bytes)) => {
                 self.cut.extend_from_slice(&bytes);
                 let whole = match std::str::from_utf8(&self.cut) {
                     Ok(text) => text.len(),
@@ -334,7 +364,7 @@ impl Live {
                 let text = std::mem::replace(&mut self.cut, rest);
                 Event::Arrived { text: String::from_utf8(text).unwrap_or_default() }
             }
-            Ok(_) => {
+            _ => {
                 self.response = None;
                 Event::Closed
             }
