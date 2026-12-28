@@ -42,10 +42,10 @@ Run with Bun 1.4.4 before the commit. CI uses 1.3.11.
 These need the account owner, in this order:
 
 1. Get a trademark check on "Parade". Parade (parade.ai) sells AI software to freight brokers under the same name.
-2. Choose the first `@mthd/parade` version. Any version is free: the package is unpublished and this repository has no tags. Prefer one above 0.3.2, because older clones may still hold Kaji tags up to `v0.3.2`.
-3. Publish `@mthd/parade` by hand once, then add a trusted publisher for `publish.yml` in `mthdOS/parade`. The workflow cannot stage a package that does not exist yet. Allow the publisher only `npm stage publish`, and limit the `npm-release` environment to the `main` branch. Delete the "Not on npm yet" note from both READMEs before you publish, because the README is part of the package.
+2. Publish `@mthd/parade@0.4.0` by hand, as "The first version" in `docs/playbooks/release.md` describes. The release notes are in `release-0.4.0.md`.
+3. When the docs site is live, set `homepage` in `packages/ts/package.json` back to it.
 4. Add `parade.method.computer` to the `kaji-docs` Pages project.
-5. Deploy the docs, then redirect `kaji.build`. Before steps 3 and 4 are done, the site's install command and links would fail. Merging to `main` deploys the docs automatically if the `CLOUDFLARE_API_TOKEN` secret is set.
+5. Deploy the docs, then redirect `kaji.build`. Before steps 2 and 4 are done, the site's install command and links would fail. Merging to `main` deploys the docs automatically if the `CLOUDFLARE_API_TOKEN` secret is set.
 6. Deprecate `@hiyorios/kaji` on npm, and update the notice on `@irogane/kaji`, which still points to it. Then delete both npm organizations. This does not depend on the steps above.
 
 `inputFingerprint` stores private input in plain text. Decide separately whether it should become a hash.

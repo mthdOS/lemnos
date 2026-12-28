@@ -1,0 +1,28 @@
+# release/0.4.0
+
+State: READY to publish by hand. See "The first version" in `docs/playbooks/release.md`.
+Goal: The first version of `@mthd/parade` on npm.
+
+## Release notes
+
+The first release of Parade, a TypeScript framework for running agent swarms.
+
+- **Swarms.** `agent()` and `createSwarm()` run agents on one server or many. The result of every step is saved. If a server crashes, another one continues from the last saved step. A budget limits each run.
+- **Actions.** `capability()` and `createParade()` run your functions with your rules: who may call them, and when a person has to approve. An action runs at most once for each idempotency key. When nobody can tell whether it happened, the outcome is `unknown`.
+- **Approvals that can wait.** In a swarm, an action can wait days for a person without occupying a worker.
+- **Storage.** `postgresStore()` for single actions, `ursulaStreams()` for swarms, and versions in memory for development.
+
+### Known limits
+
+- Rows and streams are never deleted.
+- Swarms are not tested with workers on separate machines.
+- The Rust version is not published yet.
+
+### Coming from Kaji
+
+Parade was called Kaji up to 0.3.2. Install `@mthd/parade`, and rename `createKaji` to `createParade` and `KajiConfigurationError` to `ParadeConfigurationError`. The API for single actions is otherwise the same.
+
+## Decisions
+
+- 0.4.0, because Kaji's last version was 0.3.2 and this one adds new exports.
+- `homepage` points to GitHub until `parade.method.computer` is live.

@@ -16,8 +16,6 @@ You choose the language model and call it yourself. Parade doesn't include one, 
 
 ## Try it
 
-> **Not on npm yet.** The install command below works once the first version is published.
-
 You need Node.js 22 or newer.
 
 ```bash
