@@ -1,0 +1,68 @@
+# Recover from crashes
+
+When a server dies, another worker continues its tasks from their last saved step. You only have to decide what happens to an action that was running at that moment.
+
+Its call may have gone through. Parade can't tell, because the process that would have saved the result is gone. It also can't tell when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#say-that-nothing-happened).
+
+## Tell Parade what to do
+
+Set `recover` on each action that a swarm uses:
+
+| `recover`  | What Parade does                                  | Use it when                                                                       |
+| ---------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Left out   | Doesn't call again. The result is `unknown`.      | You can't check, and a repeat would do harm.                                      |
+| `"repeat"` | Runs `execute` again with the same input and key. | The provider does nothing when a key comes back, or a repeat makes no difference. |
+| A function | Asks your function whether it happened.           | You can look the action up.                                                       |
+
+With `"repeat"`, pass the key on, and check how long your provider remembers it. After that time, it treats a repeat as a new request:
+
+```ts
+const refundPayment = capability({
+  name: "payments.refund",
+  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
+  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
+  execute: (input, { idempotencyKey }) => payments.refund(input, { idempotencyKey }),
+  recover: "repeat",
+});
+```
+
+Earlier calls can still be on their way when the next one starts. Only the key stops the provider from carrying out all of them.
+
+With a function, return `{ result }` if you find the action, and `undefined` if you don't:
+
+```ts
+const sendInvoice = capability({
+  name: "invoices.send",
+  input: z.object({ invoiceId: z.string() }),
+  authorize: ({ principalId }) => maySendInvoices(principalId),
+  execute: ({ invoiceId }, { idempotencyKey }) =>
+    mail.send({ template: "invoice", invoiceId, reference: idempotencyKey }),
+  recover: async (_input, { idempotencyKey }) => {
+    const message = await mail.findByReference(idempotencyKey);
+    return message && { result: message };
+  },
+});
+```
+
+`undefined` doesn't mean that it didn't happen. The mail may show up a moment later. So Parade asks again, up to five times in about six seconds, and then gives you `unknown`. It never runs `execute` a second time.
+
+`"repeat"` also stops after five tries. `parade.execute()` doesn't use `recover` at all, because your own code is there to handle the `unknown`.
+
+## Actions that need approval
+
+A yes that came through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm) is saved, so `"repeat"` can use it after a crash.
+
+A yes that `approve` returned at once isn't saved. Parade doesn't repeat the action then, and the result is `unknown`. So if an action needs approval and has `recover: "repeat"`, return `pending` from `approve`.
+
+## Find the actions to check
+
+An agent sees `unknown` as the result of `task.act()`, and can tell someone or go on. When the run ends, its outcome lists all of them:
+
+```ts
+const { unknownActions } = await run.outcome();
+for (const key of unknownActions) {
+  await askSupport("Check whether this happened", key);
+}
+```
+
+Each entry is the key that `execute` got. If you passed it on, search for it at the provider. Don't start the whole run again under a new `runId`, because that has new keys, and actions that already happened would run again.

@@ -1,0 +1,44 @@
+# How it works
+
+Parade is a library that runs inside your own processes. What it has to remember goes to your database or to your Ursula server.
+
+## One action
+
+Every call to an action takes the same path, whether an agent makes it or your own code:
+
+![The path of one request. Your schema checks the input, Parade looks up the key, authorize and approve can stop the request, execute runs, and the result is saved and returned.](/action.svg)
+
+1. **Your schema checks the input.** If it doesn't fit, `parade.execute()` throws an error and saves nothing.
+2. **Parade looks up the key.** If the same request came before, you get its result and nothing below runs. If that request is still running, Parade waits for it.
+3. **`authorize` decides whether this user may do it.**
+4. **`approval` decides whether a person has to approve.** If so, `approve` asks them.
+5. **`execute` runs.**
+6. **Parade saves the result** and returns it.
+
+A no in step 3 or 4 is saved like any other result. The same request gets the same no again. To ask once more, send it with a new key.
+
+## A swarm
+
+You start a run by giving a task to one agent. That agent can give tasks to other agents, and they can do the same.
+
+![Your app starts a run on the Ursula server. Workers in any number of processes read it, claim tasks, and save each step there.](/swarm.svg)
+
+A worker is the part of your process that runs tasks, and you can start one on every server you have. Workers don't contact each other. To take a task, a worker adds a line to the run's list of events on the Ursula server, and the worker whose line comes first gets the task. It then saves the result of each step on the same server.
+
+A lead agent doesn't keep a worker busy while it waits for the others. Its task goes back to the server, and a worker picks it up when the last answer is in.
+
+Actions in a swarm take the path above, with a few differences. Their results are saved on the Ursula server and not in your database. Input that doesn't fit the schema gives the agent the status `failed` instead of an error. `approve` can [answer later](/ask-a-person#ask-from-a-swarm), and [`recover`](/crashes) decides what happens when Parade can't tell whether the action ran.
+
+## When something goes wrong
+
+| What happens                                 | What Parade does                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A server dies or freezes                     | After 10 to 15 seconds without a sign from its worker, another worker continues each task from the last saved step. |
+| The frozen server wakes up                   | Its worker finds that it has lost the tasks, and stops working on them.                                             |
+| A step throws an error or takes too long     | The task starts again from its last saved step. After three failures at one step, the task fails.                   |
+| A crash hides whether an action went through | Your `recover` setting decides. Without one, the result is `unknown`.                                               |
+| Ten workers stop at the same step of a task  | The task fails.                                                                                                     |
+| The budget runs out                          | The task that needed more fails. Other tasks go on while they can pay.                                              |
+| The Ursula server is down                    | Workers keep trying, and continue when it's back.                                                                   |
+
+You can change both time limits, as [Run workers](/run-workers) explains. [Recover from crashes](/crashes) explains `recover`.

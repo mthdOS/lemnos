@@ -15,7 +15,7 @@ main
   → human approval with 2FA
   → public registry
   → verification, tag, GitHub release
-  → docs install UI enabled (stable only)
+  → first stable release only: the docs site says that the package is on npm
 ```
 
 Requirements:
@@ -23,7 +23,8 @@ Requirements:
 - npm CLI ≥ 11.15.0 locally (staged publishing GA, 2026-05-22); CI pins
   `npm@11.19.0`. Node ≥ 22.14 required by both staged and trusted publishing.
 - Package exists on the registry with a trusted publisher configured for
-  `publish.yml` and the `npm-release` environment.
+  `publish.yml` and the `npm-release` environment. The workflow cannot stage a
+  package that does not exist, so publish the first version by hand.
 - Account 2FA enabled. Approval always requires 2FA; a granular token with
   "bypass 2FA" cannot approve a staged package.
 
@@ -36,6 +37,8 @@ Requirements:
    - `latest` channel: stable version only, e.g. `0.3.0`.
 4. Commit the version bump to `main` through a reviewed PR.
 5. Confirm the version does not already exist: `npm view @mthd/parade@<version>`.
+6. First release only: delete the "Not on npm yet" note from `README.md` and
+   `packages/ts/README.md`. The README is part of the package.
 
 ## STAGE
 
@@ -123,10 +126,10 @@ Also verify: a duplicate replay returns the recorded outcome,
    `git push origin v<version>`. Unsigned or unverified tags are a defect;
    the repository sets `tag.gpgsign true` so plain `git tag` also signs.
 2. Create the GitHub Release for the tag; attach the staged tarball sha256.
-3. Stable releases only: enable the docs install UI (homepage install
-   command, header npm link, getting-started install, README install
-   section). This is the `docs/npm-live` task. Never enable before
-   `npm view @mthd/parade dist-tags` shows `latest` = the stable version.
+3. First stable release only: remove the note in
+   `apps/docs/content/quickstart.mdx` that says the package is not on npm.
+   Never remove it before `npm view @mthd/parade dist-tags` shows
+   `latest` = the stable version.
 
 ## ROLLBACK / REJECTION
 

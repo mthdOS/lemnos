@@ -91,7 +91,7 @@ An application assumes that `ExecutionStore` retained approval evidence that Par
 ## Idempotency is explicit
 
 Rule:
-The capability, principal ID, and idempotency key must identify one intended operation. Reuse with different validated input must fail as a conflict.
+The capability, principal ID, and idempotency key must identify one intended operation. In `parade.execute()`, reuse with different validated input must fail as a conflict. In a swarm, only the input that was recorded first may run.
 
 Why:
 One execution identity cannot safely represent two actions.
@@ -102,7 +102,7 @@ One execution identity first refunds $10 and later refunds $100.
 ## Duplicate execution is prevented
 
 Rule:
-Concurrent or retried executions of the same operation must not independently perform the side effect.
+Concurrent or retried executions of the same operation must not independently perform the side effect. The one exception is an action in a swarm whose capability declares `recover: "repeat"`.
 
 Why:
 Retries and racing callers must not create duplicate effects.
@@ -124,7 +124,7 @@ Parade converts a network failure after a remote refund request into `failed` an
 ## Known failure is explicit
 
 Rule:
-Parade must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`.
+Parade must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`. When a swarm repeats an action, the outcome must stay `unknown` even then, because an earlier try may have gone through.
 
 Parade must never infer this classification from an error class, message, or status code.
 
@@ -137,7 +137,7 @@ Parade treats any error whose message contains "declined" as `failed` without ap
 ## Cancellation is cooperative
 
 Rule:
-Parade must use native `AbortSignal` semantics. Cancellation before capability execution must prevent the action.
+In TypeScript, Parade must use native `AbortSignal` semantics. In Rust, a caller cancels by dropping the future. Cancellation before capability execution must prevent the action.
 
 Cancellation after capability execution begins must not imply rollback.
 
@@ -150,7 +150,7 @@ Parade reports a sent email as unsent because its signal aborted after the provi
 ## Timeout is cooperative
 
 Rule:
-`timeoutMs` must abort the effective `AbortSignal` after the configured duration. Parade must continue awaiting `execute()` until it settles.
+In TypeScript, `timeoutMs` must abort the effective `AbortSignal` after the configured duration. Rust has no `timeoutMs`. Parade must continue awaiting `execute()` until it settles.
 
 Why:
 Parade cannot forcibly stop application code. The capability or downstream API must observe the signal for the timeout to interrupt work.
@@ -161,7 +161,7 @@ Parade describes `timeoutMs` as a wall-clock limit even though an `execute()` fu
 ## An action is recorded before it runs
 
 Rule:
-In a swarm, Parade must record that an action is about to run before it runs. When an attempt finds that record without an outcome, it may run the action again only if the capability declares `recover: "repeat"`, and only with the input that was recorded.
+In a swarm, Parade must record that an action is about to run before it runs. When that record has no outcome, or the outcome `unknown`, Parade may run the action again only if the capability declares `recover: "repeat"`, and only with the input that was recorded.
 
 Why:
 The worker that wrote the record may have died after the side effect. A different input under the same key could change what the service believes it did.
@@ -172,7 +172,7 @@ A worker dies after sending an email. The next one finds no outcome and sends it
 ## Only the stream decides who holds a task
 
 Rule:
-A worker's line about a task counts only while the claim it names holds the task. Run state must depend on nothing but the stream's lines and their order. It must not depend on clocks, randomness, or a worker's settings.
+A worker's line about a task counts only while the claim it names holds the task. Run state must depend on nothing but the stream's lines and their order. It must not depend on the reader's clock, randomness, or a worker's settings. The expiry of an approval compares two times that are written in the lines.
 
 Why:
 A frozen worker can wake up long after another took its task. All workers must reject it in the same way.
@@ -183,7 +183,7 @@ Two workers with different clocks each decide that the other's claim has expired
 ## A worker never guesses what a line means
 
 Rule:
-A worker must not apply part of a stream that holds a line it cannot read. It must leave that run to other workers, and go on with the rest.
+Once a worker meets a line in a run's stream that it cannot read, it must apply nothing more from that stream. It must leave that run to other workers, and go on with the rest.
 
 Why:
 All workers must reach the same state from the same lines. One that skips a line would disagree with the others about who holds a task.
@@ -216,7 +216,7 @@ Two hundred workers each see one unit left and each start a step.
 ## Evidence is minimal
 
 Rule:
-The store contract must record only execution identity, claim state, input fingerprint, status, and minimal result or error evidence.
+The store contract must record only execution identity, claim state, input fingerprint, status, and the result or error.
 
 Why:
 A swarm keeps the results of steps in the task's own stream, because it needs them to carry on. The record of an action does not need them.
@@ -262,7 +262,7 @@ Parade exports its lock, persistence, and error-normalization internals without 
 ## Platform features first
 
 Rule:
-Parade must use platform features such as `AbortSignal` before introducing Parade-specific equivalents.
+Parade must use platform features, such as `AbortSignal` in TypeScript, before introducing Parade-specific equivalents.
 
 Why:
 Developers already know the platform features, and application code already accepts them.

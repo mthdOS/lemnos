@@ -1,0 +1,100 @@
+# Test your app
+
+You can test actions and swarms in one process, without a database or an Ursula server.
+
+## Test an action
+
+Use `memoryStore()`, and test the decisions that are yours, such as who may act and when a person is asked:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createParade, memoryStore } from "@mthd/parade";
+
+test("a large refund needs approval", async () => {
+  const parade = createParade({
+    store: memoryStore(),
+    approve: () => ({ approved: false }),
+  });
+  const outcome = await parade.execute(refundPayment, {
+    principalId: "support_ana",
+    idempotencyKey: "request-1",
+    input: { paymentId: "pay_1", amount: 5000 },
+  });
+  assert.equal(outcome.status, "rejected");
+});
+```
+
+Create a new store in each test. With a shared one, the second test gets the saved result of the first.
+
+Test what you do with `unknown` too. An `execute` that throws is enough to get one.
+
+## Test an agent
+
+A test shouldn't call a model or move money. So build your agents and actions in a function that takes the model and the payment provider as arguments, like `createClerk` here. Start a worker in the test, and stop it whatever happens. If you don't, it keeps the process running:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createSwarm, memoryStreams } from "@mthd/parade";
+
+test("a broken product gets a refund", async () => {
+  const clerk = createClerk({
+    chooseAmount: async () => 20,
+    refund: async ({ paymentId }) => ({ refundId: `refund_${paymentId}` }),
+  });
+  const swarm = createSwarm({ streams: memoryStreams(), agents: [clerk] });
+  const worker = swarm.work();
+  try {
+    const run = await swarm.start(clerk, {
+      runId: "test",
+      principalId: "support_bot",
+      budget: 10,
+      input: { paymentId: "pay_1", message: "It arrived broken" },
+    });
+    const outcome = await run.outcome({ signal: AbortSignal.timeout(30_000) });
+    assert(outcome.status === "succeeded");
+    assert.equal(outcome.result, "succeeded");
+  } finally {
+    await worker.stop();
+  }
+});
+```
+
+The signal ends the wait if the run hangs. Give it 30 seconds, because a step that keeps failing takes up to 16 seconds to run out of tries, plus its own time.
+
+## Test that an agent can start again
+
+Let a late step fail once. The task then starts again from the top, and the steps before it must not run twice:
+
+```ts
+let reads = 0;
+let writes = 0;
+
+const flaky = agent({
+  name: "flaky",
+  input: z.object({ question: z.string() }),
+  run: async (_input, task) => {
+    await task.step("read", () => (reads += 1));
+    return task.step("write", () => {
+      writes += 1;
+      if (writes === 1) throw new Error("The model is overloaded");
+      return "done";
+    });
+  },
+});
+```
+
+After a run, `reads` is 1 and `writes` is 2. To test an agent of your own, make its model client fail once in the same way.
+
+## Test a crash
+
+Before you go live, break a swarm on purpose. Use a real Ursula server, and your providers in test mode:
+
+| Do this                                                                        | You should see                                                                                  |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Kill a worker with `kill -9` during a step                                     | After 10 to 15 seconds, another worker does that step again.                                    |
+| Kill a worker during an action                                                 | One refund at the provider, or an `unknown`. If you see two, the key didn't reach the provider. |
+| Kill every worker, and start one an hour later                                 | The runs continue.                                                                              |
+| Restart the Ursula server                                                      | The runs continue. If they're gone, [`path` isn't set](/ursula#start-a-server).                 |
+| Freeze a worker for a minute with `kill -STOP`, then wake it with `kill -CONT` | Others have taken its tasks, and it doesn't finish them a second time.                          |

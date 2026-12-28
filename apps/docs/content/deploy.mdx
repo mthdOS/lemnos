@@ -1,0 +1,37 @@
+# Deploy new code
+
+A run can be open while you deploy. Its tasks then continue with your new code, and use the steps that the old code saved.
+
+That works as long as the agent still [takes the same steps](/write-an-agent#take-the-same-steps-every-time):
+
+| What you change                                                                                                                          | What happens to a task that is half done                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The prompt or the code inside a step                                                                                                     | It continues. Saved steps keep their old results.                                                            |
+| The rules or the code of an action, but not its name                                                                                     | It continues. Actions that have ended keep their results.                                                    |
+| You add a step after all the others                                                                                                      | It continues.                                                                                                |
+| You add, remove, move or rename a step that it has already done. The name of an action, or of an agent that you delegate to, counts too. | It fails, if the names no longer match. If they do match, it takes the wrong step's result without an error. |
+| The shape of what a step returns                                                                                                         | It continues with the old shape, so your code has to accept both.                                            |
+| The input's schema                                                                                                                       | It fails if the saved input doesn't fit.                                                                     |
+| The agent's name                                                                                                                         | It waits until a worker has an agent with the old name.                                                      |
+
+A task that hasn't started yet uses the new code from its first step.
+
+## Change an agent's steps
+
+Give the new version a new name, and keep the old one until its runs have ended:
+
+```ts
+const swarm = createSwarm({ streams, agents: [supportV1, supportV2, clerk] });
+
+const run = await swarm.start(supportV2, { runId, principalId, budget: 200, input });
+```
+
+Deploy the workers first, and then the code that starts the new version. In the other order, the new tasks wait until a worker knows the new agent.
+
+Parade can't list the runs that are open. Save the `runId` of each run that you start, and remove the old version when all of them have an outcome.
+
+## Update Parade
+
+Update everything that uses the swarm: workers, and the code that starts runs or passes on approvals.
+
+Old and new workers can run side by side while you do. If a new one writes something that an old one can't read, the old one leaves that run to the others and sends an `UnreadableStreamError` to `onError`.

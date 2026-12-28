@@ -1,0 +1,60 @@
+# Ask a person first
+
+When `approval` says that a person has to approve, Parade calls your `approve` function. It gets the action's name, the user, the input and the key.
+
+## Ask from your own code
+
+For a request that runs in your own code, `approve` asks and waits:
+
+```ts
+const parade = createParade({
+  store,
+  approve: async ({ capability, input }) => {
+    const answer = await askInChat(`Allow ${capability}?`, input);
+    return { approved: answer === "yes" };
+  },
+});
+```
+
+Only `{ approved: true }` lets the action run. A no, an error and a missing `approve` all end as `rejected`.
+
+This only works while the process is running. If it stops before the answer comes, a repeat of the request returns `unknown`, and [someone has to check it](/database#when-a-process-dies).
+
+## Ask from a swarm
+
+In a swarm, the answer can take as long as you allow. Send the question, and return `pending`:
+
+```ts
+const swarm = createSwarm({
+  streams,
+  agents: [clerk],
+  approve: async ({ capability, input, approvalId }) => {
+    await postInChat({ text: `Allow ${capability}?`, input, approvalId });
+    return { pending: true, expiresInMs: 3 * 24 * 60 * 60 * 1000 };
+  },
+});
+```
+
+No worker is busy while the task waits, and the task still continues if every server restarts. When someone answers, any process with the same swarm can pass the answer on:
+
+```ts
+app.post("/approvals", async (request, response) => {
+  const person = await signedInUser(request);
+  if (!person.isManager) return response.status(403).end();
+
+  const { approvalId, approved } = request.body;
+  response.json(await swarm.decide({ approvalId, approved }));
+});
+```
+
+Check who is answering, as above. `decide` accepts an answer from anyone who can call it.
+
+Pass `approve` in every process that runs workers. A worker without it rejects the action, even after a yes.
+
+- **The first answer counts.** `decide` returns that one, so a second person sees what the first one chose. After the time limit, it returns `{ approved: false }`.
+- **Without an answer, the action is `rejected`** after `expiresInMs`, or after a day if you leave it out.
+- **The rules are checked again after a yes.** If the user has lost the permission meanwhile, the action is `denied`.
+- **A yes only covers the input that the person saw.** If a deploy changes what your schema returns, the action is `rejected`. The same happens if your schema fills in the current time or a random ID.
+- **The person may be asked twice.** If a server dies just after it sent the question, Parade calls `approve` again with the same `approvalId`. Use that ID to update your first message instead of sending a second one.
+
+`approve` can also answer a swarm at once with `{ approved: true }`, within [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes). That yes isn't saved, so Parade [can't repeat the action after a crash](/crashes#actions-that-need-approval).

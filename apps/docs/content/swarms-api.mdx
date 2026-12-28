@@ -1,0 +1,237 @@
+# Swarms API
+
+What `@mthd/parade` exports for agents and swarms, with the types, the default values and the errors of each function.
+
+## agent()
+
+Creates an agent. [Write an agent](/write-an-agent) shows how to use it.
+
+```ts signature
+function agent<Schema extends StandardSchemaV1, Result>(definition: {
+  readonly name: string;
+  readonly input: Schema;
+  readonly run: (input: SchemaOutput<Schema>, task: Task) => Result | Promise<Result>;
+}): Agent<SchemaInput<Schema>, Result>;
+```
+
+It throws an `Error` if `name` is empty, `run` is missing, or `input` isn't a [Standard Schema](https://standardschema.dev).
+
+```ts
+type Agent<Input, Result> = {
+  readonly name: string;
+};
+```
+
+## Task
+
+What `run` gets as its second argument.
+
+```ts
+type Task = {
+  readonly id: string;
+  readonly runId: string;
+  readonly principalId: string;
+  readonly signal: AbortSignal;
+  step<Result>(
+    name: string,
+    work: () => Result | Promise<Result>,
+    options?: { readonly cost?: number },
+  ): Promise<Result>;
+  act<Input, Result>(
+    capability: Capability<Input, Result>,
+    input: unknown,
+  ): Promise<ExecutionResult<Result>>;
+  delegate<Input, Result>(
+    agent: Agent<Input, Result>,
+    inputs: readonly Input[],
+  ): Promise<TaskOutcome<Result>[]>;
+};
+
+type TaskOutcome<Result> =
+  | { readonly status: "succeeded"; readonly result: Result }
+  | { readonly status: "failed"; readonly error: Error };
+```
+
+| Member       | What it does                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `step()`     | Runs `work`, saves what it returns, and throws what it throws. `cost` is 1 unless you set it, and may be 0 or a fraction. |
+| `act()`      | Runs an action with all of its rules. TypeScript doesn't check `input`, but the action's schema does.                     |
+| `delegate()` | Gives each input to the agent, and returns when all of them have ended. An empty list costs nothing.                      |
+| `signal`     | Aborts when this worker has to stop working on the task.                                                                  |
+
+## createSwarm()
+
+Creates a swarm from your agents and the streams that keep its state.
+
+```ts signature
+function createSwarm(options: SwarmOptions): Swarm;
+```
+
+```ts
+type SwarmOptions = {
+  readonly streams: Streams;
+  readonly agents: readonly Agent<unknown, unknown>[];
+  readonly approve?: SwarmApproveHandler;
+};
+
+type Swarm = {
+  start<Input, Result>(
+    agent: Agent<Input, Result>,
+    request: RunRequest<Input>,
+  ): Promise<{
+    outcome(options?: { readonly signal?: AbortSignal }): Promise<RunOutcome<Result>>;
+  }>;
+  decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
+  work(options?: WorkerOptions): Worker;
+};
+```
+
+| Option    | What it's for                                                         |
+| --------- | --------------------------------------------------------------------- |
+| `streams` | `ursulaStreams()`, or `memoryStreams()` while you develop             |
+| `agents`  | The agents whose tasks this process can do                            |
+| `approve` | Asks a person. Without it, actions that need approval are `rejected`. |
+
+It throws a `ParadeConfigurationError` if two agents have the same name.
+
+## swarm.start()
+
+Saves a run, so that workers can take it.
+
+```ts
+type RunRequest<Input> = {
+  readonly runId: string;
+  readonly input: Input;
+  readonly principalId: string;
+  readonly budget: number;
+};
+```
+
+| Field         | What it's for                                            |
+| ------------- | -------------------------------------------------------- |
+| `runId`       | Names the run. 1 to 100 letters, digits, `-` or `_`.     |
+| `input`       | The input for the first agent                            |
+| `principalId` | The user that every action in the run is checked against |
+| `budget`      | The most that the run may spend. More than 0.            |
+
+It throws:
+
+- a `ParadeConfigurationError` if a field isn't allowed
+- an `InvalidInputError` if the input doesn't fit the agent's schema
+- an `Error` if the `runId` belongs to a run with another agent, input, user or budget, or if Ursula refuses the request or doesn't answer for a minute
+- a `TypeError` if the input can't become JSON, such as a `bigint`
+
+## run.outcome()
+
+Waits until the run has ended.
+
+```ts
+type RunOutcome<Result> = TaskOutcome<Result> & {
+  readonly spent: number;
+  readonly unknownActions: readonly string[];
+};
+```
+
+It throws if your `signal` aborts, or if Ursula doesn't answer for a minute. The run goes on in both cases.
+
+## swarm.decide()
+
+Passes on a person's answer to an approval that is `pending`, and returns the answer that counts.
+
+```ts
+type SwarmDecision = { readonly approvalId: string; readonly approved: boolean };
+```
+
+It throws a `ParadeConfigurationError` if the `approvalId` isn't one that `approve` got, or if `approved` isn't `true` or `false`. It throws an `Error` if the run isn't in this bucket. After any other error you can call it again.
+
+```ts
+type SwarmApproveHandler = (request: {
+  readonly capability: string;
+  readonly principalId: string;
+  readonly input: unknown;
+  readonly idempotencyKey: string;
+  readonly approvalId: string;
+}) => SwarmApprovalDecision | Promise<SwarmApprovalDecision>;
+
+type SwarmApprovalDecision =
+  | { readonly approved: boolean; readonly evidence?: unknown }
+  | { readonly pending: true; readonly expiresInMs?: number };
+```
+
+`expiresInMs` is a day unless you set it. Parade doesn't save `evidence`.
+
+## swarm.work()
+
+Starts a worker in this process.
+
+```ts
+type WorkerOptions = {
+  readonly concurrency?: number;
+  readonly stepTimeoutMs?: number;
+  readonly silentAfterMs?: number;
+  readonly onError?: (error: unknown) => void;
+};
+
+type Worker = {
+  stop(): Promise<void>;
+};
+```
+
+| Option          | Default              | What it's for                                                                         |
+| --------------- | -------------------- | ------------------------------------------------------------------------------------- |
+| `concurrency`   | 10                   | How many tasks it does at the same time                                               |
+| `stepTimeoutMs` | 600,000 (10 minutes) | How long a step or an action may take                                                 |
+| `silentAfterMs` | 10,000 (10 seconds)  | How long another worker may show no sign of life before this one takes its tasks      |
+| `onError`       | `console.error`      | Gets problems with the Ursula server, and runs that this version of Parade can't read |
+
+It throws a `ParadeConfigurationError` if `concurrency` isn't a whole number above 0, or if a time isn't between 0 and 2,147,483,647.
+
+`stop()` gives the current tasks back at their next step, and returns when their steps have ended.
+
+## ursulaStreams()
+
+Keeps a swarm's state on an [Ursula server](/ursula).
+
+```ts signature
+function ursulaStreams(options: UrsulaOptions): Streams;
+```
+
+```ts
+type UrsulaOptions = {
+  readonly url: string;
+  readonly bucket: string;
+  readonly headers?: Readonly<Record<string, string>>;
+};
+```
+
+It throws a `ParadeConfigurationError` if `bucket` isn't 4 to 64 letters, digits, `-` or `_`. Ursula itself also refuses uppercase letters.
+
+## memoryStreams()
+
+Keeps a swarm's state in this process until it ends, for development and tests.
+
+```ts signature
+function memoryStreams(): Streams;
+```
+
+## Streams
+
+What `createSwarm()` needs to keep its state. Write your own if you want to use another server than Ursula.
+
+```ts
+type Streams = {
+  append(stream: string, events: readonly unknown[]): Promise<void>;
+  read(stream: string, offset?: string): Promise<StreamBatch>;
+  follow(stream: string, signal: AbortSignal): AsyncIterable<StreamBatch>;
+};
+
+type StreamBatch = {
+  readonly events: readonly unknown[];
+  readonly offset: string;
+};
+```
+
+- **Every reader sees the same order.** This is how workers agree on who has a task.
+- **`append` creates a missing stream** and keeps its events together. It may write them twice if a reply gets lost.
+- **`read` returns everything after `offset`,** including every `append` that ended before it began. A missing stream is empty.
+- **`follow` does the same, and then waits for more** until `signal` aborts. If its connection dies, it has to notice and connect again.

@@ -74,7 +74,7 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
 
 `authorize`, `approval`, and `execute` receive the schema's validated *output* type, inferred as `SchemaOutput<Schema>` from the schema's `types` field. When a schema transforms its input, the capability receives the transformed output. A schema that does not declare `types` still validates correctly at runtime; only compile-time inference is unavailable.
 
-`authorize` receives validated input and returns whether the principal may execute the capability. Only returning `true` allows execution; `false` and any other value deny it. Throwing fails the execution before a side effect.
+`authorize` receives validated input and returns whether the principal may execute the capability. Only returning `true` allows execution. Any other value, and an error that it throws, gives `denied`.
 
 `approval` is optional. Returning `false` does not require approval for that request; any other value, including a Promise from an `async` policy, requires it. A thrown error settles `rejected`. Approval policy is capability-specific, while the executor obtains the approval decision.
 
@@ -82,7 +82,7 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
 
 `recover` is optional and used only by swarms. See "Recovery of an action".
 
-Invalid input rejects `parade.execute()` with `InvalidInputError` before any claim, authorization, approval, or execution. Its `issues` property carries the schema's Standard Schema issues verbatim (`message`, optional `path`).
+Invalid input rejects `parade.execute()` with `InvalidInputError` before any claim, authorization, approval, or execution. Its `issues` property carries the schema's Standard Schema issues verbatim (`message`, optional `path`). Input that the schema accepts but that cannot be compared, such as a `Map` or `NaN`, rejects with `UnfingerprintableValueError`, also before any claim.
 
 `StandardSchemaV1`, `SchemaOutput`, and `InvalidInputError` are Parade's internal names for the protocol above. None are exported from the package root; a caller writes an ordinary Standard Schema V1 schema (or uses one from Zod, Valibot, or ArkType) and never imports Parade's internal types. `InvalidInputError` is identified by `error.name === "InvalidInputError"` and its `issues` property, not by an exported class.
 
@@ -110,7 +110,7 @@ export function createParade(options: {
 };
 ```
 
-`timeoutMs` must be a number greater than 0 and at most 2,147,483,647; `createParade()` throws `ParadeConfigurationError` otherwise. `timeoutMs` aborts the execution's effective `AbortSignal` after the configured duration. Cancellation is cooperative. Parade continues awaiting `execute()` until it settles, so capability code and downstream APIs must observe `context.signal` for the timeout to interrupt work. The timeout does not roll back a side effect or bound the wall-clock duration of `execute()`.
+`timeoutMs` must be a number greater than 0 and at most 2,147,483,647; `createParade()` throws `ParadeConfigurationError` otherwise. `timeoutMs` aborts the execution's effective `AbortSignal` after the configured duration, counted from the call to `parade.execute()`. That includes the time `approve` takes. Cancellation is cooperative. Parade continues awaiting `execute()` until it settles, so capability code and downstream APIs must observe `context.signal` for the timeout to interrupt work. The timeout does not roll back a side effect or bound the wall-clock duration of `execute()`.
 
 ## Execution request and context
 
@@ -168,12 +168,12 @@ export type ExecutionEvidence = {
 };
 ```
 
-- `succeeded` means `execute` returned successfully.
+- `succeeded` means `execute` returned.
 - `denied` means authorization did not allow the action.
 - `rejected` means required approval was unavailable or not granted.
 - `failed` means Parade knows the request failed. Current cases are an idempotency conflict, an explicit `knownFailure()` from capability execution, and an unexpected internal error after the claim but before `execute` started (nothing ran).
-- `cancelled` means cancellation prevented side-effect execution.
-- `unknown` means Parade cannot confirm the intended terminal result. A side effect can already have committed. If `execute` rejects after a timeout or cancellation, the result is `unknown`. A call that stops waiting for an identical in-progress request, because its signal aborted or `timeoutMs` elapsed, also returns `unknown`. Callers must check what happened before retrying `unknown`.
+- `cancelled` means cancellation prevented side-effect execution. It is recorded only if the key was already claimed. Before that, nothing is saved, and the same request can run later.
+- `unknown` means Parade cannot confirm the intended terminal result. A side effect can already have committed. If `execute` rejects after a timeout or cancellation, the result is `unknown`, unless it throws `knownFailure()`. If the store cannot record an outcome, the result is `unknown`, whatever the outcome was. A call that stops waiting for an identical in-progress request, because its signal aborted or `timeoutMs` elapsed, also returns `unknown`. Callers must check what happened before retrying `unknown`.
 
 `failed` does not state whether the error is retryable, permanent, or part of a specific error category. Application policy must make those decisions.
 
@@ -258,7 +258,9 @@ create table parade_executions (
   principal_id text not null,
   idempotency_key text not null,
   input_hash text not null,
-  status text check (status in ('succeeded', 'denied', 'rejected', 'failed', 'cancelled', 'unknown')),
+  status text check (
+    status in ('succeeded', 'denied', 'rejected', 'failed', 'cancelled', 'unknown')
+  ),
   value text,
   created_at timestamptz not null default now(),
   alive_until timestamptz not null,
@@ -386,12 +388,12 @@ An agent is a name, an input schema, and a function that does one task. It holds
 
 Every call on `task` is a step. A finished step is saved, and a later attempt gets the saved result back instead of doing the step again. This asks four things of `run`:
 
-- Make the same calls in the same order on every attempt. Put anything that can differ, such as a model call, the time, or a random number, inside `step`. A task that takes another path settles as `failed`, and the error names the step.
+- Make the same calls in the same order on every attempt. Put anything that can differ, such as a model call, the time, or a random number, inside `step`. If a saved step has another name than the one the agent asks for, the task settles as `failed` and the error names the step. Other differences are not noticed.
 - Finish each step before the next one starts. Use `delegate` to do work in parallel.
-- Return JSON from steps and from `run`. Other values arrive changed or fail the attempt.
+- Return JSON from steps and from `run`. Other values arrive changed, or fail the task without another try.
 - Put side effects in `act`. The function given to `step` can run more than once.
 
-`step` does some work and saves the result. If it throws, the agent can catch the error and carry on, and the error then becomes part of the task's history. If the agent does not catch it, the task is tried again from that step, up to three times.
+`step` does some work and saves the result. If it throws, the agent can catch the error and carry on, and the error then becomes part of the task's history. If the agent does not catch it, the task is tried again from that step. After three failed tries at the same step, the task settles as `failed`.
 
 `act` runs a capability with the same checks as `parade.execute()`. The principal is the run's, and the idempotency key is `runId/taskId/step`, which stays the same across attempts. It resolves with an `ExecutionResult`. The input reaches the capability as JSON, so a `Date` arrives as text. Input that is not JSON, or that the capability's schema does not accept, resolves as `failed`, so that an agent can correct it. A capability that requires approval asks the swarm's `approve`, and can wait for a person for as long as it takes. See [Approval in a swarm](#approval-in-a-swarm).
 
@@ -410,13 +412,15 @@ export type Recovery<Input, Result> =
     ) => { readonly result: Result } | undefined | Promise<{ readonly result: Result } | undefined>);
 ```
 
-A worker can die after it called a payment provider and before it recorded the answer. A capability's `recover` says what the next worker may do:
+A worker can die after it called a payment provider and before it recorded the answer. The outcome is also unknown when `execute` throws, or takes longer than `stepTimeoutMs`. A capability's `recover` says what a worker may do then:
 
 - `"repeat"` runs `execute` again with the same key and the same input. Use it only if the service ignores a repeated `context.idempotencyKey`, or if repeating the action changes nothing.
 - A function asks the service whether the action happened. It returns `{ result }` if it did, and `undefined` if there is no sign of it.
 - Without `recover`, the outcome is `unknown`.
 
 A repeat that does not succeed is reported as `unknown`, even with `knownFailure()`, because the first try may have gone through. Likewise, `undefined` leads to `unknown`, not to another attempt, because a slow request can still arrive after the service said no. Parade asks or repeats up to five times over about six seconds. `parade.execute()` does not use `recover`.
+
+An action that `approve` approved at once is not repeated, because only an answer given through `swarm.decide()` is saved. Its outcome stays `unknown`. Asking with a function works in both cases.
 
 ### Runs and workers
 
@@ -454,20 +458,20 @@ export type RunOutcome<Result> = TaskOutcome<Result> & {
 };
 ```
 
-`start` records a run. Starting the same run again with the same request starts nothing new, and its `outcome()` waits for the same result. The same `runId` with another request rejects. `runId` is part of every idempotency key, so it must be unique for as long as the outside services remember their keys.
+`start` records a run. Starting the same run again with the same request starts nothing new, and its `outcome()` waits for the same result. The same `runId` with another request rejects. `runId` has 1 to 100 letters, digits, `-` or `_`. It is part of every idempotency key, so it must be unique for as long as the outside services remember their keys.
 
-`budget` limits the whole run, including delegated tasks. A `step` costs 1 unless it sets `cost`, `act` costs 1 even if it waits for a person, and `delegate` costs 1 per input. The cost is taken before the step starts, and an attempt that repeats a step pays again.
+`budget` is a number above 0 that limits the whole run, including delegated tasks. A `step` costs 1 unless it sets `cost`, `act` costs 1 even if it waits for a person, and `delegate` costs 1 per input. The cost is taken before the step starts, and an attempt that repeats a step pays again. A task that cannot pay settles as `failed` at once, and the agent cannot catch this.
 
 `unknownActions` lists the idempotency keys of actions that may or may not have happened. Someone has to check them, even if the run succeeded.
 
 `work` starts a worker in this process. It takes tasks only for the agents it was given.
 
 - `concurrency` is the number of tasks it runs at the same time. The default is 10.
-- `stepTimeoutMs` stops a step that takes longer and counts as a failure. The default is 10 minutes. It relies on `task.signal`: work that ignores the signal keeps running, but nothing it returns counts.
+- `stepTimeoutMs` stops a step that takes longer and counts as a failure. The default is 10 minutes. The limit also covers the agent's own code between two steps. It relies on `task.signal`: work in `step` that ignores the signal keeps running, but its result is dropped. An action that has begun runs to its end, and if it succeeds, that still counts.
 - `silentAfterMs` is how long a worker may show no sign of life before others take its tasks. The default is 10 seconds. All workers should use the same value. With Ursula, keep it above 5 seconds, because a request that gets no answer is only repeated after 4. A task that loses ten workers at the same step settles as failed.
 - `onError` hears about problems that the worker keeps retrying, such as an unreachable server. The default is `console.error`.
 
-`stop()` takes no new tasks, hands the current ones back at their next step, and then resolves. While the stream server is unreachable it waits for it. Ending the process at any point is safe too, and others take over after `silentAfterMs`.
+`stop()` takes no new tasks, hands the current ones back at their next step, and then resolves. While the stream server is unreachable, it keeps trying for a few minutes and then resolves without handing the tasks back. Ending the process at any point is safe too, and others take over after `silentAfterMs`.
 
 `outcome()` rejects when `signal` aborts or the streams cannot be read for a minute. The run goes on either way.
 
@@ -537,11 +541,11 @@ export function ursulaStreams(options: {
 }): Streams;
 ```
 
-A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
+A swarm keeps its state in `streams`. `memoryStreams()` holds it in one process, for development and tests. `ursulaStreams()` holds it on an [Ursula](https://github.com/tonbo-io/ursula) server, tested with version 0.13. `bucket` has 4 to 64 letters, digits, `-` or `_`. Ursula has no login of its own, so put it behind a proxy or on a private network, and use `headers` for what the proxy expects. Anyone who can write to the bucket controls the swarm.
 
 **Ursula's default configuration keeps everything in memory.** A server that restarts then comes back empty, and actions can happen twice. Set `path` under `[raft.wal]` to a folder on a disk that lasts, on every server.
 
-Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `streams.ts` states the full contract, and `tests/streams.test.ts` checks it.
+Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
 
 ## Export boundary
 
@@ -597,7 +601,7 @@ internals, or additional convenience APIs are part of v0.
 
 ## Rust
 
-The Rust crate `parade`, in `packages/rs`, follows the same rules and can share a swarm with TypeScript. It is not published yet. It needs a Tokio runtime.
+The Rust crate `parade`, in `packages/rs`, follows the same rules and can share a swarm with TypeScript. It is not published. It needs a Tokio runtime.
 
 ```rust
 let refund = Capability::builder("payments.refund")
@@ -636,6 +640,8 @@ let outcome = run.outcome().await?;
 
 - Types take the place of the input schema.
 - An error that `execute` returns through `?` is `unknown`. `ActionError::known(error)` states that the action did not happen, as `knownFailure()` does. A panic is `unknown`.
-- There is no `signal`. `Context` can get one later without breaking callers. When an attempt ends early, its agent is dropped at the next `await`. An action that has begun always runs to its end, in a Tokio task of its own, and is recorded.
-- Outcomes of single actions are kept in memory only. There is no store contract yet, and no `timeoutMs`; use `tokio::time::timeout` inside `execute`.
+- There is no `signal`. When an attempt ends early, its agent is dropped at the next `await`. An action that has begun always runs to its end, in a Tokio task of its own, and is recorded.
+- Outcomes of single actions are kept in memory only. There is no store contract and no `timeoutMs`. Use `tokio::time::timeout` inside `execute`.
+- `Streams` cannot be implemented by the application. `Streams::memory()` and `Ursula` are the two that exist.
+- `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

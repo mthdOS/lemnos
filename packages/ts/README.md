@@ -2,9 +2,9 @@
 
 **A TypeScript framework for running agent swarms.**
 
-You write each agent as a function. Parade runs them on one server or many, and saves the result of every step, such as a call to the model. If a server crashes, another one continues from the last saved step.
+You write each agent as a function. Parade runs them on your own compute and saves the result of every step, such as a call to the model. If a server crashes, another continues from the saved state.
 
-You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade doesn't call again. It marks the call as `unknown`, so that someone can check.
+You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade calls again only if you've said that this is safe. Otherwise it marks the call as `unknown`, so that someone can check.
 
 ## What you can build
 
@@ -135,7 +135,7 @@ const worker = swarm.work({ concurrency: 20 }); // up to 20 tasks at once
 const run = await swarm.start(lead, {
   runId: "tickets-monday",
   principalId: "support_bot",
-  budget: 100, // stop after 100 steps, so a run can't go on forever
+  budget: 100, // each step, action and ticket costs 1, so a run can't go on forever
   input: {
     tickets: [
       { paymentId: "pay_8", message: "It arrived broken" },

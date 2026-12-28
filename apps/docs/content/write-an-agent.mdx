@@ -1,0 +1,126 @@
+# Write an agent
+
+An agent is a function that does one task. It gets its input and a `task`, and does its work through three calls.
+
+```ts
+import { agent } from "@mthd/parade";
+import { z } from "zod";
+
+export const clerk = agent({
+  name: "clerk",
+  input: z.object({ paymentId: z.string(), message: z.string() }),
+  run: async ({ paymentId, message }, task) => {
+    const amount = await task.step("decide", () => chooseAmount(message));
+    if (amount === 0) return "no refund";
+
+    const outcome = await task.act(refundPayment, { paymentId, amount });
+    return outcome.status;
+  },
+});
+```
+
+`chooseAmount` is your own call to a model, and `refundPayment` is an [action](/write-an-action).
+
+| Call                           | Use it for                                                               |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| `task.step(name, work)`        | Work that changes nothing outside the agent, such as a call to the model |
+| `task.act(action, input)`      | Anything that changes something outside the agent                        |
+| `task.delegate(agent, inputs)` | Work that other agents can do at the same time                           |
+
+Each call is a step. When it's done, Parade saves its result. After a crash, `run` starts again from the top, and every saved step returns its saved result at once. The same happens after `task.delegate()`, after a person has answered, and when a worker stops. So code outside a step runs many times.
+
+## Call the model in a step
+
+The function that you give to `task.step()` can run more than once, for example if the server dies while the model is answering. So it shouldn't send, pay or change anything. Use an action for that.
+
+Give `task.signal` to the model's client, so that the call stops when the step runs out of time or the worker loses the task:
+
+```ts
+const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.signal));
+```
+
+## Run an action
+
+`task.act()` runs an [action](/write-an-action) for the user that the run belongs to, and makes the key for you. It returns the same [statuses](/results) as `parade.execute()`, except `cancelled`. An action that is denied, or whose input is wrong, doesn't stop the agent. You get the status and can go on.
+
+## Let the model call actions
+
+Models can ask you to call a function. Put the question in a step and the call in an action, and repeat until the model has its answer:
+
+```ts
+const support = agent({
+  name: "support",
+  input: z.object({ paymentId: z.string(), message: z.string() }),
+  run: async ({ paymentId, message }, task) => {
+    const messages = [message];
+    for (;;) {
+      const reply = await task.step("ask", () => askModel(messages, task.signal));
+      if (reply.refund === undefined) return reply.text;
+
+      const { amount } = reply.refund;
+      const outcome = await task.act(refundPayment, { paymentId, amount });
+      messages.push(reply.text, `Refund of ${amount}: ${outcome.status}`);
+    }
+  },
+});
+```
+
+`askModel` is your own function. It sends the messages and a description of the refund to your model, and returns the model's text, along with the refund if the model asked for one. The payment ID comes from the ticket and not from the model, so a customer's message can't make the model choose another customer's payment.
+
+Each round makes a new key. If the model asks for the same refund twice, both run, unless you [give your provider a key of your own](/keys#in-a-swarm).
+
+The run's [budget](/run-workers#set-a-budget) ends a loop that never stops.
+
+## Split the work
+
+`task.delegate()` gives each input to an agent as a task of its own, and returns when all of them have ended. The answers are in the order of the inputs:
+
+```ts
+const lead = agent({
+  name: "lead",
+  input: z.object({
+    tickets: z.array(z.object({ paymentId: z.string(), message: z.string() })),
+  }),
+  run: async ({ tickets }, task) => {
+    const answers = await task.delegate(clerk, tickets);
+    return answers.map((answer) =>
+      answer.status === "succeeded" ? answer.result : answer.error.message,
+    );
+  },
+});
+```
+
+Each answer has the status `succeeded` and what the agent returned, or `failed` and an `error`. A failed agent doesn't throw here, so the lead agent can go on without it.
+
+## Take the same steps every time
+
+When a task starts again, Parade matches your calls to the saved steps by position and name. So `run` has to make the same calls in the same order.
+
+- **Put anything that can change inside a step.** That means the model, the time, random numbers, and data that you load.
+- **Wait for each step before the next one.** Two at once, as in `Promise.all`, fail the task. Use `task.delegate()` to work in parallel. Two calls inside one step are fine, but both run again if one of them fails.
+- **Put the item in the step's name** when you loop over a list whose order can change, as in `task.step("read " + file, …)`. Parade compares names, and not what the step works on. Two steps with the same name that swap places get each other's results.
+
+If a saved step has another name than the one you call, the task fails with a message that names both.
+
+## Return plain data
+
+Inputs and results are saved as JSON. A date becomes text, so an agent's schema should accept text, for example with `z.coerce.date()`. `Map` and `Set` become empty objects and `NaN` becomes `null`, without an error. A `bigint` fails the task. Only an action gives you a status instead, which is `failed` if the `bigint` is in the input and `unknown` if it's in the result.
+
+Errors keep only their `name` and `message`. Check those, and not the class of the error or its other fields.
+
+## When a step fails
+
+If a step throws and you don't catch it, the task waits a moment and starts again from its last saved step. After three failures at the same step, the task fails with the last error.
+
+If you catch the error and go on, Parade saves it as the result of that step. The step then throws the same error on every later try:
+
+```ts
+let summary: string;
+try {
+  summary = await task.step("summarise", () => askLargeModel(text));
+} catch {
+  summary = await task.step("summarise briefly", () => askSmallModel(text));
+}
+```
+
+You can't catch a step that runs longer than [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes), or one that the budget can't pay for. To use another model when the first one is slow, set a shorter time limit in your model's client.

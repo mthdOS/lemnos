@@ -1,6 +1,6 @@
 # Architecture
 
-Parade is a library for TypeScript and Rust that runs inside your process. It has two entry points, named here as in TypeScript:
+Parade is a TypeScript framework for running agent swarms, with a Rust version. It is a library that runs inside your process. It has two entry points, named here as in TypeScript:
 
 - `createParade()` runs one action. It needs no server.
 - `createSwarm()` runs agents in any number of processes. It keeps its state in streams on a server such as Ursula, and runs each action the same way as `createParade()`.
@@ -60,7 +60,7 @@ The drawing leaves out four rules:
 
 - Parade checks the abort signal between steps until `execute` starts. If a check finds an abort, the call returns `cancelled`. A repeated call that stops waiting for the original returns `unknown`.
 - Parade compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. `postgresStore` saves only a hash of it.
-- If the store cannot save an outcome, the caller gets `unknown`.
+- If the store cannot save an outcome, the caller gets `unknown`, whatever the outcome was.
 - If the process stops after a claim and before the outcome is saved, Parade does not resume the request. `postgresStore` notices that the process is silent, and answers repeated requests with `unknown`.
 
 ## A swarm

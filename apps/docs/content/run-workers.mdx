@@ -1,0 +1,101 @@
+# Run workers
+
+A worker takes tasks and does them. Start one in each process that should share the work, and start runs from anywhere.
+
+```ts
+// swarm.ts
+import { createSwarm, ursulaStreams } from "@mthd/parade";
+
+export const swarm = createSwarm({
+  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "support" }),
+  agents: [lead, clerk],
+});
+```
+
+```ts
+// worker.ts
+const worker = swarm.work({ concurrency: 50 });
+
+process.on("SIGTERM", async () => {
+  await worker.stop();
+  process.exit(0);
+});
+```
+
+A worker only takes tasks for the agents in its own list. If no worker knows an agent, its tasks wait.
+
+## Start a run
+
+A run is one job, from its first task to its last:
+
+```ts
+const run = await swarm.start(lead, {
+  runId: "tickets-2027-01-04",
+  principalId: "support_bot",
+  budget: 500,
+  input: { tickets },
+});
+
+const outcome = await run.outcome();
+```
+
+Starting the same `runId` again with the same agent, input, user and budget doesn't start a second run. You get the first one, so you can also do this to wait for a run from another process. If `swarm.start()` throws because Ursula doesn't answer, call it again with the same values.
+
+Parade can't list your runs, so save each `runId` in your own database.
+
+Every action in the run is checked against `principalId`.
+
+`outcome` has the `status`, the `result` or the `error`, and two more fields. `spent` is how much of the budget is gone. `unknownActions` lists the keys of actions that [someone has to check](/crashes#find-the-actions-to-check). It can have entries even if the run succeeded.
+
+## Set a budget
+
+The budget stops a run that would otherwise go on forever, or cost too much. Parade takes the cost of a step before it starts:
+
+| Call              | Cost                          |
+| ----------------- | ----------------------------- |
+| `task.step()`     | 1, or the `cost` that you set |
+| `task.act()`      | 1                             |
+| `task.delegate()` | 1 for each input              |
+
+```ts
+await task.step("write the report", () => askLargeModel(outline), { cost: 20 });
+```
+
+A step that is tried again costs the same again. Saved steps cost nothing. Leave room for retries, because a failed step can otherwise use up what a later step needs, and that task fails.
+
+When a step costs more than what's left, its task fails. Other tasks go on while they can pay.
+
+## Do more at once
+
+`concurrency` is how many tasks a worker does at the same time. It's 10 unless you set it. An agent that waits for a model uses little of your server, so you can often raise it a lot. Watch your model provider's rate limit.
+
+Work that keeps the processor busy is different. A worker shows every few seconds that it's alive, and it can't while your code blocks the process. After 10 to 15 seconds, others take its tasks. Move such work to a [worker thread](https://nodejs.org/api/worker_threads.html), or raise `silentAfterMs` on every worker.
+
+## Limit how long a step takes
+
+A step that takes longer than `stepTimeoutMs` counts as a failure, and the task starts again from its last saved step. The limit is 10 minutes unless you set it. It should be longer than the slowest answer from your model.
+
+For an action, the limit covers `authorize`, `approve` and `execute` together. If `approve` doesn't return until the person has answered, the limit ends the wait. Return [`pending`](/ask-a-person#ask-from-a-swarm) instead, which has no such limit.
+
+An action that ran out of time may still finish. What Parade does next is up to [`recover`](/crashes#tell-parade-what-to-do).
+
+## Stop a worker
+
+`worker.stop()` takes no new tasks and gives the current ones back at their next step, so that others can continue at once. If a process is killed without it, the saved steps are safe. The step that was running starts again, and an action that was running is up to [`recover`](/crashes). The tasks also wait 10 to 15 seconds until another worker takes them.
+
+`stop()` returns when the current steps have ended, so it can take as long as your slowest step. Give the process that much time before it's killed. It doesn't wait for an action that had already run out of time.
+
+## Log errors
+
+`onError` gets problems with the Ursula server, and runs that this version of Parade [can't read](/deploy#update-parade). It doesn't get the errors that your agents throw. If a task fails in the end, its outcome has the last one. If you want to see every try, log inside the step:
+
+```ts
+const answer = await task.step("ask", async () => {
+  try {
+    return await askModel(messages, task.signal);
+  } catch (error) {
+    logger.error({ error, runId: task.runId, taskId: task.id });
+    throw error;
+  }
+});
+```

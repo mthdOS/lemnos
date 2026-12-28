@@ -1,0 +1,61 @@
+# Choose a key
+
+The `idempotencyKey` tells Parade which requests are the same one. The same key gets the first result back. A new key runs the action again.
+
+Build it from what is being done:
+
+| Situation                           | Key                                 |
+| ----------------------------------- | ----------------------------------- |
+| Someone refunds an order            | `refund-order-123`                  |
+| A customer gets one invoice a month | `invoice-cus_9-2027-01`             |
+| A user clicks a button              | An ID made when the form was opened |
+| A queue delivers a message          | The ID of the message               |
+
+Don't let the model make it up, and don't create one for each try. A repeat would then look like a new request, and run.
+
+## In a swarm
+
+`task.act()` makes the key for you, from the run, the task and the step. It stays the same when a task starts again after a crash.
+
+Two tasks have two keys, even if they refund the same payment, and so does the same task in a new run. If a payment may only be refunded once, give your provider a key of your own instead of the one from Parade:
+
+```ts
+const refundPayment = capability({
+  name: "payments.refund",
+  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
+  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
+  execute: (input, { signal }) =>
+    payments.refund(input, { idempotencyKey: `refund-${input.paymentId}`, signal }),
+});
+```
+
+The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because you get that one when you [look for an `unknown` action](/crashes#find-the-actions-to-check).
+
+The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and inputs are [turned into JSON](/write-an-agent#return-plain-data) before your schema sees them.
+
+## What counts as the same request
+
+Parade compares three things: the name of the action, the `principalId` and the key. If all three match, it's the same request.
+
+So two people who use the same key make two requests. If Ana and Bob both refund order 123, both refunds run, unless your provider sees the same key and stops the second one.
+
+If the three match but the input is different, the result is `failed` and nothing runs. Parade compares what your schema returns, so a schema that fills in the current time or a random ID makes every repeat look different. If you deploy a schema with a new default value, a repeat of an older request is `failed` too.
+
+## How long a key counts
+
+A key counts for as long as the request is in your database. [Delete old requests](/database#delete-old-requests) says how long to keep it.
+
+## What the input may hold
+
+Parade writes the input as text to compare it. The order of an object's properties makes no difference, and neither does a property that is `undefined`.
+
+Text, numbers, booleans, `null`, arrays, objects, dates and `bigint` work. `NaN`, `Infinity`, `Map`, `Set`, `URL`, functions, most other built-in objects, and `undefined` inside an array throw an `UnfingerprintableValueError`. Convert them in your schema:
+
+```ts
+const input = z.object({
+  page: z.url(), // Text, and not a URL object.
+  tags: z.array(z.string()), // An array, and not a Set.
+});
+```
+
+The text is part of `outcome.evidence`, as `inputFingerprint`. `postgresStore()` saves a hash of it, but `outcome.evidence` has the text itself. If the input holds a customer's address, so does this text. Don't write it to a log that isn't allowed to hold personal data.

@@ -2,7 +2,7 @@
 
 ## One-sentence definition
 
-Parade is a library for running agents, one or thousands at a time, that keeps their progress when machines fail and never repeats an action by accident.
+Parade is a TypeScript framework for running agent swarms. It saves the result of every step, so that another machine can continue after a crash, and it checks the application's rules before an agent's action runs.
 
 ## Problem
 
@@ -19,7 +19,6 @@ Parade handles both. It is not a model client, a tool registry, or an integratio
 ## Mental model
 
 A **capability** is one action, with its checks. An **agent** is a role: the input it expects and the code that does one task. A **task** is one piece of work, whose finished steps are saved. A **run** is a tree of tasks that share one budget and act for one principal.
-
 
 ```text
 agent/framework/direct caller
@@ -39,7 +38,7 @@ Parade serves a backend or product engineer who lets agents write data or call o
 
 The typical environment has:
 
-- a TypeScript backend
+- a TypeScript or Rust backend
 - existing domain functions
 - existing authentication and authorization
 - one or more agent, MCP, or automation callers
@@ -47,12 +46,11 @@ The typical environment has:
 
 ## Core use cases
 
-1. **Product-state mutation:** An agent requests a booking cancellation. Parade validates the request, identifies the caller, authorizes the action, and records the outcome before application code changes the booking.
+1. **Product-state mutation:** An agent requests a booking cancellation. Parade validates the request and checks that the given principal may do it. Then application code changes the booking, and Parade records the outcome.
 2. **External side effect:** An agent requests an email send or deployment. Parade validates and authorizes the request before application code calls the external provider.
 3. **High-risk action:** A refund above a defined amount requires human approval. Parade obtains a valid decision before the refund function runs.
-4. **Repeated or retried action:** A caller retries a cancellation after losing its response. The same idempotency key resolves to one intended operation instead of issuing another cancellation.
+4. **Repeated or retried action:** A caller retries a cancellation after losing its response. The request has the same idempotency key, so the caller gets the recorded outcome and no second cancellation runs.
 5. **Ambiguous remote outcome:** A deployment request times out after the remote service may have accepted it. Parade records `unknown`, because a retry could deploy twice.
-
 6. **Swarm:** A lead agent splits a migration into 300 files and gives each to a worker agent. Machines come and go while it runs. The run finishes with every file done or listed as failed, and within its budget.
 
 ## What belongs in Parade v0
@@ -91,7 +89,7 @@ Parade v0 does not provide:
 - Sessions, conversation state, a general event bus, or an artifact system. The host application owns those data models.
 - A hosted control plane or observability framework. The application owns deployment and observability.
 - An identity provider or authorization system. The application supplies identity and authorization decisions.
-- Python or Go feature parity. TypeScript and Rust are the v0 targets, and share one set of rules. Python and Go come later and do not expand this API.
+- Python or Go packages. TypeScript and Rust are the v0 targets, and share one set of rules.
 
 ## Product test
 

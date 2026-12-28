@@ -1,0 +1,60 @@
+# Cancel an action
+
+You can stop an action until its `execute` function starts. After that, you can only ask it to stop.
+
+Pass an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) with the request, or set a time limit for all of them:
+
+```ts
+const parade = createParade({ store, timeoutMs: 30_000 });
+
+const controller = new AbortController();
+const outcome = parade.execute(refundPayment, {
+  ...request,
+  signal: controller.signal,
+});
+
+controller.abort();
+```
+
+The time limit starts with the request. It doesn't interrupt `authorize` or `approve`. If it passes while a person decides, the request still waits for the answer, and a yes becomes `cancelled`. There is no limit unless you set one.
+
+## What you get
+
+| When you cancel                                        | Result                                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Before `execute` starts                                | `cancelled`. This request ran nothing.                                                     |
+| While `authorize` or `approve` is deciding             | Parade waits for the answer. A yes becomes `cancelled`. A no stays `denied` or `rejected`. |
+| While `execute` runs, and it throws                    | `unknown`, because the work may be done. With `knownFailure()`, it's `failed`.             |
+| While `execute` runs, and it returns                   | `succeeded`. It was too late to stop.                                                      |
+| While waiting for the same request to finish elsewhere | `unknown`. The other one goes on. If that one is cancelled, this one is `cancelled` too.   |
+
+To try again after `cancelled`, send the request with the same key first. An earlier request with that key may have run, and then you get its result. If you get `cancelled` again, that is saved under the key, and you need a new one.
+
+## Pass the signal on
+
+Parade can't interrupt your function. It aborts the signal, and waits until `execute` returns or throws. Give the signal to whatever you call:
+
+```ts
+const readInvoice = capability({
+  name: "invoices.read",
+  input: z.object({ invoiceId: z.string() }),
+  authorize: () => true,
+  execute: async ({ invoiceId }, { signal }) => {
+    const response = await fetch(`https://billing.example.com/${invoiceId}`, {
+      signal,
+    });
+    if (!response.ok) throw new Error(`Billing answered ${response.status}`);
+    return response.json();
+  },
+});
+```
+
+Without it, a call can take much longer than `timeoutMs`.
+
+## In a swarm
+
+`timeoutMs` belongs to `createParade()`. In a swarm, the worker's [`stepTimeoutMs`](/run-workers#limit-how-long-a-step-takes) limits every step and action. An agent never gets `cancelled`. If an action runs out of time, [`recover`](/crashes) decides, and without it the result is `unknown`. That is so even if `authorize` was the slow part.
+
+You can't cancel a run. It ends when its first task ends, and its [budget](/run-workers#set-a-budget) limits how much it can do until then. The signal that you pass to `run.outcome()` only stops the waiting.
+
+To end every open run of an agent, replace all workers with ones whose agent has the same name and a `run` that throws. Each task fails after three tries. A task that waits for a person or for other tasks fails when that wait is over.

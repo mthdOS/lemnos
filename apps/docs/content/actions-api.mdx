@@ -1,0 +1,202 @@
+# Actions API
+
+What `@mthd/parade` exports for actions, with the types and the errors of each function.
+
+## capability()
+
+Creates an action. [Write an action](/write-an-action) shows how to use it.
+
+```ts signature
+function capability<Schema extends StandardSchemaV1, Result>(definition: {
+  readonly name: string;
+  readonly input: Schema;
+  readonly authorize: (request: {
+    readonly principalId: string;
+    readonly input: SchemaOutput<Schema>;
+  }) => boolean | Promise<boolean>;
+  readonly approval?: (request: {
+    readonly principalId: string;
+    readonly input: SchemaOutput<Schema>;
+  }) => boolean;
+  readonly execute: (
+    input: SchemaOutput<Schema>,
+    context: ExecutionContext,
+  ) => Result | Promise<Result>;
+  readonly recover?: Recovery<SchemaOutput<Schema>, Result>;
+}): Capability<SchemaOutput<Schema>, Result>;
+```
+
+`StandardSchemaV1` is the interface of [Standard Schema](https://standardschema.dev), and `SchemaOutput` is what your schema returns. TypeScript works both out for you, and Parade doesn't export them.
+
+| Field       | What it's for                                                                        |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `name`      | The name that requests are saved under                                               |
+| `input`     | The schema for the input                                                             |
+| `authorize` | Only `true` lets the request continue                                                |
+| `approval`  | Only `false` lets it continue without a person                                       |
+| `execute`   | Does the work                                                                        |
+| `recover`   | What a swarm does when the outcome is unknown. See [Recover from crashes](/crashes). |
+
+It throws an `Error` if `name` is empty, `authorize` is missing, `input` isn't a Standard Schema, `approval` isn't a function, or `recover` is neither `"repeat"` nor a function. It doesn't check `execute`. Without one, every request that gets that far ends as `unknown`.
+
+```ts
+type Capability<Output, Result> = {
+  readonly name: string;
+};
+
+type ExecutionContext = {
+  readonly principalId: string;
+  readonly idempotencyKey: string;
+  readonly signal: AbortSignal;
+};
+
+type Recovery<Input, Result> =
+  | "repeat"
+  | ((
+      input: Input,
+      context: ExecutionContext,
+    ) =>
+      | { readonly result: Result }
+      | undefined
+      | Promise<{ readonly result: Result } | undefined>);
+```
+
+## createParade()
+
+Creates the object that runs actions in your own code.
+
+```ts signature
+function createParade(options: {
+  readonly store: ExecutionStore;
+  readonly approve?: (request: {
+    readonly capability: string;
+    readonly principalId: string;
+    readonly input: unknown;
+    readonly idempotencyKey: string;
+  }) =>
+    | { readonly approved: boolean; readonly evidence?: unknown }
+    | Promise<{ readonly approved: boolean; readonly evidence?: unknown }>;
+  readonly timeoutMs?: number;
+}): {
+  execute<Output, Result>(
+    capability: Capability<Output, Result>,
+    request: ExecutionRequest,
+  ): Promise<ExecutionResult<Result>>;
+};
+```
+
+| Option      | If you leave it out                       | What it's for                                                                                                                       |
+| ----------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `store`     | It's required                             | Remembers requests. See [Save requests](/database).                                                                                 |
+| `approve`   | Actions that need approval are `rejected` | Asks a person. Parade ignores the `evidence` that it returns.                                                                       |
+| `timeoutMs` | There's no limit                          | Aborts the signal after this many milliseconds, from more than 0 to 2,147,483,647. An action that hasn't started is then cancelled. |
+
+It throws a `ParadeConfigurationError` if `timeoutMs` is outside that range.
+
+## parade.execute()
+
+Runs one request, or returns the result of an earlier one that was the same.
+
+```ts
+type ExecutionRequest = {
+  readonly input: unknown;
+  readonly principalId: string;
+  readonly idempotencyKey: string;
+  readonly signal?: AbortSignal;
+};
+```
+
+TypeScript doesn't check `input` here. Your schema does, when the request runs.
+
+It throws, without running anything, if the [request can't start](/results#requests-that-dont-start). It can also throw your database's error while it waits for an earlier request.
+
+```ts
+type ExecutionResult<Result> =
+  | {
+      readonly status: "succeeded";
+      readonly result: Result;
+      readonly evidence: ExecutionEvidence;
+    }
+  | {
+      readonly status: "denied" | "rejected" | "failed" | "cancelled";
+      readonly error: unknown;
+      readonly evidence: ExecutionEvidence;
+    }
+  | {
+      readonly status: "unknown";
+      readonly error: unknown;
+      readonly evidence: ExecutionEvidence;
+    };
+
+type ExecutionEvidence = {
+  readonly executionId: string;
+  readonly capability: string;
+  readonly principalId: string;
+  readonly idempotencyKey: string;
+  readonly inputFingerprint: string;
+};
+```
+
+[Handle the result](/results) explains each status. `executionId` is empty if the request was cancelled before Parade looked up its key, if it stopped waiting for an identical request, or if a swarm refused its input. `inputFingerprint` can be empty too. Otherwise it [holds the input as text](/keys#what-the-input-may-hold).
+
+## knownFailure()
+
+Wraps an error that [proves that nothing happened](/results#say-that-nothing-happened). Throw it from `execute`.
+
+```ts signature
+function knownFailure(cause: unknown): Error;
+```
+
+## ExecutionStore
+
+What `createParade()` needs to remember requests. [Use another database](/database#use-another-database) has the rules for writing one.
+
+```ts
+type ExecutionStore = {
+  claim(claim: ExecutionClaim): Promise<ClaimResult>;
+  record(execution: StoredExecution): Promise<void>;
+};
+
+type ExecutionClaim = {
+  readonly capability: string;
+  readonly principalId: string;
+  readonly idempotencyKey: string;
+  readonly inputFingerprint: string;
+};
+
+type ClaimResult =
+  | { readonly status: "claimed"; readonly executionId: string }
+  | { readonly status: "existing"; readonly outcome: Promise<StoredExecution> }
+  | { readonly status: "conflict"; readonly executionId: string };
+
+type StoredExecution = ExecutionResult<unknown>;
+```
+
+## postgresStore()
+
+Keeps requests in a Postgres table that all of your servers share. [Save requests](/database#use-postgres) has the SQL for the table.
+
+```ts signature
+function postgresStore(options: PostgresOptions): ExecutionStore;
+```
+
+```ts
+type PostgresOptions = {
+  readonly pool: {
+    query(
+      text: string,
+      values: (string | null)[],
+    ): Promise<{ readonly rows: readonly unknown[] }>;
+  };
+};
+```
+
+Each call to `query` must be saved when it returns, so don't pass a client that is inside a transaction.
+
+## memoryStore()
+
+Keeps requests in this process until it ends, for development and tests.
+
+```ts signature
+function memoryStore(): ExecutionStore;
+```

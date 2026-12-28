@@ -1,0 +1,8 @@
+{
+  "overrides": [
+    {
+      "files": ["content/**/*.mdx"],
+      "options": { "printWidth": 88 }
+    }
+  ]
+}

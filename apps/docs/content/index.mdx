@@ -1,17 +1,46 @@
----
-title: Documentation
-description: Guides and API reference for Parade, a TypeScript library for running application actions.
----
+# Introduction
 
-Parade is a TypeScript library for running application actions, like `refundPayment()` or `cancelBooking()`, when an agent, automation, or API caller asks for them. It validates input, checks permission, asks for approval when needed, runs the action at most once per request, and reports what happened.
+Parade is a TypeScript framework for running agent swarms.
+
+You write each agent as a function. Parade runs them on your own compute and saves the result of every step, such as a call to the model. If a server crashes, another continues from the saved state.
+
+You also give agents the functions they may call. Before each call, Parade checks your rules: whether the current user is allowed to do this, and whether a person has to approve it first. If a crash leaves it unclear whether a call went through, Parade calls again only if you've said that this is safe. Otherwise it marks the call as `unknown`, so that someone can check.
+
+Here is an agent that answers one support ticket:
+
+```ts
+import { agent } from "@mthd/parade";
+import { z } from "zod";
+
+const clerk = agent({
+  name: "clerk",
+  input: z.object({ paymentId: z.string(), message: z.string() }),
+  run: async ({ paymentId, message }, task) => {
+    const amount = await task.step("decide", () => chooseAmount(message));
+    const outcome = await task.act(refundPayment, { paymentId, amount });
+    return outcome.status;
+  },
+});
+```
+
+`chooseAmount` is your call to a model, and `task.step()` saves the answer. `refundPayment` is an [action](/write-an-action), which is one of your functions plus the rules for calling it. `task.act()` runs it.
+
+## What you bring
+
+- **The model.** You choose it and call it yourself, with any client.
+- **A server for swarms.** A swarm keeps its state on [Ursula](/ursula), an open-source server that you run. You don't need it to try Parade.
+- **A table in Postgres,** if you run actions outside a swarm. [Save requests](/database) has the SQL.
+
+Parade has no hosted service. It contacts only your Ursula server and your database.
+
+## When to use something else
+
+- Your agent answers one question and changes nothing. Call the model directly.
+- You need timers or schedules. Use a workflow engine such as [Temporal](https://temporal.io). A Parade agent can wait for other agents or for a person, but not for a date.
+- Your app is written in Python or Go. Parade works in TypeScript, and there is a [Rust version](/rust) for swarms.
 
 ## Start here
 
-1. [Getting started](/docs/getting-started): install Parade and run your first action.
-2. [Capabilities](/docs/concepts/capability): define an action and its rules.
-3. [Outcomes](/docs/concepts/outcomes): what each result means and what to do with it.
-4. [Stores](/docs/concepts/stores): where Parade keeps its records.
-5. [Idempotency](/docs/concepts/idempotency): make retries safe.
-6. [Cancellation](/docs/concepts/cancellation): abort requests and set timeouts.
-7. [API reference](/docs/reference/api): every export and type.
-8. [Troubleshooting](/docs/troubleshooting): fix common errors and unexpected results.
+- [Run your first agents](/quickstart) in one file.
+- [See how it works](/how-it-works): the path of one action, and how workers share tasks.
+- [Go through the checklist](/checklist) before real users depend on it.

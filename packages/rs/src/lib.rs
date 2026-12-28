@@ -23,3 +23,8 @@ pub use swarm::{
 
 /// Any error of your own code. `?` turns every error type into it.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// Compiles the examples of the documentation site's Rust page.
+#[cfg(doctest)]
+#[doc = include_str!("../../../apps/docs/content/rust.mdx")]
+struct DocsPage;

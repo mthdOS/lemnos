@@ -4,11 +4,10 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "workspaces": [
-    "apps/*",
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun --filter=@parade/docs dev",
+    "docs": "bun run --cwd apps/docs dev",
     "rules": "node tooling/scripts/build-rules.mjs",
     "build": "bun --filter='*' run build",
     "typecheck": "bun --filter='*' run typecheck",
