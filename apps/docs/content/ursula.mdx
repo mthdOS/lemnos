@@ -77,6 +77,8 @@ Parade repeats each request to Ursula for up to a minute, so a quick restart goe
 
 An action that is running when the server goes away runs to its end. If its result can't be saved within a minute, [`recover`](/crashes) decides, as after a crash. A step whose result can't be saved is done again, and costs the same again.
 
+In a cluster of Ursula servers, another server can take over a stream. A worker that has no task in that run can then take up to 30 seconds to see something new there, such as an answer to an approval.
+
 ## Storage limits
 
 Parade never deletes anything on the server. The configuration above has room for 64 MB in each of its 8 groups. When a group is full, writes to it fail with `Ursula did not answer for a minute`, as in an outage, and the runs in it wait until you delete something. To store more, let Ursula move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).

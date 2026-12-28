@@ -79,23 +79,28 @@ Refunding $20 for pay_1
 [ 'succeeded', 'no refund' ]
 ```
 
-To run an action from your own code, without a swarm, use [`createParade()`](https://github.com/mthdOS/parade/blob/main/docs/api.md#parade-executor).
+To run an action from your own code, without a swarm, use [`createParade()`](https://parade.method.computer/write-an-action#send-a-request).
 
 ## Production
 
 The example keeps everything in memory, and forgets it when the process ends. Before you go live:
 
-- **Save your swarms.** Use [`ursulaStreams()`](https://github.com/mthdOS/parade/blob/main/docs/api.md#streams) instead of `memoryStreams()`, with an [Ursula](https://github.com/tonbo-io/ursula) server that keeps its data on disk and that only your own servers can reach.
-- **Save single actions.** With `createParade()`, use [`postgresStore()`](https://github.com/mthdOS/parade/blob/main/docs/api.md#postgres-store).
+- **Save your swarms.** Use [`ursulaStreams()`](https://parade.method.computer/ursula) instead of `memoryStreams()`, with an [Ursula](https://github.com/tonbo-io/ursula) server that keeps its data on disk and that only your own servers can reach.
+- **Save single actions.** With `createParade()`, use [`postgresStore()`](https://parade.method.computer/database).
 - **Pass the key on.** `execute` gets an `idempotencyKey` in its second argument. Give it to your payment or email provider, so that the provider can ignore a repeated call.
-- **Check every `unknown`.** An action gets this status when a crash or an error hides whether it happened. In a swarm, [`recover`](https://github.com/mthdOS/parade/blob/main/docs/api.md#recovery-of-an-action) can look it up first.
+- **Check every `unknown`.** An action gets this status when a crash or an error hides whether it happened. In a swarm, [`recover`](https://parade.method.computer/crashes) can look it up first.
 
 ## Documentation
 
-- [API reference](https://github.com/mthdOS/parade/blob/main/docs/api.md)
-- [What Parade does and doesn't do](https://github.com/mthdOS/parade/blob/main/docs/product.md)
-- [Rust version](https://github.com/mthdOS/parade/blob/main/docs/api.md#rust), which isn't published yet
-- [Working on Parade itself](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md)
+Read the documentation at [parade.method.computer](https://parade.method.computer):
+
+- [Quickstart](https://parade.method.computer/quickstart)
+- [How it works](https://parade.method.computer/how-it-works)
+- [Checklist](https://parade.method.computer/checklist) for going live
+- [Actions API](https://parade.method.computer/actions-api) and [Swarms API](https://parade.method.computer/swarms-api)
+- [Rust version](https://parade.method.computer/rust), which isn't published yet
+
+To work on Parade itself, see the [development guide](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md).
 
 ## License
 
