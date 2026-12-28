@@ -26,7 +26,7 @@ Keep the `name` once you've used it. Requests are saved under it, so after a ren
 
 `authorize` gets the user's `principalId` and the input. It can be async, so you can look the user up. Only `true` lets the request continue. If your function returns nothing or throws, the result is `denied`. Parade saves that result, even if the cause was a short outage. To try again, use a new key.
 
-## Say when a person has to approve
+## Require approval
 
 `approval` is optional. The request continues without a person only if it returns `false`. If it returns anything else, including a promise, a person has to approve, so don't make this function async. If it throws, the result is `rejected` and nobody is asked. [Ask a person first](/ask-a-person) covers how to reach them.
 
@@ -44,7 +44,7 @@ Pass the key on wherever a provider accepts one. If the connection drops, Parade
 
 Whatever `execute` returns counts as `succeeded`, so check for error answers. `fetch`, for example, doesn't throw on a `500`.
 
-If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#say-that-nothing-happened).
+If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#known-failures).
 
 ## Call it
 

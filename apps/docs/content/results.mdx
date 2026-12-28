@@ -23,7 +23,7 @@ if (outcome.status === "succeeded") {
 }
 ```
 
-Parade saves the result under the key, and the same request gets it again. To try again after a no or a [`knownFailure()`](#say-that-nothing-happened), send a new key, such as `refund-order-123-2`.
+Parade saves the result under the key, and the same request gets it again. To try again after a no or a [`knownFailure()`](#known-failures), send a new key, such as `refund-order-123-2`.
 
 `outcome.evidence` has the name of the action, the user, the key, an ID for the request, and [the input as text](/keys#what-the-input-may-hold).
 
@@ -39,17 +39,17 @@ Sending the same request again doesn't run it. You get the saved `unknown` back.
 
 In a swarm, [`recover`](/crashes) can look the action up or repeat it before you get an `unknown`.
 
-### When a repeat gives up
+### Stopped waiting
 
 A request that waits for an earlier copy of itself also returns `unknown` if your signal aborts or the time limit ends the wait. `outcome.error` then says `Stopped waiting for an identical request`. Send the same request again later, with the same key, to get the result.
 
-### When the result couldn't be saved
+### Unsaved results
 
 If your database fails while Parade saves a result, you get `unknown`, even if the result was `denied`. `outcome.error` is the database's error. Send the same request again first. If the result was saved after all, you get it.
 
 If the process died before it could save a result, a repeat says `The outcome of this action was not saved`. [Save requests](/database#when-a-process-dies) shows how to find these and settle them.
 
-## Say that nothing happened
+## Known failures
 
 Some errors prove that nothing happened. A card that was declined wasn't charged. Wrap such an error in `knownFailure()` and the status is `failed`:
 
@@ -78,11 +78,11 @@ Only use this for an answer from the provider. A timeout or a `500` doesn't prov
 
 In a swarm, a repeat of an action that may have happened stays `unknown`, even if it throws a `knownFailure()`.
 
-## When a key was used with other input
+## Reused keys
 
 You also get `failed` if the key belongs to an earlier request with different input. This request did nothing, but the earlier one may have. Look at that one before you choose a new key.
 
-## Requests that don't start
+## Thrown errors
 
 `parade.execute()` throws if the request can't start. Nothing runs, and no result is saved:
 

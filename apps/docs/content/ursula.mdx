@@ -77,7 +77,7 @@ Parade repeats each request to Ursula for up to a minute, so a quick restart goe
 
 An action that is running when the server goes away runs to its end. If its result can't be saved within a minute, [`recover`](/crashes) decides, as after a crash. A step whose result can't be saved is done again, and costs the same again.
 
-## Limit how much Ursula stores
+## Storage limits
 
 Parade never deletes anything on the server. The configuration above has room for 64 MB in each of its 8 groups. When a group is full, writes to it fail with `Ursula did not answer for a minute`, and the runs in it wait until you delete something.
 
@@ -102,7 +102,7 @@ Keep the `runs` stream, and never use the `runId` of a deleted run again. Worker
 
 Ursula can also move old data to S3, which it calls [cold storage](https://ursula.tonbo.io/docs/configuration).
 
-## Know the limits
+## Other limits
 
 - **Large runs.** Each worker reads every open run in full, so split a very large job into several runs.
 - **Long names.** Ursula allows 122 characters for the bucket and the stream together. A task's ID gets longer each time an agent delegates, so keep the `runId` short if your agents delegate several levels deep.

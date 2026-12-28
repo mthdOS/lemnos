@@ -108,7 +108,7 @@ type ExecutionRequest = {
 
 TypeScript doesn't check `input` here. Your schema does, when the request runs.
 
-It throws, without running anything, if the [request can't start](/results#requests-that-dont-start). It can also throw your database's error while it waits for an earlier request.
+It throws, without running anything, if the [request can't start](/results#thrown-errors). It can also throw your database's error while it waits for an earlier request.
 
 ```ts
 type ExecutionResult<Result> =
@@ -141,7 +141,7 @@ type ExecutionEvidence = {
 
 ## knownFailure()
 
-Wraps an error that [proves that nothing happened](/results#say-that-nothing-happened). Throw it from `execute`.
+Wraps an error that [proves that nothing happened](/results#known-failures). Throw it from `execute`.
 
 ```ts signature
 function knownFailure(cause: unknown): Error;

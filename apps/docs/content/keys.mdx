@@ -33,7 +33,7 @@ The provider then refuses the second refund, or answers with the first one. Save
 
 The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and inputs are [turned into JSON](/write-an-agent#return-plain-data) before your schema sees them.
 
-## What counts as the same request
+## Matching requests
 
 Parade compares three things: the name of the action, the `principalId` and the key. If all three match, it's the same request.
 

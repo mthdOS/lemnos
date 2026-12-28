@@ -36,7 +36,7 @@ Your signal aborted or `timeoutMs` ran out. This request ran nothing, but an ear
 
 ### `Idempotency key "…" was already used for a different request.`
 
-An earlier request had the same action, user and key, but other input. This one did nothing. [Look at the earlier one](/results#when-a-key-was-used-with-other-input) before you choose a new key.
+An earlier request had the same action, user and key, but other input. This one did nothing. [Look at the earlier one](/results#reused-keys) before you choose a new key.
 
 ### `Stopped waiting for an identical request that is already in progress.`
 
@@ -104,11 +104,11 @@ You find these in the outcome of the run, or in what `task.delegate()` returns.
 
 ### `Step … was saved as "…", but the agent now calls "…".`
 
-The agent took other steps than on its last try. Move what changed [into a step](/write-an-agent#take-the-same-steps-every-time). If you deployed new code, [give the agent a new name](/deploy#change-an-agents-steps).
+The agent took other steps than on its last try. Move what changed [into a step](/write-an-agent#repeatable-steps). If you deployed new code, [give the agent a new name](/deploy#change-an-agents-steps).
 
 ### `Step … already started the action "…", but the agent now asks for "…".`
 
-On an earlier try, the agent started an action at this step. It may have happened, and then its key is in `unknownActions`. If it was still waiting for approval, nothing ran. Make the agent [take the same steps every time](/write-an-agent#take-the-same-steps-every-time).
+On an earlier try, the agent started an action at this step. It may have happened, and then its key is in `unknownActions`. If it was still waiting for approval, nothing ran. Make the agent [take the same steps every time](/write-an-agent#repeatable-steps).
 
 ### `Step "…" began before the one before it finished. Await each step.`
 

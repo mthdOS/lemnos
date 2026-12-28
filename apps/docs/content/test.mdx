@@ -63,7 +63,7 @@ test("a broken product gets a refund", async () => {
 
 The signal ends the wait if the run hangs. Give it 30 seconds, because a step that keeps failing takes up to 16 seconds to run out of tries, plus its own time.
 
-## Test that an agent can start again
+## Test a restart
 
 Let a late step fail once. The task then starts again from the top, and the steps before it must not run twice:
 
