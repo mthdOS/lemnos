@@ -44,15 +44,14 @@ Run with Bun 1.4.4 before the commit. CI uses 1.3.11.
 
 These need the account owner, in this order:
 
-1. Install the Blacksmith app on `mthdOS`. The CI jobs stay queued until then.
-2. Choose the first `@mthd/lemnos` version. It cannot be 0.3.2, because the tag `v0.3.2` already marks a Kaji release.
-3. Publish `@mthd/lemnos` by hand once, then add a trusted publisher for `publish.yml`. The workflow cannot stage a package that does not exist yet.
-4. Add `lemnos.method.computer` to the `kaji-docs` Pages project.
-5. Deploy the docs, then redirect `kaji.build`. Do not deploy before steps 3 and 4, because the install command and the docs links would fail.
-6. Deprecate `@hiyorios/kaji` on npm.
+1. Choose the first `@mthd/lemnos` version. It cannot be 0.3.2, because the tag `v0.3.2` already marks a Kaji release.
+2. Publish `@mthd/lemnos` by hand once, then add a trusted publisher for `publish.yml`. The workflow cannot stage a package that does not exist yet.
+3. Add `lemnos.method.computer` to the `kaji-docs` Pages project.
+4. Deploy the docs, then redirect `kaji.build`. Do not deploy before steps 2 and 3, because the install command and the docs links would fail.
+5. Deprecate `@hiyorios/kaji` on npm.
 
 `inputFingerprint` stores private input in plain text. Decide separately whether it should become a hash.
 
 ## Next
 
-Get CI to run on the pull request, then merge it.
+Merge the pull request.
