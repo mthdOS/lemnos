@@ -18,16 +18,16 @@ explicit outcomes.
 
 ## Product Purpose
 
-Explain that Lemnos is a library that checks, approves, and runs the actions
+Explain that Parade is a library that checks, approves, and runs the actions
 agents request, and take a reader from installation through the frozen v0 API.
 
 ## Positioning
 
-Lemnos gives application developers one function that runs a capability for
+Parade gives application developers one function that runs a capability for
 agents, MCP tools, workflows, or direct application code. It works with any
 framework. It is not an agent framework, workflow engine, or hosted platform.
 
-Lemnos v0 is TypeScript-only and pre-1.0. It ships no model providers, no agent
+Parade v0 is TypeScript-only and pre-1.0. It ships no model providers, no agent
 loop, no tool registry, no CLI, and no integration catalog. Python and Go are
 planned for later and do not expand the v0 API.
 
@@ -37,8 +37,8 @@ planned for later and do not expand the v0 API.
   capability.
 - The line a visitor remembers after 10 seconds: an agent asked for this
   action, and it ran at most once.
-- What a reader should come to believe, in order: Lemnos is a library. Every
-  request takes the same path. Lemnos reports `unknown` when it cannot tell what
+- What a reader should come to believe, in order: Parade is a library. Every
+  request takes the same path. Parade reports `unknown` when it cannot tell what
   happened. The public API is small and frozen.
 - Proof on hand: `docs/api.md`, `docs/invariants.md`, and the package test
   suite in `packages/ts/tests`.

@@ -1,6 +1,6 @@
 # Release playbook
 
-How to take `@mthd/lemnos` from a green `main` to a published npm release.
+How to take `@mthd/parade` from a green `main` to a published npm release.
 No npm token is stored. CI stages a version through OIDC trusted publishing.
 Only a human with 2FA can make a staged version public.
 
@@ -35,7 +35,7 @@ Requirements:
    - `next` channel: prerelease version only, e.g. `0.3.0-rc.1`.
    - `latest` channel: stable version only, e.g. `0.3.0`.
 4. Commit the version bump to `main` through a reviewed PR.
-5. Confirm the version does not already exist: `npm view @mthd/lemnos@<version>`.
+5. Confirm the version does not already exist: `npm view @mthd/parade@<version>`.
 
 ## STAGE
 
@@ -55,7 +55,7 @@ Requirements:
 Run locally with an npm account that has write access to the package:
 
 ```sh
-npm stage list @mthd/lemnos        # find the stage id
+npm stage list @mthd/parade        # find the stage id
 npm stage view <stage-id>           # metadata: version, tag, source
 npm stage download <stage-id>       # fetch the exact staged tarball
 ```
@@ -71,13 +71,13 @@ npm pack --dry-run                  # (on an extracted copy) sizes
 Clean-install the downloaded stage and exercise it before approving:
 
 ```sh
-mkdir /tmp/lemnos-verify && cd /tmp/lemnos-verify && npm init -y
+mkdir /tmp/parade-verify && cd /tmp/parade-verify && npm init -y
 npm pkg set type=module
 npm install /path/to/staged.tgz
-node -e "import('@mthd/lemnos').then(m => console.log(typeof m.createLemnos))"
+node -e "import('@mthd/parade').then(m => console.log(typeof m.createParade))"
 ```
 
-Verify metadata: name `@mthd/lemnos`, expected version, dist-tag matches
+Verify metadata: name `@mthd/parade`, expected version, dist-tag matches
 the channel, `exports` points at `dist/index.mjs` + `dist/index.d.mts`,
 zero runtime dependencies.
 
@@ -94,18 +94,18 @@ npm stage approve <stage-id>        # publishes to the registry
 After approval:
 
 ```sh
-npm view @mthd/lemnos versions --json      # exact version present
-npm view @mthd/lemnos dist-tags --json     # next → rc, latest → stable
-npm view @mthd/lemnos@<version> dist.integrity
-mkdir /tmp/lemnos-registry && cd /tmp/lemnos-registry && npm init -y && npm pkg set type=module
-npm install @mthd/lemnos            # rc: npm install @mthd/lemnos@next
-node -e "import('@mthd/lemnos').then(async m => {
-  const lemnos = m.createLemnos({ store: m.memoryStore() });
+npm view @mthd/parade versions --json      # exact version present
+npm view @mthd/parade dist-tags --json     # next → rc, latest → stable
+npm view @mthd/parade@<version> dist.integrity
+mkdir /tmp/parade-registry && cd /tmp/parade-registry && npm init -y && npm pkg set type=module
+npm install @mthd/parade            # rc: npm install @mthd/parade@next
+node -e "import('@mthd/parade').then(async m => {
+  const parade = m.createParade({ store: m.memoryStore() });
   const cap = m.capability({ name: 't',
     input: { '~standard': { version: 1, vendor: 'smoke',
       validate: v => ({ value: v }) } },
     authorize: () => true, execute: i => i });
-  const r = await lemnos.execute(cap, { idempotencyKey: 'k', principalId: 'p', input: 'x' });
+  const r = await parade.execute(cap, { idempotencyKey: 'k', principalId: 'p', input: 'x' });
   if (r.status !== 'succeeded') throw new Error(r.status);
   console.log('registry install OK');
 })"
@@ -126,7 +126,7 @@ Also verify: a duplicate replay returns the recorded outcome,
 3. Stable releases only: enable the docs install UI (homepage install
    command, header npm link, getting-started install, README install
    section). This is the `docs/npm-live` task. Never enable before
-   `npm view @mthd/lemnos dist-tags` shows `latest` = the stable version.
+   `npm view @mthd/parade dist-tags` shows `latest` = the stable version.
 
 ## ROLLBACK / REJECTION
 
@@ -137,7 +137,7 @@ Also verify: a duplicate replay returns the recorded outcome,
   was already publicly published, fix forward with a NEW version; never
   try to overwrite or delete a published version.
 - A bad stable release: publish a fix release and move `latest`
-  (`npm dist-tag add @mthd/lemnos@<version> latest`). Do not remove
+  (`npm dist-tag add @mthd/parade@<version> latest`). Do not remove
   versions from the registry.
 
 ## Invariants

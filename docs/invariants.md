@@ -14,24 +14,24 @@ A convenience method calls a capability's `execute` function directly and skips 
 ## Application owns domain logic
 
 Rule:
-Lemnos must not embed business-specific behavior, and a capability's `execute` function must remain application code.
+Parade must not embed business-specific behavior, and a capability's `execute` function must remain application code.
 
 Why:
 Only the application knows what a refund, cancellation, or document edit means.
 
 Failure example:
-Lemnos adds a refund policy that changes which payments an application may refund.
+Parade adds a refund policy that changes which payments an application may refund.
 
 ## Principal is explicit
 
 Rule:
-Every execution must include a non-empty `principalId` string, and Lemnos must not infer identity from global or process state.
+Every execution must include a non-empty `principalId` string, and Parade must not infer identity from global or process state.
 
 Why:
 Authorization and evidence need a clear actor.
 
 Failure example:
-Lemnos reads a module-level current user when the caller omits `principalId`.
+Parade reads a module-level current user when the caller omits `principalId`.
 
 ## Validation precedes execution
 
@@ -47,35 +47,35 @@ An invalid refund amount reaches `refundPayment()` after authorization succeeds.
 ## Authorization precedes side effects
 
 Rule:
-An authorization failure must prevent capability execution. Lemnos must enforce the authorization boundary without becoming the application's IAM system.
+An authorization failure must prevent capability execution. Parade must enforce the authorization boundary without becoming the application's IAM system.
 
 Why:
-The application owns policy, while Lemnos enforces the decision before effects occur.
+The application owns policy, while Parade enforces the decision before effects occur.
 
 Failure example:
-Lemnos calls an email provider after the authorization hook returns `false`.
+Parade calls an email provider after the authorization hook returns `false`.
 
 ## Approval is fail-closed
 
 Rule:
-When an action requires approval, Lemnos must not execute it unless it obtains a valid approval decision.
+When an action requires approval, Parade must not execute it unless it obtains a valid approval decision.
 
 Why:
 Missing, invalid, rejected, or failed approval cannot authorize a side effect.
 
 Failure example:
-Lemnos executes a high-value refund because the approval provider timed out.
+Parade executes a high-value refund because the approval provider timed out.
 
 ## Application owns approval evidence
 
 Rule:
-Lemnos can accept optional approval evidence, but it must not present execution evidence as an approval audit record.
+Parade can accept optional approval evidence, but it must not present execution evidence as an approval audit record.
 
 Why:
 The application approval system owns evidence retention, access, and audit requirements.
 
 Failure example:
-An application assumes that `ExecutionStore` retained approval evidence that Lemnos discarded.
+An application assumes that `ExecutionStore` retained approval evidence that Parade discarded.
 
 ## Idempotency is explicit
 
@@ -102,31 +102,31 @@ Two requests with the same key both send the same email.
 ## Ambiguous outcomes are preserved
 
 Rule:
-When a side effect may have happened but completion cannot be proven, Lemnos must record the outcome as `unknown`.
+When a side effect may have happened but completion cannot be proven, Parade must record the outcome as `unknown`.
 
 Why:
 `unknown` is not a failure. Retrying it without checking can repeat the side effect.
 
 Failure example:
-Lemnos converts a network failure after a remote refund request into `failed` and retries it automatically.
+Parade converts a network failure after a remote refund request into `failed` and retries it automatically.
 
 ## Known failure is explicit
 
 Rule:
-Lemnos must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`.
+Parade must classify a thrown or rejected `execute` call as `unknown` by default. Application code can select `failed` with `knownFailure(cause)`.
 
-Lemnos must never infer this classification from an error class, message, or status code.
+Parade must never infer this classification from an error class, message, or status code.
 
 Why:
 Only application code knows whether its side effect committed before an error surfaced. Inference from the error can cause an unsafe retry.
 
 Failure example:
-Lemnos treats any error whose message contains "declined" as `failed` without application code asserting that no side effect occurred.
+Parade treats any error whose message contains "declined" as `failed` without application code asserting that no side effect occurred.
 
 ## Cancellation is cooperative
 
 Rule:
-Lemnos must use native `AbortSignal` semantics. Cancellation before capability execution must prevent the action.
+Parade must use native `AbortSignal` semantics. Cancellation before capability execution must prevent the action.
 
 Cancellation after capability execution begins must not imply rollback.
 
@@ -134,18 +134,18 @@ Why:
 Cancellation can stop cooperation but cannot undo an already committed remote effect.
 
 Failure example:
-Lemnos reports a sent email as unsent because its signal aborted after the provider accepted it.
+Parade reports a sent email as unsent because its signal aborted after the provider accepted it.
 
 ## Timeout is cooperative
 
 Rule:
-`timeoutMs` must abort the effective `AbortSignal` after the configured duration. Lemnos must continue awaiting `execute()` until it settles.
+`timeoutMs` must abort the effective `AbortSignal` after the configured duration. Parade must continue awaiting `execute()` until it settles.
 
 Why:
-Lemnos cannot forcibly stop application code. The capability or downstream API must observe the signal for the timeout to interrupt work.
+Parade cannot forcibly stop application code. The capability or downstream API must observe the signal for the timeout to interrupt work.
 
 Failure example:
-Lemnos describes `timeoutMs` as a wall-clock limit even though an `execute()` function that ignores the signal can later return `succeeded`.
+Parade describes `timeoutMs` as a wall-clock limit even though an `execute()` function that ignores the signal can later return `succeeded`.
 
 ## Evidence is minimal
 
@@ -156,7 +156,7 @@ Why:
 v0 needs execution evidence, not a general event-sourcing system.
 
 Failure example:
-Lemnos stores arbitrary application events and conversation transcripts for every execution.
+Parade stores arbitrary application events and conversation transcripts for every execution.
 
 ## Store semantics are atomic where required
 
@@ -177,7 +177,7 @@ Core types and execution code must not depend on an agent framework.
 This restriction includes OpenAI, Anthropic, LangGraph, Vercel AI SDK, and MCP.
 
 Why:
-Lemnos must govern the same capability regardless of the caller.
+Parade must govern the same capability regardless of the caller.
 
 Failure example:
 A capability type requires an OpenAI tool-call object.
@@ -191,18 +191,18 @@ Why:
 A small contract is easier to preserve and port.
 
 Failure example:
-Lemnos exports its lock, persistence, and error-normalization internals without a caller need.
+Parade exports its lock, persistence, and error-normalization internals without a caller need.
 
 ## Platform features first
 
 Rule:
-Lemnos must use platform features such as `AbortSignal` before introducing Lemnos-specific equivalents.
+Parade must use platform features such as `AbortSignal` before introducing Parade-specific equivalents.
 
 Why:
 Developers already know the platform features, and application code already accepts them.
 
 Failure example:
-Lemnos adds a custom cancellation token alongside `AbortSignal`.
+Parade adds a custom cancellation token alongside `AbortSignal`.
 
 ## Human-readable implementation
 
@@ -218,7 +218,7 @@ A public `process()` method hides validation, approval, and outcome recording be
 ## Unknown states remain explicit
 
 Rule:
-Lemnos must not collapse distinct states when doing so could make unsafe behavior possible.
+Parade must not collapse distinct states when doing so could make unsafe behavior possible.
 
 Why:
 Callers need to distinguish a denied action, a failed action, and an ambiguous action.

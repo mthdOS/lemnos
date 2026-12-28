@@ -57,7 +57,7 @@ export function memoryStore(): ExecutionStore {
       }
       // A claimed execution's outcome is terminal once recorded. Allowing a
       // second call to silently overwrite it could turn a settled `unknown`
-      // into `succeeded`, hiding a side effect Lemnos could not actually
+      // into `succeeded`, hiding a side effect Parade could not actually
       // confirm.
       if (entry.settled) {
         throw new Error(`record() called twice for executionId "${entry.executionId}".`);

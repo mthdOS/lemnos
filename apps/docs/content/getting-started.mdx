@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install Lemnos, define an action, run it, and handle the result.
+description: Install Parade, define an action, run it, and handle the result.
 ---
 
 import InstallTabs from "../src/components/content/install-tabs.astro";
@@ -9,20 +9,20 @@ import InstallTabs from "../src/components/content/install-tabs.astro";
 
 <InstallTabs
   commands={{
-    npm: "npm install @mthd/lemnos zod",
-    bun: "bun add @mthd/lemnos zod",
-    pnpm: "pnpm add @mthd/lemnos zod",
+    npm: "npm install @mthd/parade zod",
+    bun: "bun add @mthd/parade zod",
+    pnpm: "pnpm add @mthd/parade zod",
   }}
 />
 
-Lemnos validates input with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType. This guide uses Zod.
+Parade validates input with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType. This guide uses Zod.
 
 ## Define
 
 A capability is one action your app can perform, with its input, permission check, and the function that does the work.
 
 ```ts
-import { capability } from "@mthd/lemnos";
+import { capability } from "@mthd/parade";
 import { z } from "zod";
 
 const refundPayment = capability({
@@ -42,9 +42,9 @@ const refundPayment = capability({
 ## Create
 
 ```ts
-import { createLemnos, memoryStore } from "@mthd/lemnos";
+import { createParade, memoryStore } from "@mthd/parade";
 
-const lemnos = createLemnos({ store: memoryStore() });
+const parade = createParade({ store: memoryStore() });
 ```
 
 `memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, use a store that saves to a database (see [Stores](/docs/concepts/stores)).
@@ -52,16 +52,16 @@ const lemnos = createLemnos({ store: memoryStore() });
 ## Run
 
 ```ts
-const outcome = await lemnos.execute(refundPayment, {
+const outcome = await parade.execute(refundPayment, {
   input: { paymentId: "pay_123", amount: 50 },
   principalId: "user_123",
   idempotencyKey: "refund_pay_123_v1",
 });
 ```
 
-You supply `principalId` (who is asking) and `idempotencyKey` (a unique ID for this request). Lemnos does not generate either one. Retry a request with the same key. Use a new key for a new request.
+You supply `principalId` (who is asking) and `idempotencyKey` (a unique ID for this request). Parade does not generate either one. Retry a request with the same key. Use a new key for a new request.
 
-If the input fails validation, `lemnos.execute()` rejects with an `InvalidInputError`.
+If the input fails validation, `parade.execute()` rejects with an `InvalidInputError`.
 
 ## Handle
 
@@ -88,7 +88,7 @@ See [Outcomes](/docs/concepts/outcomes) for what each status means.
 
 ## Approve
 
-To require a person's sign-off for some requests, add `approval` to the capability and `approve` to `createLemnos()`.
+To require a person's sign-off for some requests, add `approval` to the capability and `approve` to `createParade()`.
 
 ```ts
 const refundPayment = capability({
@@ -96,10 +96,10 @@ const refundPayment = capability({
   approval: ({ input }) => input.amount >= 1_000,
 });
 
-const lemnos = createLemnos({
+const parade = createParade({
   store: memoryStore(),
   approve: async (request) => approvalService.request(request),
 });
 ```
 
-`approval` returns `true` when a request needs approval. `approve` asks your approval system and returns `{ approved: true }` to let the action run. If approval is not given, the action does not run and Lemnos returns `rejected`. See [Capabilities](/docs/concepts/capability#approval) for details.
+`approval` returns `true` when a request needs approval. `approve` asks your approval system and returns `{ approved: true }` to let the action run. If approval is not given, the action does not run and Parade returns `rejected`. See [Capabilities](/docs/concepts/capability#approval) for details.

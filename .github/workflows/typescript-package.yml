@@ -42,11 +42,11 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun --filter=@mthd/lemnos run format:check
-      - run: bun --filter=@mthd/lemnos run lint
-      - run: bun --filter=@mthd/lemnos run typecheck
-      - run: bun --filter=@mthd/lemnos run test
-      - run: bun --filter=@mthd/lemnos run build
+      - run: bun --filter=@mthd/parade run format:check
+      - run: bun --filter=@mthd/parade run lint
+      - run: bun --filter=@mthd/parade run typecheck
+      - run: bun --filter=@mthd/parade run test
+      - run: bun --filter=@mthd/parade run build
       - run: bun run readme:check
-      - run: bun --filter=@mthd/lemnos run package:check
-      - run: bun --filter=@mthd/lemnos run package:smoke
+      - run: bun --filter=@mthd/parade run package:check
+      - run: bun --filter=@mthd/parade run package:smoke

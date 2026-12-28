@@ -1,7 +1,7 @@
 /**
- * What Lemnos tells an application's `approve` handler about one request
- * requiring approval, per docs/api.md's inline `createLemnos()` contract.
- * Not exported: docs/api.md keeps this shape inline in `LemnosOptions`
+ * What Parade tells an application's `approve` handler about one request
+ * requiring approval, per docs/api.md's inline `createParade()` contract.
+ * Not exported: docs/api.md keeps this shape inline in `ParadeOptions`
  * rather than naming it, so there is no caller need to import it directly.
  */
 export type ApprovalRequest = {

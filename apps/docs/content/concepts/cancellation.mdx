@@ -3,7 +3,7 @@ title: Cancellation
 description: Cancel requests and set timeouts with AbortSignal.
 ---
 
-Lemnos uses the standard `AbortSignal`. Your `execute` function receives it as `context.signal`. Pass it to anything that can be cancelled:
+Parade uses the standard `AbortSignal`. Your `execute` function receives it as `context.signal`. Pass it to anything that can be cancelled:
 
 ```ts
 execute: async (input, context) => {
@@ -14,22 +14,22 @@ execute: async (input, context) => {
 },
 ```
 
-To cancel a request, pass your own signal to `lemnos.execute()` as `signal`:
+To cancel a request, pass your own signal to `parade.execute()` as `signal`:
 
 ```ts
 const controller = new AbortController();
-const pending = lemnos.execute(refundPayment, { ...request, signal: controller.signal });
+const pending = parade.execute(refundPayment, { ...request, signal: controller.signal });
 
 controller.abort();
 ```
 
 ## Before execute
 
-If the signal is already aborted before `execute` is called, Lemnos returns `cancelled` and `execute` does not run.
+If the signal is already aborted before `execute` is called, Parade returns `cancelled` and `execute` does not run.
 
 ## During execute
 
-Lemnos cannot stop your function or a remote request. `execute` has to watch `context.signal` itself:
+Parade cannot stop your function or a remote request. `execute` has to watch `context.signal` itself:
 
 ```ts
 execute: async (input, context) => {
@@ -38,24 +38,24 @@ execute: async (input, context) => {
 },
 ```
 
-- If `execute` rejects after an abort, Lemnos returns `unknown`, because the action may have already happened.
-- If `execute` ignores the signal and finishes, Lemnos returns `succeeded`.
+- If `execute` rejects after an abort, Parade returns `unknown`, because the action may have already happened.
+- If `execute` ignores the signal and finishes, Parade returns `succeeded`.
 
 An abort does not undo anything and does not prove a remote request stopped.
 
 ## Waiting on a duplicate
 
-If the same request is already running, `lemnos.execute()` waits for its result. Aborting the signal, or reaching `timeoutMs`, stops the wait and returns `unknown`, not `cancelled`, because the original request may still complete. It keeps running and saves its own result, and retrying with the same key returns it.
+If the same request is already running, `parade.execute()` waits for its result. Aborting the signal, or reaching `timeoutMs`, stops the wait and returns `unknown`, not `cancelled`, because the original request may still complete. It keeps running and saves its own result, and retrying with the same key returns it.
 
 ## Timeouts
 
 ```ts
-const lemnos = createLemnos({
+const parade = createParade({
   store: memoryStore(),
   timeoutMs: 30_000,
 });
 ```
 
-`timeoutMs` must be greater than 0 and at most 2,147,483,647 (about 24 days). `createLemnos()` throws a `LemnosConfigurationError` for any other value.
+`timeoutMs` must be greater than 0 and at most 2,147,483,647 (about 24 days). `createParade()` throws a `ParadeConfigurationError` for any other value.
 
-After `timeoutMs`, Lemnos aborts `context.signal`. It does not stop `execute`. Lemnos still waits for it to finish. For the timeout to have an effect, your function or the API it calls must watch the signal. If you also pass a `signal` to `lemnos.execute()`, whichever aborts first wins.
+After `timeoutMs`, Parade aborts `context.signal`. It does not stop `execute`. Parade still waits for it to finish. For the timeout to have an effect, your function or the API it calls must watch the signal. If you also pass a `signal` to `parade.execute()`, whichever aborts first wins.

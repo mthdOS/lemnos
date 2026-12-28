@@ -1,12 +1,12 @@
 # Architecture
 
-Lemnos is a library that runs inside your process. It has no server, queue, or background worker. Each `lemnos.execute()` call takes one request through the steps below.
+Parade is a library that runs inside your process. It has no server, queue, or background worker. Each `parade.execute()` call takes one request through the steps below.
 
 Solid boxes are in the package. You provide the dashed boxes.
 
 ```mermaid
 flowchart TB
-subgraph A["Lemnos, one request (solid = in the package, dashed = you provide)"]
+subgraph A["Parade, one request (solid = in the package, dashed = you provide)"]
   C["caller<br/>agent, API or job<br/>input, who and key"]
   V["validate<br/>your schema checks<br/>the input"]
   K["claim<br/>action, who and key<br/>seen before?"]
@@ -51,10 +51,10 @@ class C,X,E,D todo
 
 The drawing leaves out four rules:
 
-- Lemnos checks the abort signal between steps until `execute` starts. If a check finds an abort, the call returns `cancelled`. A repeated call that stops waiting for the original returns `unknown`.
-- Lemnos compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. It is not a hash.
+- Parade checks the abort signal between steps until `execute` starts. If a check finds an abort, the call returns `cancelled`. A repeated call that stops waiting for the original returns `unknown`.
+- Parade compares repeated requests by `inputFingerprint`. This string holds the capability name and the validated input as plain text. It is not a hash.
 - If the store cannot save an outcome, the caller gets `unknown`.
-- If the process stops after a claim and before the outcome is saved, Lemnos does not resume the request. The claim stays open in a database store until your code settles it.
+- If the process stops after a claim and before the outcome is saved, Parade does not resume the request. The claim stays open in a database store until your code settles it.
 
 ## Files
 
@@ -63,7 +63,7 @@ Everything is in `packages/ts/src/`.
 | File | Contents |
 | --- | --- |
 | `index.ts` | Public exports only |
-| `lemnos.ts` | `createLemnos()`, which checks its options and calls `execution/execute.ts` |
+| `parade.ts` | `createParade()`, which checks its options and calls `execution/execute.ts` |
 | `capability.ts` | `capability()`, which defines one action |
 | `schema.ts` | Input validation through Standard Schema |
 | `errors.ts` | `knownFailure()` and configuration errors |

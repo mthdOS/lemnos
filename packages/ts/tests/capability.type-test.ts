@@ -4,7 +4,7 @@ import type { ExecutionContext } from "../src/execution/context.ts";
 import type { StandardSchemaV1 } from "../src/schema.ts";
 
 /**
- * A transformed schema: Lemnos receives `unknown` and validates to `number`,
+ * A transformed schema: Parade receives `unknown` and validates to `number`,
  * so every callback must see the OUTPUT type (number), never the schema's
  * INPUT type (string) — inferred without explicit generics.
  */

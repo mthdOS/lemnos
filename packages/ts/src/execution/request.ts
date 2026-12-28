@@ -1,6 +1,6 @@
 /**
  * One caller's request to run a capability, as frozen by docs/api.md.
- * `principalId` and `idempotencyKey` are supplied by the caller — Lemnos
+ * `principalId` and `idempotencyKey` are supplied by the caller — Parade
  * never infers either from process state (docs/invariants.md
  * "Principal is explicit").
  */

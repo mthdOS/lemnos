@@ -15,14 +15,14 @@ description: Fix common errors and unexpected results.
 
 ## Request errors
 
-`lemnos.execute()` rejects when the request cannot start. The causes are an empty `principalId` or `idempotencyKey`, input that fails validation (`InvalidInputError`), input Lemnos cannot fingerprint (`UnfingerprintableValueError`, for example a `Map`, a circular reference, or an invalid date), or a store failure on `claim()` (`LemnosConfigurationError`). Fix the request or the store and try again.
+`parade.execute()` rejects when the request cannot start. The causes are an empty `principalId` or `idempotencyKey`, input that fails validation (`InvalidInputError`), input Parade cannot fingerprint (`UnfingerprintableValueError`, for example a `Map`, a circular reference, or an invalid date), or a store failure on `claim()` (`ParadeConfigurationError`). Fix the request or the store and try again.
 
-`createLemnos()` also throws a `LemnosConfigurationError` when `timeoutMs` is not greater than 0 and at most 2,147,483,647.
+`createParade()` also throws a `ParadeConfigurationError` when `timeoutMs` is not greater than 0 and at most 2,147,483,647.
 
 ## Unexpected status
 
 - **`denied`**: `authorize` returned anything other than `true`, or threw. A function that forgets to `return` is denied. Check your permission rules. The original error, if any, is in `error`.
-- **`rejected`**: approval was required and not given, or `approval` threw. An `async` `approval` function always requires approval, so make it synchronous. Check that `createLemnos()` has an `approve` function, that it returns `{ approved: true }` when you want the action to run, and that it does not throw.
+- **`rejected`**: approval was required and not given, or `approval` threw. An `async` `approval` function always requires approval, so make it synchronous. Check that `createParade()` has an `approve` function, that it returns `{ approved: true }` when you want the action to run, and that it does not throw.
 - **`failed`**: either the idempotency key was reused with different input, or `execute` threw `knownFailure()`. For the first, use the original input to retry, or a new key for a new request.
 - **`unknown`**: see [Unexpected unknown](#unexpected-unknown).
 
@@ -32,7 +32,7 @@ A retry that returns the old result is working as intended. The same capability,
 
 ## Unexpected unknown
 
-Lemnos cannot tell whether the side effect happened before the error. Throw `knownFailure(cause)` only when you know it did not. See [Outcomes](/docs/concepts/outcomes).
+Parade cannot tell whether the side effect happened before the error. Throw `knownFailure(cause)` only when you know it did not. See [Outcomes](/docs/concepts/outcomes).
 
 You also get `unknown` if the store fails to save the result. Check the store before retrying.
 

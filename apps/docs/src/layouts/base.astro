@@ -21,7 +21,7 @@ interface Props {
 }
 
 const { title, description, activeHref, headings = [], shell = "docs" } = Astro.props;
-const pageTitle = title === "Lemnos" ? "Lemnos" : `${title} · Lemnos`;
+const pageTitle = title === "Parade" ? "Parade" : `${title} · Parade`;
 const standalone = shell === "standalone";
 ---
 
@@ -66,26 +66,26 @@ const standalone = shell === "standalone";
         const root = document.documentElement;
         if (root.dataset.shell !== "docs") return;
 
-        const visitKey = "lemnos:visited";
+        const visitKey = "parade:visited";
 
         try {
           if (window.sessionStorage.getItem(visitKey)) {
-            root.removeAttribute("data-lemnos-motion");
-            root.removeAttribute("data-lemnos-first-visit");
+            root.removeAttribute("data-parade-motion");
+            root.removeAttribute("data-parade-first-visit");
             return;
           }
-          root.dataset.lemnosMotion = "";
-          root.dataset.lemnosFirstVisit = "";
+          root.dataset.paradeMotion = "";
+          root.dataset.paradeFirstVisit = "";
           window.sessionStorage.setItem(visitKey, "true");
         } catch {
           // Storage is optional. Without it, render the shell and diagrams statically.
-          root.removeAttribute("data-lemnos-motion");
-          root.removeAttribute("data-lemnos-first-visit");
+          root.removeAttribute("data-parade-motion");
+          root.removeAttribute("data-parade-first-visit");
         }
 
-        if (!root.hasAttribute("data-lemnos-first-visit")) return;
+        if (!root.hasAttribute("data-parade-first-visit")) return;
 
-        const finishEntrance = () => root.removeAttribute("data-lemnos-first-visit");
+        const finishEntrance = () => root.removeAttribute("data-parade-first-visit");
         const entranceTimer = window.setTimeout(finishEntrance, 6500);
         const cancelEntrance = () => {
           window.clearTimeout(entranceTimer);

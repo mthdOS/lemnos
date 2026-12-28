@@ -1,5 +1,5 @@
 /**
- * The minimal facts Lemnos knows about one governed execution.
+ * The minimal facts Parade knows about one governed execution.
  *
  * This is deliberately not a general event or audit record: it carries only
  * what a caller needs to identify the execution and detect conflicting
@@ -17,7 +17,7 @@ export type ExecutionEvidence = {
  * The explicit outcome of one governed execution, as frozen by docs/api.md.
  *
  * `unknown` is distinct from `failed`: it means the capability's side effect
- * may have committed but Lemnos cannot prove the final result, so callers
+ * may have committed but Parade cannot prove the final result, so callers
  * must not treat it as an ordinary retryable failure.
  */
 export type ExecutionResult<Result> =

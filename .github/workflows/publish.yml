@@ -1,4 +1,4 @@
-# npm staged release for @mthd/lemnos.
+# npm staged release for @mthd/parade.
 #
 # A human dispatches this workflow from main. It runs the full release gate,
 # then stages the exact verified artifact to npm's private staging area. It
@@ -6,7 +6,7 @@
 # runs `npm stage approve <stage-id>` interactively with 2FA. Trusted
 # publishing (OIDC) is used for staging, so no npm token exists anywhere.
 #
-# External prerequisite: the npm trusted publisher for @mthd/lemnos must
+# External prerequisite: the npm trusted publisher for @mthd/parade must
 # allow `npm stage publish` from this workflow file (publish.yml) and the
 # `npm-release` environment.
 
@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   stage:
-    name: Verify and stage @mthd/lemnos
+    name: Verify and stage @mthd/parade
     runs-on: ubuntu-latest
     environment: npm-release
     timeout-minutes: 30
@@ -99,9 +99,9 @@ jobs:
       # here is what gets staged below; nothing rebuilds in between.
       - name: Pack and validate the staged artifact
         run: |
-          mkdir -p /tmp/lemnos-stage
-          npm pack ./packages/ts --pack-destination /tmp/lemnos-stage
-          TARBALL=$(ls /tmp/lemnos-stage/*.tgz)
+          mkdir -p /tmp/parade-stage
+          npm pack ./packages/ts --pack-destination /tmp/parade-stage
+          TARBALL=$(ls /tmp/parade-stage/*.tgz)
           echo "STAGED_TARBALL=$TARBALL" >> "$GITHUB_ENV"
           sha256sum "$TARBALL" | tee artifact-sha256.txt
           bunx publint "$TARBALL"

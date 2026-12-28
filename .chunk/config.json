@@ -21,7 +21,7 @@
   ],
   "vcs": {
     "org": "mthdOS",
-    "repo": "lemnos"
+    "repo": "parade"
   },
   "validation": {
     "sidecarImage": "df3b9cd7-3885-4ff6-a4f6-18be4e4a3f73"

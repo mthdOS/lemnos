@@ -1,6 +1,6 @@
 # Public API
 
-Lemnos v0 has two primary concepts: a **capability**, which defines one application action, and a **Lemnos executor**, which checks and runs each request for that action.
+Parade v0 has two primary concepts: a **capability**, which defines one application action, and a **Parade executor**, which checks and runs each request for that action.
 
 ## Usage
 
@@ -24,12 +24,12 @@ const refund = capability({
   },
 });
 
-const lemnos = createLemnos({
+const parade = createParade({
   store: memoryStore(),
   approve: async (request) => requestHumanApproval(request),
 });
 
-const result = await lemnos.execute(refund, {
+const result = await parade.execute(refund, {
   input: {
     paymentId: "pay_123",
     amount: 750,
@@ -42,7 +42,7 @@ const result = await lemnos.execute(refund, {
 
 ## Capability
 
-`capability()` defines one named application action. It declares the input schema, the authorization check, the optional approval policy, and the application function to run. Only the Lemnos executor calls that function.
+`capability()` defines one named application action. It declares the input schema, the authorization check, the optional approval policy, and the application function to run. Only the Parade executor calls that function.
 
 ```ts
 export type Capability<Output, Result> = {
@@ -69,7 +69,7 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
 
 `name` is a stable, non-empty application-defined identifier.
 
-`input` is a [Standard Schema](https://standardschema.dev) V1 schema: Zod, Valibot, ArkType, or a hand-written object exposing a `~standard` property with `version: 1` and a `validate` function. `capability()` checks this shape at construction time and rejects a schema that does not conform. Lemnos never calls a schema's own methods (`parse`, `safeParse`) and never depends on a validation library; it consumes only the `~standard` protocol.
+`input` is a [Standard Schema](https://standardschema.dev) V1 schema: Zod, Valibot, ArkType, or a hand-written object exposing a `~standard` property with `version: 1` and a `validate` function. `capability()` checks this shape at construction time and rejects a schema that does not conform. Parade never calls a schema's own methods (`parse`, `safeParse`) and never depends on a validation library; it consumes only the `~standard` protocol.
 
 `authorize`, `approval`, and `execute` receive the schema's validated *output* type, inferred as `SchemaOutput<Schema>` from the schema's `types` field. When a schema transforms its input, the capability receives the transformed output. A schema that does not declare `types` still validates correctly at runtime; only compile-time inference is unavailable.
 
@@ -79,16 +79,16 @@ export function capability<Schema extends StandardSchemaV1, Result>(definition: 
 
 `execute` is ordinary application code. It receives validated input and the per-execution context. It must use the supplied `AbortSignal` cooperatively when the underlying operation supports it.
 
-Invalid input rejects `lemnos.execute()` with `InvalidInputError` before any claim, authorization, approval, or execution. Its `issues` property carries the schema's Standard Schema issues verbatim (`message`, optional `path`).
+Invalid input rejects `parade.execute()` with `InvalidInputError` before any claim, authorization, approval, or execution. Its `issues` property carries the schema's Standard Schema issues verbatim (`message`, optional `path`).
 
-`StandardSchemaV1`, `SchemaOutput`, and `InvalidInputError` are Lemnos's internal names for the protocol above. None are exported from the package root; a caller writes an ordinary Standard Schema V1 schema (or uses one from Zod, Valibot, or ArkType) and never imports Lemnos's internal types. `InvalidInputError` is identified by `error.name === "InvalidInputError"` and its `issues` property, not by an exported class.
+`StandardSchemaV1`, `SchemaOutput`, and `InvalidInputError` are Parade's internal names for the protocol above. None are exported from the package root; a caller writes an ordinary Standard Schema V1 schema (or uses one from Zod, Valibot, or ArkType) and never imports Parade's internal types. `InvalidInputError` is identified by `error.name === "InvalidInputError"` and its `issues` property, not by an exported class.
 
-## Lemnos executor
+## Parade executor
 
-`createLemnos()` creates the executor. Every request takes the same steps in the executor: validate, claim the idempotency key, authorize, obtain approval when needed, execute, and record the outcome.
+`createParade()` creates the executor. Every request takes the same steps in the executor: validate, claim the idempotency key, authorize, obtain approval when needed, execute, and record the outcome.
 
 ```ts
-export function createLemnos(options: {
+export function createParade(options: {
   readonly store: ExecutionStore;
   readonly approve?: (request: {
     readonly capability: string;
@@ -107,7 +107,7 @@ export function createLemnos(options: {
 };
 ```
 
-`timeoutMs` must be a number greater than 0 and at most 2,147,483,647; `createLemnos()` throws `LemnosConfigurationError` otherwise. `timeoutMs` aborts the execution's effective `AbortSignal` after the configured duration. Cancellation is cooperative. Lemnos continues awaiting `execute()` until it settles, so capability code and downstream APIs must observe `context.signal` for the timeout to interrupt work. The timeout does not roll back a side effect or bound the wall-clock duration of `execute()`.
+`timeoutMs` must be a number greater than 0 and at most 2,147,483,647; `createParade()` throws `ParadeConfigurationError` otherwise. `timeoutMs` aborts the execution's effective `AbortSignal` after the configured duration. Cancellation is cooperative. Parade continues awaiting `execute()` until it settles, so capability code and downstream APIs must observe `context.signal` for the timeout to interrupt work. The timeout does not roll back a side effect or bound the wall-clock duration of `execute()`.
 
 ## Execution request and context
 
@@ -126,13 +126,13 @@ export type ExecutionContext = {
 };
 ```
 
-`principalId` and `idempotencyKey` must be non-empty strings. The caller supplies both. Lemnos never infers either value from process state.
+`principalId` and `idempotencyKey` must be non-empty strings. The caller supplies both. Parade never infers either value from process state.
 
-The context signal combines the caller signal and Lemnos's optional timeout. It follows native `AbortSignal` semantics.
+The context signal combines the caller signal and Parade's optional timeout. It follows native `AbortSignal` semantics.
 
 ## Approval
 
-The application supplies `approve` when any capability can require approval. Lemnos passes the capability name, principal ID, validated input, and idempotency key. An absent approver, an invalid decision, a rejected decision, or an approver error prevents execution. The handler can return optional evidence, but Lemnos does not expose or persist it. The application approval system must retain any required audit evidence.
+The application supplies `approve` when any capability can require approval. Parade passes the capability name, principal ID, validated input, and idempotency key. An absent approver, an invalid decision, a rejected decision, or an approver error prevents execution. The handler can return optional evidence, but Parade does not expose or persist it. The application approval system must retain any required audit evidence.
 
 ## Results and outcomes
 
@@ -168,17 +168,17 @@ export type ExecutionEvidence = {
 - `succeeded` means `execute` returned successfully.
 - `denied` means authorization did not allow the action.
 - `rejected` means required approval was unavailable or not granted.
-- `failed` means Lemnos knows the request failed. Current cases are an idempotency conflict, an explicit `knownFailure()` from capability execution, and an unexpected internal error after the claim but before `execute` started (nothing ran).
+- `failed` means Parade knows the request failed. Current cases are an idempotency conflict, an explicit `knownFailure()` from capability execution, and an unexpected internal error after the claim but before `execute` started (nothing ran).
 - `cancelled` means cancellation prevented side-effect execution.
-- `unknown` means Lemnos cannot confirm the intended terminal result. A side effect can already have committed. If `execute` rejects after a timeout or cancellation, the result is `unknown`. A call that stops waiting for an identical in-progress request, because its signal aborted or `timeoutMs` elapsed, also returns `unknown`. Callers must check what happened before retrying `unknown`.
+- `unknown` means Parade cannot confirm the intended terminal result. A side effect can already have committed. If `execute` rejects after a timeout or cancellation, the result is `unknown`. A call that stops waiting for an identical in-progress request, because its signal aborted or `timeoutMs` elapsed, also returns `unknown`. Callers must check what happened before retrying `unknown`.
 
 `failed` does not state whether the error is retryable, permanent, or part of a specific error category. Application policy must make those decisions.
 
-Lemnos treats a thrown or rejected `execute` call as `unknown` by default. Only application code knows whether its side effect can commit before an error surfaces. This default keeps Lemnos from reporting an action that may have happened as an ordinary failure.
+Parade treats a thrown or rejected `execute` call as `unknown` by default. Only application code knows whether its side effect can commit before an error surfaces. This default keeps Parade from reporting an action that may have happened as an ordinary failure.
 
 ## Known failure
 
-For errors from capability execution, `knownFailure(cause)` is the explicit exception to the `unknown` default. A capability's `execute` function throws it only when application code proves that no side effect committed. Lemnos then settles `failed` instead of `unknown`.
+For errors from capability execution, `knownFailure(cause)` is the explicit exception to the `unknown` default. A capability's `execute` function throws it only when application code proves that no side effect committed. Parade then settles `failed` instead of `unknown`.
 
 ```ts
 export function knownFailure(cause: unknown): Error;
@@ -195,9 +195,9 @@ execute: async (input, context) => {
 },
 ```
 
-`knownFailure()` only wraps `cause` for Lemnos to recognize. It does not change the meaning of the underlying error.
+`knownFailure()` only wraps `cause` for Parade to recognize. It does not change the meaning of the underlying error.
 
-Lemnos never infers this classification from an error class, message, or status code. Only application code that proves no side effect committed can throw `knownFailure()`.
+Parade never infers this classification from an error class, message, or status code. Only application code that proves no side effect committed can throw `knownFailure()`.
 
 Every other thrown or rejected `execute` call settles `unknown`.
 
@@ -234,14 +234,14 @@ export function memoryStore(): ExecutionStore;
 
 `ExecutionClaim`, `ClaimResult`, and `StoredExecution` are public only because custom stores must implement the contract. `claim()` atomically creates a claim, returns the outcome promise for an identical active or settled claim, or reports conflicting reuse. The in-memory store is process-local and is the only v0 implementation.
 
-Lemnos does not provide a database store, distributed lock, event stream, retry system, or recovery worker in v0.
+Parade does not provide a database store, distributed lock, event stream, retry system, or recovery worker in v0.
 
 ## Export boundary
 
 The intended v0 exports are:
 
 ```ts
-export { capability, createLemnos, knownFailure, memoryStore };
+export { capability, createParade, knownFailure, memoryStore };
 
 export type {
   Capability,

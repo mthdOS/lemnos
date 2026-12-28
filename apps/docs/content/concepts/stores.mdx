@@ -1,12 +1,12 @@
 ---
 title: Stores
-description: Where Lemnos records requests and results, and how to write your own store.
+description: Where Parade records requests and results, and how to write your own store.
 ---
 
-Lemnos needs a store to remember which requests it has seen and what happened. Pass one to `createLemnos()`:
+Parade needs a store to remember which requests it has seen and what happened. Pass one to `createParade()`:
 
 ```ts
-const lemnos = createLemnos({ store: memoryStore() });
+const parade = createParade({ store: memoryStore() });
 ```
 
 ## Memory store
@@ -40,7 +40,7 @@ type ClaimResult =
   | { status: "conflict"; executionId: string };
 ```
 
-- `claimed`: a new request. Lemnos goes ahead.
+- `claimed`: a new request. Parade goes ahead.
 - `existing`: the same request was already made. Return its saved result, or a promise for it if it is still running. If the original request runs in another process, the promise must resolve once that process records its result.
 - `conflict`: the same capability, `principalId`, and `idempotencyKey` came with different input (its `inputFingerprint` differs). The fingerprint contains the validated input as plain text, so protect it as you would the input.
 
@@ -54,7 +54,7 @@ This store keeps records in one SQLite file, so every process on the machine tha
 
 ```ts
 import { Database } from "bun:sqlite";
-import type { ClaimResult, ExecutionClaim, ExecutionStore, StoredExecution } from "@mthd/lemnos";
+import type { ClaimResult, ExecutionClaim, ExecutionStore, StoredExecution } from "@mthd/parade";
 
 const MAX_WAIT_MS = 30_000;
 
@@ -62,7 +62,7 @@ export function sqliteStore(db: Database): ExecutionStore {
   // Let several processes share one file: wait for locks instead of failing.
   db.run("PRAGMA busy_timeout = 5000");
   db.run("PRAGMA journal_mode = WAL");
-  db.run(`CREATE TABLE IF NOT EXISTS lemnos_executions (
+  db.run(`CREATE TABLE IF NOT EXISTS parade_executions (
     capability TEXT NOT NULL,
     principal_id TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
@@ -73,16 +73,16 @@ export function sqliteStore(db: Database): ExecutionStore {
   )`);
 
   const insert = db.query(
-    `INSERT OR IGNORE INTO lemnos_executions
+    `INSERT OR IGNORE INTO parade_executions
        (capability, principal_id, idempotency_key, input_fingerprint, execution_id)
      VALUES (?, ?, ?, ?, ?)`,
   );
   const select = db.query(
-    `SELECT input_fingerprint, execution_id, outcome FROM lemnos_executions
+    `SELECT input_fingerprint, execution_id, outcome FROM parade_executions
      WHERE capability = ? AND principal_id = ? AND idempotency_key = ?`,
   );
   const update = db.query(
-    `UPDATE lemnos_executions SET outcome = ? WHERE execution_id = ? AND outcome IS NULL`,
+    `UPDATE parade_executions SET outcome = ? WHERE execution_id = ? AND outcome IS NULL`,
   );
 
   type Row = { input_fingerprint: string; execution_id: string; outcome: string | null };
@@ -167,7 +167,7 @@ How it meets the contract:
 - **Waiting.** An `existing` caller polls until `record()` fills in `outcome`. If the original never records, for example because its process crashed, the poll gives up after 30 seconds and returns `unknown`.
 - **Record once.** `UPDATE ... WHERE outcome IS NULL` never overwrites a saved result, including `unknown`.
 - **Locking.** `busy_timeout` and WAL mode make concurrent processes wait for each other instead of failing with "database is locked". Set `busy_timeout` first. `bun:sqlite` is synchronous, so a long wait blocks the event loop.
-- **Unsavable results.** If a result cannot be turned into JSON (a `bigint`, for example), the store saves `unknown` and fails, so Lemnos reports `unknown` and duplicates do not wait.
+- **Unsavable results.** If a result cannot be turned into JSON (a `bigint`, for example), the store saves `unknown` and fails, so Parade reports `unknown` and duplicates do not wait.
 - **Errors.** `error` is stored as `{ name, message }`, so a replayed result carries a plain object, not the original `Error`. Dates and other non-JSON values in `result` come back as their JSON form.
 
 In a test, 8 processes sharing one file sent 1,600 requests for 200 actions, and each action ran exactly once. SQLite suits a single machine. For several machines use Postgres or MySQL with the same structure: a unique key on the identity, an insert that does nothing on conflict, and a conditional update.
@@ -184,4 +184,4 @@ Check that your store:
 
 ## Failures
 
-If `claim()` fails, `lemnos.execute()` rejects with a `LemnosConfigurationError` and nothing ran. If `record()` fails, you get `unknown`, because the action may already have run.
+If `claim()` fails, `parade.execute()` rejects with a `ParadeConfigurationError` and nothing ran. If `record()` fails, you get `unknown`, because the action may already have run.

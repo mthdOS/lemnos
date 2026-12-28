@@ -13,7 +13,7 @@ type PrincipalRequest<Input> = {
 
 /**
  * Declares one application action: its validated input contract,
- * authorization/approval rules, and the function Lemnos will eventually
+ * authorization/approval rules, and the function Parade will eventually
  * execute. A capability does not execute itself; the executor owns that.
  *
  * `input` is any Standard Schema V1-compatible schema — Zod, Valibot,
@@ -39,7 +39,7 @@ export type CapabilityDefinition<Schema extends StandardSchemaV1, Result> = {
  * The declared capability, as frozen by docs/api.md.
  *
  * Only `name` is public today. `Output` and `Result` are retained as type
- * parameters (unused at this field) because `Lemnos.execute()` needs
+ * parameters (unused at this field) because `Parade.execute()` needs
  * `Capability<Output, Result>` to recover both types; removing them now
  * would force that API to redesign this type. The unused-type-parameter
  * warning this produces is suppressed in .oxlintrc.json for this file.
@@ -49,7 +49,7 @@ export type Capability<Output, Result> = {
 };
 
 /**
- * Defines one application action that Lemnos can later execute safely.
+ * Defines one application action that Parade can later execute safely.
  *
  * `capability()` is the single canonical constructor. It validates its own
  * declaration (name, hooks, input schema) at construction time; it never

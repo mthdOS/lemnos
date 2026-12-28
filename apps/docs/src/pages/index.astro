@@ -3,19 +3,19 @@ import figlet from "figlet";
 import Base from "@/layouts/base.astro";
 import InstallTabs from "@/components/content/install-tabs.astro";
 
-const wordmark = figlet.textSync("LEMNOS", { font: "Alligator" });
+const wordmark = figlet.textSync("PARADE", { font: "Alligator" });
 const wordmarkColumns = Math.max(...wordmark.split("\n").map((line) => line.length));
 
 const installCommands = {
-  npm: "npm install @mthd/lemnos zod",
-  bun: "bun add @mthd/lemnos zod",
-  pnpm: "pnpm add @mthd/lemnos zod",
+  npm: "npm install @mthd/parade zod",
+  bun: "bun add @mthd/parade zod",
+  pnpm: "pnpm add @mthd/parade zod",
 } as const;
 ---
 
 <Base
-  title="Lemnos"
-  description="Lemnos checks, approves, and runs application actions when an agent, automation, or API caller asks for them."
+  title="Parade"
+  description="Parade checks, approves, and runs application actions when an agent, automation, or API caller asks for them."
   activeHref="/"
   shell="standalone"
 >
@@ -29,8 +29,8 @@ const installCommands = {
     // intro feel stuck and restarts it mid webfont swap. Attributes are set
     // before the section parses, so there is no flash of the resting state.
     try {
-      if (sessionStorage.getItem("lemnos-entry-played") === null) {
-        sessionStorage.setItem("lemnos-entry-played", "");
+      if (sessionStorage.getItem("parade-entry-played") === null) {
+        sessionStorage.setItem("parade-entry-played", "");
         const root = document.documentElement;
         const HOLD_MS = 1400; // wordmark dwell after first paint
         const CLEANUP_MS = 1300; // > last animation end (900ms delay + 360ms fade)
@@ -54,8 +54,8 @@ const installCommands = {
       // Storage unavailable: render the resting state without the intro.
     }
   </script>
-  <section class="entry-route" aria-label="Lemnos documentation">
-    <span class="sr-only">Lemnos</span>
+  <section class="entry-route" aria-label="Parade documentation">
+    <span class="sr-only">Parade</span>
     <div class="entry-hero">
       <pre
         aria-hidden="true"
@@ -65,13 +65,10 @@ const installCommands = {
 
       <div class="entry-definition">
         <p class="entry-definition-headword">
-          Lemnos <span class="entry-definition-pronunciation">/ˈlɛmnɒs/</span>
+          Parade <span class="entry-definition-pronunciation">/pəˈreɪd/</span>
         </p>
         <ol class="entry-definition-senses">
-          <li>
-            <span class="entry-definition-gloss" lang="el">Λήμνος</span>, a Greek island in the northern
-            Aegean. In myth, Hephaestus, the god of the forge, fell from Olympus and landed here.
-          </li>
+          <li>A group moving forward together, in order, along a set route.</li>
           <li>A TypeScript library that checks, approves, and runs application actions.</li>
         </ol>
       </div>
@@ -82,11 +79,11 @@ const installCommands = {
     </div>
 
     <div class="entry-actions">
-      <a class="entry-button" href="https://github.com/mthdOS/lemnos" target="_blank" rel="noopener noreferrer">
+      <a class="entry-button" href="https://github.com/mthdOS/parade" target="_blank" rel="noopener noreferrer">
         github
       </a>
       <a class="entry-button" href="/introduction">docs</a>
-      <a class="entry-button" href="https://www.npmjs.com/package/@mthd/lemnos" target="_blank" rel="noopener noreferrer">
+      <a class="entry-button" href="https://www.npmjs.com/package/@mthd/parade" target="_blank" rel="noopener noreferrer">
         npm
       </a>
     </div>
@@ -248,12 +245,6 @@ const installCommands = {
 
   .entry-definition-senses li::marker {
     color: var(--text-faint);
-  }
-
-  .entry-definition-gloss {
-    color: var(--text-primary);
-    /* The title font is Japanese and sets Greek letters a full square apart. */
-    font-family: Georgia, "Times New Roman", serif;
   }
 
   .entry-install {

@@ -89,7 +89,7 @@ Keep primary public concepts at `packages/ts/src/` while their implementation re
 
 - `capability.ts`
 - `schema.ts`
-- `lemnos.ts`
+- `parade.ts`
 - `errors.ts`
 - `index.ts`
 
@@ -101,7 +101,7 @@ Create a directory when one concrete responsibility owns multiple cooperating fi
 
 Current responsibilities:
 
-- `execution/` — one capability invocation through Lemnos
+- `execution/` — one capability invocation through Parade
 - `store/` — execution claim, settlement, replay, and storage
 
 Do not organize source around generic architectural labels such as `core/`, `internal/`, `services/`, `types/`, `utils/`, `helpers/`, `common/`, or `shared/`.
@@ -126,7 +126,7 @@ Source placement implies ownership and dependency direction.
 - capability must not depend on store or the execution orchestrator
 - store must not depend on execution orchestration
 - execution may consume capability, errors, schema, and the store contract
-- lemnos constructs and configures execution but does not duplicate its pipeline
+- parade constructs and configures execution but does not duplicate its pipeline
 - index contains exports only
 
 Circular dependencies are prohibited.
@@ -314,13 +314,13 @@ Keep concurrent work outside the primary checkout.
 Recommended layout:
 
 ```text
-../lemnos-wt/<branch-name-with-slashes-replaced>
+../parade-wt/<branch-name-with-slashes-replaced>
 ```
 
 Example:
 
 ```bash
-git worktree add ../lemnos-wt/feat-execution-store -b feat/execution-store
+git worktree add ../parade-wt/feat-execution-store -b feat/execution-store
 ```
 
 One active owner controls one worktree at a time. Agents must not modify files owned by another active worktree unless ownership is explicitly transferred in the handoff.
@@ -355,7 +355,7 @@ SCOPED
 After merge:
 
 ```bash
-git worktree remove ../lemnos-wt/<name>
+git worktree remove ../parade-wt/<name>
 git branch -d <branch>
 ```
 

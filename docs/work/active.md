@@ -1,18 +1,18 @@
 # Active work
 
-Task: `refactor/rename-to-lemnos`
+Task: `refactor/rename-to-parade`
 
 - State: `REVIEW`
 - Owner: implementation
-- Branch: `refactor/rename-to-lemnos`
-- Worktree: `.claude/worktrees/kaji-japanese-translation-e016d6`
-- Base SHA: `51cb76f4ea01ae617ea2c98853480edf9bfbd46e`
-- Goal: Rename the project to Lemnos, move the docs to `lemnos.method.computer`, remove the examples, and rewrite the docs in plain words.
+- Branch: `refactor/rename-to-parade`
+- Worktree: `.claude/worktrees/lemnos-name-meaning-c3d114`
+- Base SHA: `5d6a00411f1a80834c96a962264a8d4e729acd8d`
+- Goal: Rename the project from Lemnos to Parade.
 - Package source diff: names only
-- Public API diff: `createLemnos` and `LemnosConfigurationError` replace the Kaji names
+- Public API diff: `createParade` and `ParadeConfigurationError` replace the Lemnos names
 
 ## Exit condition
 
 PR merged into `main`, worktree removed, branch deleted.
 
-Handoff: `docs/work/handoffs/rename-to-lemnos.md`
+Handoff: `docs/work/handoffs/rename-to-parade.md`

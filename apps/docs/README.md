@@ -1,12 +1,12 @@
-# @lemnos/docs
+# @parade/docs
 
-Public documentation for Lemnos, built with [Astro](https://astro.build).
+Public documentation for Parade, built with [Astro](https://astro.build).
 
 ## Local development
 
 ```bash
 # from repo root
-bun --filter @lemnos/docs dev
+bun --filter @parade/docs dev
 
 # or from this directory
 bun dev
