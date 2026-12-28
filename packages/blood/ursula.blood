@@ -8,8 +8,13 @@ namespace parade.ursula
 const REQUEST_MS: f64 = 4000.0
 /// How long an unreachable server is retried before the call fails.
 const GIVE_UP_MS: f64 = 60000.0
-/// How long a live connection may stay quiet before its position is checked.
+/// How long a live connection may stay quiet before it is opened again. The time doubles while
+/// nothing happens, because every worker keeps a connection to every open run.
 const QUIET_MS: f64 = 2000.0
+const MAX_QUIET_MS: f64 = 30000.0
+/// How often to look for a stream that does not exist yet, at first and at last.
+const MISSING_MS: f64 = 200.0
+const MAX_MISSING_MS: f64 = 2000.0
 
 @derive(std.Json, Copy, std.Eq, std.Show)
 @std.Json(rename_all: "lowercase")
@@ -33,7 +38,9 @@ pub enum Event {
     Woke { now: f64 }
     /// The next text on the live connection.
     Arrived { text: str }
-    Quiet { now: f64 }
+    Quiet
+    /// This process has appended to the stream that it follows.
+    Written
     /// The live connection has ended, or never opened.
     Closed
 }
@@ -59,7 +66,7 @@ pub enum Ask {
     /// Opens a live connection in place of any earlier one, and waits for what arrives.
     Listen { url: str, limit_ms: f64, quiet_ms: f64 }
     /// Waits for what arrives next on the live connection.
-    Wait
+    Wait { quiet_ms: f64 }
     Done
     Fail { message: str }
 }
@@ -69,7 +76,7 @@ pub enum Ask {
 pub struct Raw { @std.Json(raw: true) text: str }
 
 @derive(Copy, std.Eq)
-enum Phase { Appending, Creating, AppendingAgain, Reading, Checking, Listening }
+enum Phase { Appending, Creating, AppendingAgain, Reading, Listening }
 
 pub struct Exchange {
     goal: Goal
@@ -83,6 +90,8 @@ pub struct Exchange {
     /// Ursula refused the writer's number, so the events go without one.
     is_plain: bool
     give_up_at: f64
+    quiet_ms: f64
+    missing_ms: f64
     /// What arrived and is not a whole frame yet, and the events whose offset is not known yet.
     text: str
     events: Vec<Raw>
@@ -96,7 +105,7 @@ const MAX_PATH: u64 = 122
 const HASH_BYTES: u64 = 16
 
 pub fn Exchange.new() -> Exchange {
-    Exchange { goal: .Read, stream: "", name: "", offset: START, phase: .Reading, kept_from: START, tries: 0, is_plain: false, give_up_at: 0.0, text: "", events: [] }
+    Exchange { goal: .Read, stream: "", name: "", offset: START, phase: .Reading, kept_from: START, tries: 0, is_plain: false, give_up_at: 0.0, quiet_ms: QUIET_MS, missing_ms: MISSING_MS, text: "", events: [] }
 }
 
 pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
@@ -127,9 +136,18 @@ pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
         .Failed { message, now } => [exchange.retry(message, now)]
         .Woke(now) => if exchange.tries > 0 { [exchange.send()] } else { [exchange.go(.Reading, now)] }
         .Arrived(text) => exchange.arrived(text)
-        // Ursula sends nothing on an idle stream, so a dead connection looks like a quiet one.
-        // Reading shows whether it fell behind.
-        .Quiet(now) => [exchange.go(.Checking, now)]
+        // Ursula sends nothing on an idle stream, so a dead connection looks like a quiet one. One
+        // to a server that no longer leads the stream is dead too. A new one goes to the leader,
+        // and begins with whatever the old one missed.
+        .Quiet => {
+            exchange.quiet_ms = std.num.min(MAX_QUIET_MS, exchange.quiet_ms * 2.0)
+            [exchange.listen()]
+        }
+        // The events should arrive now. When they do not, the connection is dead.
+        .Written => {
+            exchange.quiet_ms = QUIET_MS
+            [.Wait(QUIET_MS)]
+        }
         .Closed => {
             exchange.tries = 0
             [.Sleep(30.0)]
@@ -151,7 +169,7 @@ priv fn Exchange.send(exchange: Exchange) -> Ask {
         .Appending | .AppendingAgain => ("POST", exchange.stream.clone())
         .Creating => ("PUT", exchange.stream.clone())
         // Only the leader is sure to include every finished append.
-        .Reading | .Checking | .Listening => ("GET", "${exchange.stream}?offset=${escaped(exchange.offset)}&consistency=leader")
+        .Reading | .Listening => ("GET", "${exchange.stream}?offset=${escaped(exchange.offset)}&consistency=leader")
     }
     .Send { method: method.clone(), url, has_body: method != "GET", is_numbered: exchange.is_numbered(), limit_ms: REQUEST_MS }
 }
@@ -167,9 +185,8 @@ priv fn Exchange.retry(mut exchange: Exchange, problem: str, now: f64) -> Ask {
 }
 
 priv fn Exchange.answered(mut exchange: Exchange, status: u32, start_offset: Option<str>, next_offset: Option<str>, is_up_to_date: bool, text: str, now: f64) -> Vec<Ask> {
-    let is_read = exchange.phase == .Reading || exchange.phase == .Checking
     if status == 404 {
-        if is_read { return exchange.has_read(now) }
+        if exchange.phase == .Reading { return exchange.found_nothing() }
         if exchange.phase == .Appending { return [exchange.go(.Creating, now)] }
     }
     // The stream is there already, and Ursula ignored the events. It answers 409 when someone made
@@ -188,7 +205,7 @@ priv fn Exchange.answered(mut exchange: Exchange, status: u32, start_offset: Opt
         _ => {
             if next_offset is .Some(offset) { exchange.offset = offset.clone() }
             let asks: Vec<Ask> = [.Keep]
-            if is_up_to_date { asks.append_move(exchange.has_read(now)) } else {
+            if is_up_to_date { asks.append_move(exchange.has_read()) } else {
                 exchange.tries = 0
                 exchange.give_up_at = now + GIVE_UP_MS
                 asks.push(exchange.send())
@@ -199,19 +216,31 @@ priv fn Exchange.answered(mut exchange: Exchange, status: u32, start_offset: Opt
 }
 
 /// The host now has every event up to `offset`.
-priv fn Exchange.has_read(mut exchange: Exchange, now: f64) -> Vec<Ask> {
+priv fn Exchange.has_read(mut exchange: Exchange) -> Vec<Ask> {
     exchange.tries = 0
+    exchange.missing_ms = MISSING_MS
     let deliver: Ask = .Deliver(exchange.offset.clone())
     if exchange.goal != .Follow { return [deliver, .Done] }
-    let is_new = exchange.offset != exchange.kept_from
-    if exchange.phase == .Checking && !is_new { return [.Wait] }
-    // The stream does not exist yet.
-    if exchange.offset == START { return [.Sleep(200.0)] }
+    if exchange.offset == exchange.kept_from { return [exchange.listen()] }
+    exchange.quiet_ms = QUIET_MS
+    [deliver, exchange.listen()]
+}
+
+/// The stream does not exist yet, or no longer.
+priv fn Exchange.found_nothing(mut exchange: Exchange) -> Vec<Ask> {
+    if exchange.goal != .Follow { return [.Deliver(exchange.offset.clone()), .Done] }
+    exchange.tries = 0
+    exchange.offset = START
+    let ms = exchange.missing_ms
+    exchange.missing_ms = std.num.min(MAX_MISSING_MS, ms * 2.0)
+    [.Sleep(ms)]
+}
+
+priv fn Exchange.listen(mut exchange: Exchange) -> Ask {
     exchange.phase = .Listening
     exchange.text = ""
     exchange.events = []
-    let listen: Ask = .Listen { url: "${exchange.stream}?offset=${escaped(exchange.offset)}&live=sse", limit_ms: REQUEST_MS, quiet_ms: QUIET_MS }
-    if is_new { [deliver, listen] } else { [listen] }
+    .Listen { url: "${exchange.stream}?offset=${escaped(exchange.offset)}&live=sse", limit_ms: REQUEST_MS, quiet_ms: exchange.quiet_ms }
 }
 
 /// Reads server-sent events. Events count only once their offset is known: a connection that is
@@ -225,7 +254,7 @@ priv fn Exchange.arrived(mut exchange: Exchange, text: str) -> Vec<Ask> {
         let frame = frames[i]
         if i + 1 == frames.len() { exchange.text = frame.clone() } else { exchange.frame(frame, mut asks) }
     }
-    asks.push(.Wait)
+    asks.push(.Wait(exchange.quiet_ms))
     asks
 }
 
@@ -242,6 +271,9 @@ priv fn Exchange.frame(mut exchange: Exchange, frame: str, mut asks: Vec<Ask>) {
         if lines[0] == "event: data" { exchange.events.push(Raw { text: data.clone() }) }
         if lines[0] == "event: control" && (try std.json.decode<Control>(data)) is .Ok(control) {
             exchange.offset = control.stream_next_offset.clone()
+            // A new connection begins by saying where it is.
+            if exchange.events.is_empty() { continue }
+            exchange.quiet_ms = QUIET_MS
             asks.push(.Pass { events: std.mem.take(mut exchange.events), offset: control.stream_next_offset.clone() })
         }
     }

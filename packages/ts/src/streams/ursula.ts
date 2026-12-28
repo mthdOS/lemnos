@@ -37,8 +37,8 @@ type Event =
     }
   | { readonly type: "failed"; message: string; now: number }
   | { readonly type: "arrived"; text: string }
-  | { readonly type: "woke" | "quiet"; now: number }
-  | { readonly type: "closed" };
+  | { readonly type: "woke"; now: number }
+  | { readonly type: "quiet" | "written" | "closed" };
 type Ask =
   | {
       readonly do: "send";
@@ -52,7 +52,8 @@ type Ask =
   | { readonly do: "deliver"; offset: string }
   | { readonly do: "pass"; events: unknown[]; offset: string }
   | { readonly do: "listen"; url: string; limitMs: number; quietMs: number }
-  | { readonly do: "keep" | "keepSent" | "count" | "wait" | "done" }
+  | { readonly do: "wait"; quietMs: number }
+  | { readonly do: "keep" | "keepSent" | "count" | "done" }
   | { readonly do: "fail"; message: string };
 
 const now = () => performance.now();
@@ -65,6 +66,12 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
     );
   }
   const headers = { ...extra, "content-type": "application/json" };
+
+  /** The live connections to each stream. */
+  const following = new Map<string, Set<Live>>();
+  const written = (stream: string): void => {
+    for (const live of following.get(stream) ?? []) live.written();
+  };
 
   /** Does what the rules ask for until they are done, and yields what was read. */
   async function* exchange(
@@ -113,6 +120,13 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
       }
     };
 
+    const leave = (left: Live): void => {
+      left.close();
+      const others = following.get(stream);
+      others?.delete(left);
+      if (others?.size === 0) following.delete(stream);
+    };
+
     const place = { url, bucket, stream, ...(offset === undefined ? {} : { offset }) };
     let event: Event = { type: "begin", goal, ...place, now: now() };
     try {
@@ -143,12 +157,14 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
               yield ask;
               break;
             case "listen":
-              live?.close();
+              if (live !== undefined) leave(live);
               live = new Live(ask, headers, signal);
-              event = await live.next();
+              if (!following.has(stream)) following.set(stream, new Set());
+              following.get(stream)!.add(live);
+              event = await live.next(ask.quietMs);
               break;
             case "wait":
-              event = await live!.next();
+              event = await live!.next(ask.quietMs);
               break;
             case "done":
               return;
@@ -158,7 +174,7 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
         }
       }
     } finally {
-      live?.close();
+      if (live !== undefined) leave(live);
       rules.free();
     }
   }
@@ -168,6 +184,7 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
       if (events.length === 0) return;
       const answers = exchange("append", stream, { body: JSON.stringify(events) });
       for await (const _ of answers);
+      written(stream);
     },
 
     read: (stream, offset) => only(exchange("read", stream, { offset })),
@@ -183,6 +200,7 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
         producer = undefined;
         const batch = await only(exchange("write", stream, { offset, body, producer: used }));
         if (used.next > number) producer = used;
+        written(stream);
         return batch;
       };
       return (events, offset) => {
@@ -212,18 +230,18 @@ const numbered = ({ id, next }: Producer) => ({
 class Live {
   readonly #connection = new AbortController();
   readonly #signal: AbortSignal | undefined;
-  readonly #quietMs: number;
   readonly #reader: Promise<ReadableStreamDefaultReader<string> | undefined>;
   /** Text that was asked for and has not arrived yet. */
   #text: Promise<Event> | undefined;
+  #isWritten = false;
+  #wake = (): void => {};
 
   constructor(
-    { url, limitMs, quietMs }: Extract<Ask, { do: "listen" }>,
+    { url, limitMs }: Extract<Ask, { do: "listen" }>,
     headers: Readonly<Record<string, string>>,
     signal: AbortSignal | undefined,
   ) {
     this.#signal = signal;
-    this.#quietMs = quietMs;
     signal?.addEventListener("abort", this.close, { once: true });
     const opening = setTimeout(this.close, limitMs);
     this.#reader = fetch(url, { headers, signal: this.#connection.signal })
@@ -234,14 +252,28 @@ class Live {
   }
 
   /** Cut connections are ordinary, so every end is the same. */
-  async next(): Promise<Event> {
+  async next(quietMs: number): Promise<Event> {
     this.#text ??= this.#read().catch(() => ({ type: "closed" }));
+    // A connection that is still opening is not quiet, and has a limit of its own.
+    await this.#reader.catch(() => {});
     const quiet = new AbortController();
-    const event = await Promise.race([this.#text, delay(this.#quietMs, quiet.signal)]);
+    this.#wake = () => quiet.abort();
+    if (this.#isWritten) quiet.abort();
+    const event = await Promise.race([this.#text, delay(quietMs, quiet.signal)]);
     quiet.abort();
-    if (event === undefined) return { type: "quiet", now: now() };
+    if (event === undefined) {
+      const type = this.#isWritten ? "written" : "quiet";
+      this.#isWritten = false;
+      return { type };
+    }
     this.#text = undefined;
     return event;
+  }
+
+  /** Tells it that this process has appended to the stream. */
+  written(): void {
+    this.#isWritten = true;
+    this.#wake();
   }
 
   async #read(): Promise<Event> {

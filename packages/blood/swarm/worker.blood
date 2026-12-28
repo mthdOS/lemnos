@@ -275,7 +275,8 @@ priv fn Worker.claim(mut worker: Worker, run: str, task: str, replaces: Option<s
 // Signs of life
 
 priv fn Worker.tick(mut worker: Worker, now: f64) {
-    worker.asks.push(.Append { stream: "worker-${worker.setup.worker}", line: "{\"type\":\"alive\"}" })
+    // Nobody looks at a worker that holds no task.
+    if !worker.busy.is_empty() { worker.asks.push(.Append { stream: "worker-${worker.setup.worker}", line: "{\"type\":\"alive\"}" }) }
     let holders: Set<str> = Set.new()
     for name in worker.runs.keys() {
         let .Some(run) = worker.runs.get_view(name) else { continue }
