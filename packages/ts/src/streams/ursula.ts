@@ -47,9 +47,9 @@ const now = () => performance.now();
 
 /** Streams on an Ursula server (https://github.com/tonbo-io/ursula). */
 export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): Streams {
-  if (!/^[A-Za-z0-9_-]{4,64}$/.test(bucket)) {
+  if (!/^[a-z0-9_-]{4,64}$/.test(bucket)) {
     throw new ParadeConfigurationError(
-      "ursulaStreams() bucket must be 4 to 64 letters, digits, - or _.",
+      "ursulaStreams() bucket must be 4 to 64 lowercase letters, digits, - or _.",
     );
   }
   const headers = { ...extra, "content-type": "application/json" };

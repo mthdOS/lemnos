@@ -76,6 +76,11 @@ pub struct Exchange {
 
 const START: str = "-1"
 
+/// How long `bucket/stream` may be, in bytes. Ursula refuses more.
+const MAX_PATH: u64 = 122
+/// How much of a hash stands in for the rest of a long name.
+const HASH_BYTES: u64 = 16
+
 pub fn Exchange.new() -> Exchange {
     Exchange { goal: .Read, bucket: "", stream: "", name: "", offset: START, phase: .Reading, kept_from: START, tries: 0, give_up_at: 0.0, text: "", events: [] }
 }
@@ -86,7 +91,7 @@ pub fn Exchange.step(mut exchange: Exchange, event: Event) -> Vec<Ask> {
             exchange.goal = goal
             exchange.name = stream.clone()
             exchange.bucket = "${if url.ends_with("/") { url[0..url.len() - 1] } else { url }}/$bucket"
-            exchange.stream = "${exchange.bucket}/${escaped(stream)}"
+            exchange.stream = "${exchange.bucket}/${escaped(fitting(stream, MAX_PATH - bucket.len() - 1))}"
             exchange.offset = offset.clone() ?? START
             if goal == .Append { [exchange.go(.Appending, now)] } else { [exchange.go(.Reading, now)] }
         }
@@ -213,6 +218,14 @@ priv fn Exchange.action(exchange: Exchange) -> str {
         .CreatingStream => "create ${exchange.name}"
         _ => "read ${exchange.name}"
     }
+}
+
+/// The names of tasks grow with every delegation, so any limit on a run's id could be too much.
+priv fn fitting(stream: str, room: u64) -> str {
+    if stream.len() <= room { return stream.clone() }
+    let fitted = "${stream[0..stream.floor_char_boundary(room - 2 * HASH_BYTES - 1)]}."
+    std.enc.push_hex(mut fitted, std.crypto.sha256(std.bytes.of_str(stream)), HASH_BYTES)
+    fitted
 }
 
 priv fn escaped(text: str) -> str {
