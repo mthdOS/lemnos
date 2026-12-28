@@ -17,7 +17,7 @@ function issue(message: string, path?: StandardSchemaIssue["path"]): StandardSch
 
 /**
  * Hand-written Standard Schema fixture factory. The fixture has no
- * `.parse()` method, no vendor APIs, and no Lemnos involvement — protocol
+ * `.parse()` method, no vendor APIs, and no Parade involvement — protocol
  * behavior is tested against the spec's shape alone.
  */
 function schema<Output>(
@@ -183,7 +183,7 @@ describe("capability() construction (Standard Schema)", () => {
     expect(() =>
       capability({
         name: "payments.refund",
-        // A `.parse()`-only object is not a supported Lemnos schema.
+        // A `.parse()`-only object is not a supported Parade schema.
         // @ts-expect-error missing "~standard"
         input: { parse: (value: unknown) => value },
         authorize,
@@ -282,11 +282,11 @@ describe("Standard Schema interoperability (Valibot)", () => {
       authorize: () => true,
       execute: async (input) => ({ charged: input }),
     });
-    const { createLemnos } = await import("../src/lemnos.ts");
+    const { createParade } = await import("../src/parade.ts");
     const { memoryStore } = await import("../src/store/memory.ts");
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    const result = await lemnos.execute(charge, {
+    const result = await parade.execute(charge, {
       input: "750",
       principalId: "user_1",
       idempotencyKey: "key_1",
@@ -303,11 +303,11 @@ describe("Standard Schema interoperability (Valibot)", () => {
       authorize: () => true,
       execute,
     });
-    const { createLemnos } = await import("../src/lemnos.ts");
+    const { createParade } = await import("../src/parade.ts");
     const { memoryStore } = await import("../src/store/memory.ts");
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    const error = await lemnos
+    const error = await parade
       .execute(charge, { input: true, principalId: "user_1", idempotencyKey: "key_1" })
       .catch((caught: unknown) => caught);
 

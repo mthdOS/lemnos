@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageDirectory = resolve(import.meta.dirname, "..");
-const temporaryDirectory = mkdtempSync(join(tmpdir(), "lemnos-package-"));
+const temporaryDirectory = mkdtempSync(join(tmpdir(), "parade-package-"));
 
 try {
   const packed = JSON.parse(
@@ -36,7 +36,7 @@ try {
   writeFileSync(
     join(temporaryDirectory, "import.mjs"),
     [
-      'import { capability, createLemnos, knownFailure, memoryStore } from "@mthd/lemnos";',
+      'import { capability, createParade, knownFailure, memoryStore } from "@mthd/parade";',
       "const noop = capability({",
       '  name: "smoke.test",',
       "  input: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },",
@@ -55,20 +55,20 @@ try {
       "});",
       "if (claimed.status !== 'claimed') throw new Error('memoryStore() did not grant the first claim');",
       "",
-      "const lemnos = createLemnos({ store: memoryStore() });",
-      "const result = await lemnos.execute(noop, {",
+      "const parade = createParade({ store: memoryStore() });",
+      "const result = await parade.execute(noop, {",
       "  input: { value: 1 },",
       '  principalId: "user_1",',
       '  idempotencyKey: "key_2",',
       "});",
-      "if (result.status !== 'succeeded') throw new Error('lemnos.execute() did not succeed');",
+      "if (result.status !== 'succeeded') throw new Error('parade.execute() did not succeed');",
       "",
     ].join("\n"),
   );
   writeFileSync(
     join(temporaryDirectory, "consumer.ts"),
     [
-      'import { capability, createLemnos, memoryStore } from "@mthd/lemnos";',
+      'import { capability, createParade, memoryStore } from "@mthd/parade";',
       "",
       "// Hand-written Standard Schema: `version` needs `as const` and the",
       "// `types` field carries the validated output for callback inference.",
@@ -93,8 +93,8 @@ try {
       "const store = memoryStore();",
       "export type Store = typeof store;",
       "",
-      "const lemnos = createLemnos({ store });",
-      "export type ExecuteResult = ReturnType<typeof lemnos.execute>;",
+      "const parade = createParade({ store });",
+      "export type ExecuteResult = ReturnType<typeof parade.execute>;",
       "",
     ].join("\n"),
   );
@@ -128,7 +128,7 @@ try {
     },
   );
 
-  readFileSync(join(temporaryDirectory, "node_modules", "@mthd", "lemnos", "dist", "index.d.mts"));
+  readFileSync(join(temporaryDirectory, "node_modules", "@mthd", "parade", "dist", "index.d.mts"));
 } finally {
   rmSync(temporaryDirectory, { force: true, recursive: true });
 }

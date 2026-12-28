@@ -1,15 +1,15 @@
 {
-  "name": "@mthd/lemnos",
+  "name": "@mthd/parade",
   "version": "0.3.2",
   "description": "Run application actions like refunding a payment safely when an agent, automation, or API asks for them.",
-  "homepage": "https://lemnos.method.computer",
+  "homepage": "https://parade.method.computer",
   "bugs": {
-    "url": "https://github.com/mthdOS/lemnos/issues"
+    "url": "https://github.com/mthdOS/parade/issues"
   },
   "license": "FSL-1.1-ALv2",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mthdOS/lemnos.git",
+    "url": "git+https://github.com/mthdOS/parade.git",
     "directory": "packages/ts"
   },
   "files": [

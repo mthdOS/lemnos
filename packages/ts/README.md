@@ -1,13 +1,13 @@
-# Lemnos
+# Parade
 
-Lemnos runs application actions, like refunding a payment or cancelling a booking, when an agent, automation, or API caller asks for them.
+Parade runs application actions, like refunding a payment or cancelling a booking, when an agent, automation, or API caller asks for them.
 
 It checks the input, checks that the caller is allowed, asks for approval when needed, runs your function at most once per request, and tells you what happened. It is a TypeScript library with no dependencies. It runs inside your app and needs no server of its own.
 
 ## Install
 
 ```bash
-npm install @mthd/lemnos zod
+npm install @mthd/parade zod
 ```
 
 Input validation works with any [Standard Schema](https://standardschema.dev) library, including Zod, Valibot, and ArkType.
@@ -15,7 +15,7 @@ Input validation works with any [Standard Schema](https://standardschema.dev) li
 ## Usage
 
 ```ts
-import { capability, createLemnos, memoryStore } from "@mthd/lemnos";
+import { capability, createParade, memoryStore } from "@mthd/parade";
 import { z } from "zod";
 
 const refundPayment = capability({
@@ -31,9 +31,9 @@ const refundPayment = capability({
   },
 });
 
-const lemnos = createLemnos({ store: memoryStore() });
+const parade = createParade({ store: memoryStore() });
 
-const outcome = await lemnos.execute(refundPayment, {
+const outcome = await parade.execute(refundPayment, {
   input: { paymentId: "pay_123", amount: 50 },
   principalId: "user_123",
   idempotencyKey: "refund_pay_123_v1",
@@ -44,11 +44,11 @@ if (outcome.status === "succeeded") {
 }
 ```
 
-`memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, pass a store that saves to a database (see [Stores](https://lemnos.method.computer/docs/concepts/stores)).
+`memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, pass a store that saves to a database (see [Stores](https://parade.method.computer/docs/concepts/stores)).
 
 ## Results
 
-`lemnos.execute()` resolves with a `status`:
+`parade.execute()` resolves with a `status`:
 
 | Status      | Meaning                                                                                       |
 | ----------- | --------------------------------------------------------------------------------------------- |
@@ -57,7 +57,7 @@ if (outcome.status === "succeeded") {
 | `rejected`  | Approval was required and not given. The action did not run.                                  |
 | `failed`    | The request failed because a key was reused with different input, or you threw `knownFailure()`. |
 | `cancelled` | The request was cancelled before the action started.                                          |
-| `unknown`   | The action started, but Lemnos cannot tell whether it finished. Check before you retry.        |
+| `unknown`   | The action started, but Parade cannot tell whether it finished. Check before you retry.        |
 
 Input that fails validation rejects `execute()` with an `InvalidInputError` instead.
 
@@ -67,10 +67,10 @@ Calling `execute()` again with the same capability, `principalId`, `idempotencyK
 
 ## When the action throws
 
-If your function throws after it starts, Lemnos returns `unknown`, because the side effect may already have happened. If you know that nothing happened, throw `knownFailure(cause)` and Lemnos returns `failed`.
+If your function throws after it starts, Parade returns `unknown`, because the side effect may already have happened. If you know that nothing happened, throw `knownFailure(cause)` and Parade returns `failed`.
 
 ```ts
-import { knownFailure } from "@mthd/lemnos";
+import { knownFailure } from "@mthd/parade";
 
 try {
   return await provider.refund(input, {
@@ -87,14 +87,14 @@ Pass `context.idempotencyKey` to your provider when it supports one, so a retry 
 
 ## Documentation
 
-- [Getting started](https://lemnos.method.computer/docs/getting-started)
-- [Capabilities](https://lemnos.method.computer/docs/concepts/capability)
-- [Outcomes](https://lemnos.method.computer/docs/concepts/outcomes)
-- [Stores](https://lemnos.method.computer/docs/concepts/stores)
-- [API reference](https://lemnos.method.computer/docs/reference/api)
+- [Getting started](https://parade.method.computer/docs/getting-started)
+- [Capabilities](https://parade.method.computer/docs/concepts/capability)
+- [Outcomes](https://parade.method.computer/docs/concepts/outcomes)
+- [Stores](https://parade.method.computer/docs/concepts/stores)
+- [API reference](https://parade.method.computer/docs/reference/api)
 
-To work on Lemnos itself, see [development](https://github.com/mthdOS/lemnos/blob/main/docs/playbooks/development.md).
+To work on Parade itself, see [development](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md).
 
 ## License
 
-[FSL-1.1-ALv2](https://github.com/mthdOS/lemnos/blob/main/LICENSE)
+[FSL-1.1-ALv2](https://github.com/mthdOS/parade/blob/main/LICENSE)

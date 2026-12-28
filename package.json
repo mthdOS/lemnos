@@ -1,19 +1,19 @@
 {
-  "name": "lemnos",
+  "name": "parade",
   "version": "0.0.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
-    "dev": "bun --filter=@lemnos/docs dev",
+    "dev": "bun --filter=@parade/docs dev",
     "build": "bun --filter='*' run build",
     "typecheck": "bun --filter='*' run typecheck",
     "lint": "bun --filter='*' run lint",
     "format": "bun --filter='*' run format",
     "format:check": "bun --filter='*' run format:check",
-    "test": "bun --filter=@mthd/lemnos run test",
+    "test": "bun --filter=@mthd/parade run test",
     "readme:check": "cmp -s README.md packages/ts/README.md || (echo 'README drift: copy README.md to packages/ts/README.md' >&2; exit 1)",
-    "package:check": "bun run readme:check && bun --filter=@mthd/lemnos run package:check",
-    "package:smoke": "bun --filter=@mthd/lemnos run package:smoke"
+    "package:check": "bun run readme:check && bun --filter=@mthd/parade run package:check",
+    "package:smoke": "bun --filter=@mthd/parade run package:smoke"
   }
 }

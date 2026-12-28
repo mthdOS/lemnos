@@ -1,4 +1,4 @@
-// Release input assertions for @mthd/lemnos staging.
+// Release input assertions for @mthd/parade staging.
 // Zero-dependency Node script so the release workflow does not need a
 // separate package to run it. Exits non-zero and explains why when any
 // precondition for `npm stage publish` is not met.
@@ -41,8 +41,8 @@ if (!packageDir) fail("--package-dir is required");
 
 const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
 
-if (manifest.name !== "@mthd/lemnos") {
-  fail(`package name must be @mthd/lemnos, got "${manifest.name}"`);
+if (manifest.name !== "@mthd/parade") {
+  fail(`package name must be @mthd/parade, got "${manifest.name}"`);
 }
 if (manifest.private === true) {
   fail('package is marked "private": true and can never be published');

@@ -1,5 +1,5 @@
 ---
-import LemnosWordmark from "@/components/site/nav-wordmark.astro";
+import ParadeWordmark from "@/components/site/nav-wordmark.astro";
 import { navigation } from "@/data/navigation";
 import { Github } from "reicon-brands";
 
@@ -24,7 +24,7 @@ const githubIcon = Github.toSvg({
 ---
 
 <nav class="side-nav" aria-label="Documentation">
-  <LemnosWordmark current={currentHref === "/"} />
+  <ParadeWordmark current={currentHref === "/"} />
 
   <div class="nav-links">
     {
@@ -80,10 +80,10 @@ const githubIcon = Github.toSvg({
     <span class="nav-dot" aria-hidden="true">·</span>
     <a
       class="nav-github"
-      href="https://github.com/mthdOS/lemnos"
+      href="https://github.com/mthdOS/parade"
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Lemnos on GitHub"
+      aria-label="Parade on GitHub"
     >
       <Fragment set:html={githubIcon} />
     </a>

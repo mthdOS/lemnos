@@ -1,6 +1,6 @@
 # refactor/rename-to-lemnos
 
-State: REVIEW
+State: DONE. Merged in `5d6a004`. The name changed again before anything was published, so follow the steps in `docs/work/handoffs/rename-to-parade.md` instead of the ones below.
 Branch: `refactor/rename-to-lemnos`
 Worktree: `.claude/worktrees/kaji-japanese-translation-e016d6`
 Base SHA: `51cb76f4ea01ae617ea2c98853480edf9bfbd46e`

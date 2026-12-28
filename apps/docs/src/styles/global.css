@@ -205,21 +205,21 @@ button:disabled {
   color: var(--hyperlink-hover);
 }
 
-.lemnos-wordmark {
+.parade-wordmark {
   display: inline-flex;
   align-items: center;
   transform-origin: center;
   transition: transform 150ms var(--ease-out);
 }
 
-.lemnos-wordmark-logo {
+.parade-wordmark-logo {
   display: block;
   width: 1.85rem;
   height: 1.85rem;
 }
 
-.lemnos-wordmark:active,
-.lemnos-wordmark[data-press-feedback] {
+.parade-wordmark:active,
+.parade-wordmark[data-press-feedback] {
   transform: scale(0.96);
 }
 
@@ -240,7 +240,7 @@ button:disabled {
   display: none;
 }
 
-.side-nav > .lemnos-wordmark {
+.side-nav > .parade-wordmark {
   align-self: flex-start;
   margin-bottom: 0.85rem;
 }
@@ -961,7 +961,7 @@ a.nav-link:hover {
   padding-block: clamp(3rem, 12vh, 7rem);
 }
 
-.error-page > .lemnos-wordmark {
+.error-page > .parade-wordmark {
   align-self: flex-start;
 }
 
@@ -1199,8 +1199,8 @@ a.nav-link:hover {
   .code-copy:active,
   .tab-list button:active,
   .mobile-nav-toggle:active,
-  .lemnos-wordmark:active,
-  .lemnos-wordmark[data-press-feedback],
+  .parade-wordmark:active,
+  .parade-wordmark[data-press-feedback],
   .mobile-nav-links-inner,
   .error-return:active,
   .error-return > span:last-child,

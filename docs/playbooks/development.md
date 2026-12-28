@@ -1,6 +1,6 @@
 # Development
 
-Commands for working on Lemnos itself. This repository uses Bun 1.3.11.
+Commands for working on Parade itself. This repository uses Bun 1.3.11.
 
 ```bash
 bun install --frozen-lockfile

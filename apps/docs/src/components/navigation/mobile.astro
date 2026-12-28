@@ -1,5 +1,5 @@
 ---
-import LemnosWordmark from "@/components/site/nav-wordmark.astro";
+import ParadeWordmark from "@/components/site/nav-wordmark.astro";
 import { navigation } from "@/data/navigation";
 import { Menu, X } from "reicon";
 
@@ -22,7 +22,7 @@ const closeIcon = X.toSvg({
 
 <nav class="mobile-nav" aria-label="Mobile documentation">
   <div class="mobile-nav-header">
-    <LemnosWordmark current={currentHref === "/"} />
+    <ParadeWordmark current={currentHref === "/"} />
     <button
       class="mobile-nav-toggle"
       type="button"

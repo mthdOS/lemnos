@@ -47,10 +47,10 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun --filter=@lemnos/docs run format:check
-      - run: bun --filter=@lemnos/docs run lint
-      - run: bun --filter=@lemnos/docs run typecheck
-      - run: bun --filter=@lemnos/docs run build
+      - run: bun --filter=@parade/docs run format:check
+      - run: bun --filter=@parade/docs run lint
+      - run: bun --filter=@parade/docs run typecheck
+      - run: bun --filter=@parade/docs run build
       - name: Deploy to Cloudflare Pages
         if: >-
           github.event_name == 'push' &&

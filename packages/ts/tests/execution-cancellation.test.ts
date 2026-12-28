@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capability } from "../src/capability.ts";
-import { createLemnos } from "../src/lemnos.ts";
+import { createParade } from "../src/parade.ts";
 import { memoryStore } from "../src/store/memory.ts";
 import { baseRequest, refundSchema, type Refund } from "./execution-fixtures.ts";
 
@@ -18,11 +18,11 @@ describe("cancellation before execution", () => {
       authorize: () => true,
       execute,
     });
-    const lemnos = createLemnos({ store });
+    const parade = createParade({ store });
     const controller = new AbortController();
     controller.abort();
 
-    const result = await lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const result = await parade.execute(refund, baseRequest({ signal: controller.signal }));
 
     expect(result.status).toBe("cancelled");
     expect(claimSpy).toHaveBeenCalledTimes(0);
@@ -43,9 +43,9 @@ describe("cancellation before execution", () => {
       approval,
       execute,
     });
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    const result = await lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const result = await parade.execute(refund, baseRequest({ signal: controller.signal }));
 
     expect(result.status).toBe("cancelled");
     expect(approval).toHaveBeenCalledTimes(0);
@@ -65,12 +65,12 @@ describe("cancellation before execution", () => {
       },
       execute,
     });
-    const lemnos = createLemnos({
+    const parade = createParade({
       store: memoryStore(),
       approve: async () => ({ approved: true }),
     });
 
-    const result = await lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const result = await parade.execute(refund, baseRequest({ signal: controller.signal }));
 
     expect(result.status).toBe("cancelled");
     expect(execute).toHaveBeenCalledTimes(0);
@@ -87,9 +87,9 @@ describe("cancellation before execution", () => {
       },
       execute,
     });
-    const lemnos = createLemnos({ store: memoryStore(), timeoutMs: 5 });
+    const parade = createParade({ store: memoryStore(), timeoutMs: 5 });
 
-    const result = await lemnos.execute(refund, baseRequest());
+    const result = await parade.execute(refund, baseRequest());
 
     expect(result.status).toBe("cancelled");
     expect(execute).toHaveBeenCalledTimes(0);
@@ -115,9 +115,9 @@ describe("cancellation after execution begins", () => {
       authorize: () => true,
       execute,
     });
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    const pending = lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const pending = parade.execute(refund, baseRequest({ signal: controller.signal }));
     await started;
     controller.abort();
     const result = await pending;
@@ -144,9 +144,9 @@ describe("cancellation after execution begins", () => {
       authorize: () => true,
       execute,
     });
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    const pending = lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const pending = parade.execute(refund, baseRequest({ signal: controller.signal }));
     await started;
     controller.abort();
     await pending;
@@ -165,9 +165,9 @@ describe("cancellation after execution begins", () => {
         return input;
       },
     });
-    const lemnos = createLemnos({ store: memoryStore() });
+    const parade = createParade({ store: memoryStore() });
 
-    await lemnos.execute(refund, baseRequest());
+    await parade.execute(refund, baseRequest());
 
     expect(seenSignal).toBeInstanceOf(AbortSignal);
   });
@@ -189,9 +189,9 @@ describe("timeout after execution begins", () => {
       authorize: () => true,
       execute,
     });
-    const lemnos = createLemnos({ store: memoryStore(), timeoutMs: 5 });
+    const parade = createParade({ store: memoryStore(), timeoutMs: 5 });
 
-    const pending = lemnos.execute(refund, baseRequest());
+    const pending = parade.execute(refund, baseRequest());
     await vi.advanceTimersByTimeAsync(5);
     const result = await pending;
 
@@ -212,13 +212,13 @@ describe("timeout after execution begins", () => {
       authorize: () => true,
       execute,
     });
-    const lemnos = createLemnos({ store, timeoutMs: 5 });
+    const parade = createParade({ store, timeoutMs: 5 });
 
-    const pending = lemnos.execute(refund, baseRequest());
+    const pending = parade.execute(refund, baseRequest());
     await vi.advanceTimersByTimeAsync(5);
     await pending;
 
-    const second = await lemnos.execute(refund, baseRequest());
+    const second = await parade.execute(refund, baseRequest());
 
     expect(second.status).toBe("unknown");
     expect(execute).toHaveBeenCalledTimes(1);
@@ -232,16 +232,16 @@ describe("timeout after execution begins", () => {
       authorize: () => true,
       execute: async (input) => input,
     });
-    const lemnos = createLemnos({ store: memoryStore(), timeoutMs: 1000 });
+    const parade = createParade({ store: memoryStore(), timeoutMs: 1000 });
 
-    await lemnos.execute(refund, baseRequest());
+    await parade.execute(refund, baseRequest());
 
     expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("cancellation during async validation", () => {
-  // Standard Schema validate() does not receive Lemnos's AbortSignal, so a
+  // Standard Schema validate() does not receive Parade's AbortSignal, so a
   // pending third-party validator cannot be cancelled. The required safety
   // property: once the signal fires, a resolving validator still must not
   // lead to claim, authorization, approval, or execution.
@@ -272,9 +272,9 @@ describe("cancellation during async validation", () => {
       approval,
       execute,
     });
-    const lemnos = createLemnos({ store });
+    const parade = createParade({ store });
 
-    const pending = lemnos.execute(refund, baseRequest({ signal: controller.signal }));
+    const pending = parade.execute(refund, baseRequest({ signal: controller.signal }));
     await Promise.resolve();
     await Promise.resolve();
 
