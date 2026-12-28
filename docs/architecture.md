@@ -1,6 +1,13 @@
 # Architecture
 
-Parade is a library that runs inside your process. It has no server, queue, or background worker. Each `parade.execute()` call takes one request through the steps below.
+Parade is a library that runs inside your process. It has two entry points:
+
+- `createParade()` runs one action. It needs no server.
+- `createSwarm()` runs agents in any number of processes. It keeps its state in streams on a server such as Ursula, and runs each action the same way as `createParade()`.
+
+## One action
+
+Each `parade.execute()` call takes one request through the steps below.
 
 Solid boxes are in the package. You provide the dashed boxes.
 
@@ -56,6 +63,51 @@ The drawing leaves out four rules:
 - If the store cannot save an outcome, the caller gets `unknown`.
 - If the process stops after a claim and before the outcome is saved, Parade does not resume the request. The claim stays open in a database store until your code settles it.
 
+## A swarm
+
+```mermaid
+flowchart LR
+A["your app<br/>swarm.start()"]
+subgraph S["Streams"]
+  L["runs<br/>which runs are open"]
+  R["run-…<br/>tasks, claims, budget"]
+  T["task-…<br/>saved steps, actions"]
+  H["worker-…<br/>a sign of life"]
+end
+subgraph W["Worker process, any number"]
+  F["live run<br/>follows the run"]
+  C["claim<br/>first line wins"]
+  X["attempt<br/>runs your agent"]
+  E["execute<br/>the path above"]
+end
+A --> L
+A --> R
+L --> F
+R --> F
+F --> C
+C --> R
+C --> X
+X --> T
+X -->|act| E
+E --> T
+W --> H
+```
+
+What happens when something goes wrong:
+
+| Event | What Parade does |
+| --- | --- |
+| A worker dies or freezes | Its own stream stops growing. After `silentAfterMs`, another worker claims the task and continues after the last saved step. |
+| The frozen worker wakes up | Its lines no longer count, and its attempt stops. |
+| A step throws, or takes longer than `stepTimeoutMs` | The task is tried again. After three failures at the same step it settles as failed. |
+| A task takes ten workers down at the same step | The task settles as failed. |
+| An action's outcome is lost | `recover` decides. Without it, the outcome is `unknown`. |
+| The budget is spent | The task that needed more settles as failed, and the run winds down. |
+| The stream server is unreachable | Workers keep trying and carry on when it returns. |
+| A worker is stopped with `stop()` | It hands its tasks back at their next step. |
+
+A parent that delegates does not occupy a worker while it waits. It becomes ready again when its last child settles.
+
 ## Files
 
 Everything is in `packages/ts/src/`.
@@ -69,5 +121,14 @@ Everything is in `packages/ts/src/`.
 | `errors.ts` | `knownFailure()` and configuration errors |
 | `execution/` | The steps for one request, with approval, signals, and result types |
 | `store/` | The store contract, input fingerprints, and `memoryStore()` |
+| `streams/` | The stream contract, `memoryStreams()`, `ursulaStreams()`, and joined writes |
+| `swarm/agent.ts` | `agent()`, and the `Task` that an agent works through |
+| `swarm/swarm.ts` | `createSwarm()`: starts runs and workers |
+| `swarm/run.ts` | The rules that turn a run's lines into its state |
+| `swarm/live-run.ts` | One run as this process sees it |
+| `swarm/worker.ts` | Claims tasks, shows signs of life, and takes over from silent workers |
+| `swarm/attempt.ts` | One worker's attempt at one task: steps, time limit, budget |
+| `swarm/task-log.ts` | A task's saved steps and actions |
+| `swarm/act.ts` | One action that an earlier attempt may have started |
 
 `AGENTS.md` lists which of these may import the others. `docs/invariants.md` lists the guarantees that every change must keep.

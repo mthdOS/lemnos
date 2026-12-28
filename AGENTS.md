@@ -103,6 +103,8 @@ Current responsibilities:
 
 - `execution/` — one capability invocation through Parade
 - `store/` — execution claim, settlement, replay, and storage
+- `streams/` — the append-only log contract and its implementations
+- `swarm/` — agents, runs, and the workers that share their tasks
 
 Do not organize source around generic architectural labels such as `core/`, `internal/`, `services/`, `types/`, `utils/`, `helpers/`, `common/`, or `shared/`.
 
@@ -126,6 +128,8 @@ Source placement implies ownership and dependency direction.
 - capability must not depend on store or the execution orchestrator
 - store must not depend on execution orchestration
 - execution may consume capability, errors, schema, and the store contract
+- streams must not depend on anything but errors
+- swarm may consume everything above; nothing above may depend on swarm
 - parade constructs and configures execution but does not duplicate its pipeline
 - index contains exports only
 

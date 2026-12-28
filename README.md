@@ -2,7 +2,9 @@
 
 Parade runs application actions, like refunding a payment or cancelling a booking, when an agent, automation, or API caller asks for them.
 
-It checks the input, checks that the caller is allowed, asks for approval when needed, runs your function at most once per request, and tells you what happened. It is a TypeScript library with no dependencies. It runs inside your app and needs no server of its own.
+It checks the input, checks that the caller is allowed, asks for approval when needed, runs your function at most once per request, and tells you what happened. It can also run many agents at once across several machines, and carry on when one of them fails.
+
+It is a TypeScript library with no dependencies. It runs inside your app, and needs a server only to share work between machines.
 
 ## Install
 
@@ -45,6 +47,45 @@ if (outcome.status === "succeeded") {
 ```
 
 `memoryStore()` keeps records in memory for one process. Use it for development and tests. In production, pass a store that saves to a database (see [Stores](https://parade.method.computer/docs/concepts/stores)).
+
+## Run many agents
+
+`createSwarm()` runs agents in any number of processes. Each finished step is saved, so if a process dies, another one carries on from there.
+
+```ts
+import { agent, createSwarm, memoryStreams } from "@mthd/parade";
+import { z } from "zod";
+
+const reader = agent({
+  name: "reader",
+  input: z.object({ file: z.string() }),
+  run: ({ file }, task) => task.step("summarize", () => summarize(file)),
+});
+
+const lead = agent({
+  name: "lead",
+  input: z.object({ files: z.array(z.string()) }),
+  run: async ({ files }, task) => {
+    const notes = await task.delegate(reader, files.map((file) => ({ file })));
+    return await task.step("combine", () => combine(notes));
+  },
+});
+
+const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, reader] });
+swarm.work({ concurrency: 20 });
+
+const run = await swarm.start(lead, {
+  runId: "review-42",
+  input: { files: ["a.md", "b.md"] },
+  principalId: "user_123",
+  budget: 100, // at most 100 steps for the whole run
+});
+const outcome = await run.outcome();
+```
+
+`summarize` and `combine` stand for your own model calls. To share work between processes, replace `memoryStreams()` with `ursulaStreams()`, which needs an [Ursula](https://github.com/tonbo-io/ursula) server.
+
+Agents run actions with `task.act(refundPayment, input)`. If a process dies during an action, Parade does not repeat it unless the capability's `recover` says that this is safe.
 
 ## Results
 
