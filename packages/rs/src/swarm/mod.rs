@@ -151,8 +151,8 @@ impl Swarm {
             "task": { "agent": agent.name, "input": input },
         });
         let stream = stream_of(&run_id);
-        self.streams.append(&stream, vec![start.clone()]).await?;
-        let lines = self.streams.read(&stream, None).await?.events;
+        let writer = self.streams.writer(stream);
+        let lines = writer.write(vec![start.clone()], None).await?.events;
         if described(lines.first().unwrap_or(&Value::Null))? != described(&start)? {
             let message = format!("Run \"{run_id}\" was already started with a different request.");
             return Err(message.into());

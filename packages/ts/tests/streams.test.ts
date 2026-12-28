@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryStreams, ursulaStreams, type Streams } from "../src/index.ts";
+import { writerOf } from "../src/streams/streams.ts";
 
 /** Set to a running Ursula server, for example http://127.0.0.1:4437. */
 declare const process: { env: Record<string, string | undefined> };
@@ -82,6 +83,31 @@ describe.each(implementations)("%s", (_, create) => {
     expect((await streams.read(`${long}.2`)).events).toEqual(numbers(2, 1));
   });
 
+  it("returns what a writer has not seen yet, up to and including its own events", async () => {
+    const streams = create();
+    const stream = name();
+    const [one, two] = [writerOf(streams, stream), writerOf(streams, stream)];
+    const first = await one(numbers(0, 2));
+    expect(first.events).toEqual(numbers(0, 2));
+    const second = await one(numbers(2, 1), first.offset);
+    expect(second.events).toEqual(numbers(2, 1));
+    expect((await two(numbers(3, 1))).events).toEqual(numbers(0, 4));
+    expect((await one(numbers(4, 1), second.offset)).events).toEqual(numbers(3, 2));
+    expect((await streams.read(stream)).events).toEqual(numbers(0, 5));
+  });
+
+  it("keeps every event of a writer that is asked for many at once", async () => {
+    const streams = create();
+    const stream = name();
+    const writers = [writerOf(streams, stream), writerOf(streams, stream)];
+    const writes = numbers(0, 40).map((event) => writers[event.n % 2]!([event]));
+    for (const { events } of await Promise.all(writes)) expect(events).not.toHaveLength(0);
+    const { events } = await streams.read(stream);
+    expect((events as { n: number }[]).map(({ n }) => n).sort((a, b) => a - b)).toEqual(
+      numbers(0, 40).map(({ n }) => n),
+    );
+  });
+
   it("carries text in any script", async () => {
     const streams = create();
     const stream = name();
@@ -90,6 +116,64 @@ describe.each(implementations)("%s", (_, create) => {
     await streams.append(stream, events);
     expect((await streams.read(stream)).events).toEqual(events);
     expect(await followed).toEqual(events);
+  });
+});
+
+describe.runIf(ursulaUrl !== undefined)("requests to Ursula", () => {
+  const sent: string[] = [];
+  const url = () => `${ursulaUrl}/parade-requests/${crypto.randomUUID()}`;
+  const open = (at: string) => {
+    const [bucket, stream] = at.split("/").slice(-2) as [string, string];
+    return { streams: ursulaStreams({ url: ursulaUrl!, bucket }), stream };
+  };
+  /** Counts requests, and lets a test lose the answer to one that Ursula has carried out. */
+  const watch = (isLost: (method: string) => boolean = () => false) => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      const response = await real(address, init);
+      sent.push(init.method ?? "GET");
+      if (isLost(init.method ?? "GET")) throw new TypeError("The connection was cut.");
+      return response;
+    });
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sent.length = 0;
+  });
+
+  it("sends one for each write while nobody else writes", async () => {
+    const { streams, stream } = open(url());
+    watch();
+    const write = writerOf(streams, stream);
+    let offset: string | undefined;
+    for (let i = 0; i < 4; i += 1) ({ offset } = await write(numbers(i, 1), offset));
+    expect(sent).toEqual(["PUT", "POST", "POST", "POST"]);
+    expect((await streams.read(stream)).events).toEqual(numbers(0, 4));
+  });
+
+  it("writes once when the answer to a write is lost", async () => {
+    const { streams, stream } = open(url());
+    const write = writerOf(streams, stream);
+    const { offset } = await write(numbers(0, 1));
+    watch((method) => method === "POST" && sent.length === 1);
+    const { events } = await write(numbers(1, 1), offset);
+    expect(events).toEqual(numbers(1, 1));
+    expect(sent).toEqual(["POST", "POST"]);
+    expect((await streams.read(stream)).events).toEqual(numbers(0, 2));
+  });
+
+  it("goes on in a stream that was deleted and made again", async () => {
+    const at = url();
+    const { streams, stream } = open(at);
+    const write = writerOf(streams, stream);
+    let { offset } = await write(numbers(0, 1));
+    for (let i = 1; i < 4; i += 1) ({ offset } = await write(numbers(i, 1), offset));
+    expect((await fetch(at, { method: "DELETE" })).ok).toBe(true);
+    await streams.append(stream, numbers(4, 4));
+    await write(numbers(8, 1), offset);
+    await write(numbers(9, 1), offset);
+    expect((await streams.read(stream)).events).toEqual(numbers(4, 6));
   });
 });
 

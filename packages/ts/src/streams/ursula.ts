@@ -1,6 +1,6 @@
 import { ParadeConfigurationError } from "../errors.ts";
 import { Machine } from "../rules.ts";
-import type { StreamBatch, Streams } from "./streams.ts";
+import type { StreamBatch, Streams, StreamWriter } from "./streams.ts";
 
 export type UrsulaOptions = {
   /** The server's address, for example `http://127.0.0.1:4437`. */
@@ -11,11 +11,15 @@ export type UrsulaOptions = {
   readonly headers?: Readonly<Record<string, string>>;
 };
 
+type Goal = "append" | "write" | "read" | "follow";
+/** Ursula accepts each number of an id once, and only in order. */
+type Producer = { readonly id: string; next: number };
+
 /** The events and replies of packages/blood/ursula.blood. */
 type Event =
   | {
       readonly type: "begin";
-      goal: "append" | "read" | "follow";
+      goal: Goal;
       url: string;
       bucket: string;
       stream: string;
@@ -25,6 +29,7 @@ type Event =
   | {
       readonly type: "answered";
       status: number;
+      startOffset: string | null;
       nextOffset: string | null;
       isUpToDate: boolean;
       text: string;
@@ -35,12 +40,19 @@ type Event =
   | { readonly type: "woke" | "quiet"; now: number }
   | { readonly type: "closed" };
 type Ask =
-  | { readonly do: "send"; method: string; url: string; hasBody: boolean; limitMs: number }
+  | {
+      readonly do: "send";
+      method: string;
+      url: string;
+      hasBody: boolean;
+      isNumbered: boolean;
+      limitMs: number;
+    }
   | { readonly do: "sleep"; ms: number }
   | { readonly do: "deliver"; offset: string }
   | { readonly do: "pass"; events: unknown[]; offset: string }
   | { readonly do: "listen"; url: string; limitMs: number; quietMs: number }
-  | { readonly do: "keep" | "wait" | "done" }
+  | { readonly do: "keep" | "keepSent" | "count" | "wait" | "done" }
   | { readonly do: "fail"; message: string };
 
 const now = () => performance.now();
@@ -56,9 +68,19 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
 
   /** Does what the rules ask for until they are done, and yields what was read. */
   async function* exchange(
-    goal: "append" | "read" | "follow",
+    goal: Goal,
     stream: string,
-    { offset, body, signal }: { offset?: string; body?: string; signal?: AbortSignal } = {},
+    {
+      offset,
+      body,
+      producer,
+      signal,
+    }: {
+      offset?: string | undefined;
+      body?: string;
+      producer?: Producer;
+      signal?: AbortSignal;
+    } = {},
   ): AsyncGenerator<StreamBatch> {
     const rules = new Machine<Event, Ask[]>("ursula");
     let answer = "";
@@ -70,7 +92,7 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
       try {
         const response = await fetch(ask.url, {
           method: ask.method,
-          headers,
+          headers: ask.isNumbered ? { ...headers, ...numbered(producer!) } : headers,
           // Without a limit, a request caught by a server restart can wait forever.
           signal: AbortSignal.timeout(ask.limitMs),
           ...(ask.hasBody ? { body: body! } : {}),
@@ -79,6 +101,7 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
         return {
           type: "answered",
           status: response.status,
+          startOffset: response.headers.get("stream-offset"),
           nextOffset: response.headers.get("stream-next-offset"),
           isUpToDate: response.headers.get("stream-up-to-date") === "true",
           text: response.ok ? "" : answer.slice(0, 200),
@@ -105,6 +128,12 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
               break;
             case "keep":
               for (const line of answer.split("\n")) if (line !== "") kept.push(JSON.parse(line));
+              break;
+            case "keepSent":
+              kept = JSON.parse(body!) as unknown[];
+              break;
+            case "count":
+              producer!.next += 1;
               break;
             case "deliver":
               yield { events: kept, offset: ask.offset };
@@ -141,15 +170,43 @@ export function ursulaStreams({ url, bucket, headers: extra }: UrsulaOptions): S
       for await (const _ of answers);
     },
 
-    async read(stream, offset) {
-      let batch!: StreamBatch;
-      for await (batch of exchange("read", stream, offset === undefined ? {} : { offset }));
-      return batch;
-    },
+    read: (stream, offset) => only(exchange("read", stream, { offset })),
 
     follow: (stream, signal) => exchange("follow", stream, { signal }),
+
+    writer(stream): StreamWriter {
+      let producer: Producer | undefined;
+      let last: Promise<unknown> = Promise.resolve();
+      const write = async (body: string, offset: string | undefined): Promise<StreamBatch> => {
+        const used = producer ?? { id: crypto.randomUUID(), next: 0 };
+        const number = used.next;
+        producer = undefined;
+        const batch = await only(exchange("write", stream, { offset, body, producer: used }));
+        if (used.next > number) producer = used;
+        return batch;
+      };
+      return (events, offset) => {
+        const body = JSON.stringify(events);
+        // One at a time: Ursula takes two requests with the same number for a repeat.
+        const batch = last.then(() => write(body, offset));
+        last = batch.catch(() => {});
+        return batch;
+      };
+    },
   };
 }
+
+async function only(batches: AsyncIterable<StreamBatch>): Promise<StreamBatch> {
+  let batch!: StreamBatch;
+  for await (batch of batches);
+  return batch;
+}
+
+const numbered = ({ id, next }: Producer) => ({
+  "producer-id": id,
+  "producer-epoch": "0",
+  "producer-seq": String(next),
+});
 
 /** One live connection. */
 class Live {

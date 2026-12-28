@@ -223,7 +223,13 @@ type Streams = {
   append(stream: string, events: readonly unknown[]): Promise<void>;
   read(stream: string, offset?: string): Promise<StreamBatch>;
   follow(stream: string, signal: AbortSignal): AsyncIterable<StreamBatch>;
+  writer?(stream: string): StreamWriter;
 };
+
+type StreamWriter = (
+  events: readonly unknown[],
+  offset?: string,
+) => Promise<StreamBatch>;
 
 type StreamBatch = {
   readonly events: readonly unknown[];
@@ -237,3 +243,4 @@ Your own version has to keep these promises:
 - **`append` creates a missing stream** and keeps its events together. It may write them twice if a reply gets lost.
 - **`read` returns everything after `offset`,** including every `append` that ended before it began. A missing stream is empty.
 - **`follow` does the same, and then waits for more** until `signal` aborts. If its connection dies, it has to notice and connect again.
+- **`writer` is optional and saves requests.** It returns a function that appends, and then returns everything after `offset`, up to and including the new events. Without it, a swarm calls `append` and then `read`.

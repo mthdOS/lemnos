@@ -25,6 +25,6 @@ export { createSwarm } from "./swarm/swarm.ts";
 export type { RunOutcome, RunRequest, Swarm, SwarmOptions } from "./swarm/swarm.ts";
 export type { Worker, WorkerOptions } from "./swarm/worker.ts";
 export { memoryStreams } from "./streams/memory.ts";
-export type { StreamBatch, Streams } from "./streams/streams.ts";
+export type { StreamBatch, Streams, StreamWriter } from "./streams/streams.ts";
 export { ursulaStreams } from "./streams/ursula.ts";
 export type { UrsulaOptions } from "./streams/ursula.ts";
