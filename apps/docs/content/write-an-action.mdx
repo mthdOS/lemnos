@@ -1,8 +1,8 @@
 # Write an action
 
-An action is one of your functions, plus the rules for calling it.
+Define an action with `capability()` to share validation and authorization rules across standalone and swarm calls.
 
-You define it once. Your own code runs it with `parade.execute()`, and an agent runs it with `task.act()`. In code, it's called a `capability`.
+The refund action below checks access to a payment and requires approval for amounts above 100.
 
 ```ts
 import { capability } from "@mthd/parade";
@@ -18,39 +18,39 @@ export const refundPayment = capability({
 });
 ```
 
-Don't change the `name` once you've used it. Parade saves requests under that name, so after a rename, a repeat of an old request runs the action again. In a swarm, a rename fails every unfinished task that has already called the action.
+Keep `name` stable. Renaming an action changes its identity, risking duplicate standalone execution and step mismatches during swarm replay.
 
 ## Check the input
 
-`input` is a schema from Zod, Valibot, ArkType or any other library that supports [Standard Schema](https://standardschema.dev). You need at least Zod 3.24, Valibot 1 or ArkType 2. `authorize`, `approval` and `execute` get what the schema returns, with its defaults and conversions applied.
+Use a [Standard Schema](https://standardschema.dev) validator such as Zod 3.24+, Valibot 1+ or ArkType 2+. `authorize`, `approval`, `execute` and [request matching](/keys#matching-requests) use the validated input, including defaults and conversions.
 
 ## Authorize the user
 
-`authorize` gets the user's `principalId` and the input. The function can be async, so you can look the user up. Only `true` lets the request continue. If your function returns anything else or throws, the result is `denied`. Parade saves that result even if the cause was a short outage, so use a new key to try again.
+Check `principalId` against the validated resource ID. `authorize` must return or resolve to `true`. Exceptions, including transient lookup failures, produce a stored `denied` outcome. Reauthorization requires a new key.
 
 ## Require approval
 
-`approval` is optional, and decides whether a person has to approve the request. Only `false` lets the request continue without one. A promise isn't `false`, so an async function would ask for approval every time. If the function throws, the result is `rejected` and nobody is asked. [Ask for approval](/ask-a-person) shows how to reach the person.
+Omit `approval` to skip review. Otherwise, only a synchronous `false` bypasses review. A promise triggers review even if it resolves to `false`. Exceptions return `rejected` without calling the [approval handler](/ask-a-person).
 
 ## Execute the action
 
-`execute` gets the input and three values:
+`execute(input, context)` receives the validated input and the following context fields.
 
-| Value            | Use it to                                                                 |
-| ---------------- | ------------------------------------------------------------------------- |
-| `idempotencyKey` | Tell your payment or email provider that a repeated call is the same one. |
-| `signal`         | Stop a request to another service when the caller gives up.               |
-| `principalId`    | Act for the right user.                                                   |
+| Field            | Use                                                            |
+| ---------------- | -------------------------------------------------------------- |
+| `principalId`    | Attribute the operation to the authenticated principal.        |
+| `idempotencyKey` | Forward the same key to a provider that deduplicates requests. |
+| `signal`         | Pass cancellation to the provider client.                      |
 
-Pass the key to every provider that accepts one. If the connection drops, Parade can't tell whether the call arrived. The provider can, and with the key it can ignore a repeat.
+If the provider commits before a disconnect, the key identifies retries.
 
-Whatever `execute` returns counts as `succeeded`, so throw an error if the provider answers with one. `fetch`, for example, doesn't throw on a `500` by itself. In Postgres and in a swarm, a result has to be saved as JSON, and one that [can't become JSON](/database#saved-data) gives `unknown`.
+A return value signals success. Check `response.ok` because `fetch` resolves even on HTTP 500. Postgres and swarms require [JSON-compatible results](/database#saved-data). Serialization failure can produce `unknown`.
 
-If `execute` throws, the result is `unknown`, because the call may have gone through. If you know that it didn't, wrap the error in [`knownFailure()`](/results#known-failures).
+Exceptions normally produce `unknown`. Throw [`knownFailure(error)`](/results#known-failures) only when you know the operation had no effect.
 
 ## Send a request
 
-In your own code, create one `parade` when your app starts and use it for every action:
+For standalone calls, create one instance at startup and share it across requests.
 
 ```ts
 import { createParade } from "@mthd/parade";
@@ -64,6 +64,6 @@ const outcome = await parade.execute(refundPayment, {
 });
 ```
 
-`askManager` is your function that [asks a person](/ask-a-person), and `store` [remembers requests](/database).
+Supply a [store](/database) and implement `askManager` as the [approval handler](/ask-a-person).
 
-An agent calls the action with [`task.act()`](/write-an-agent#run-an-action), which fills in the user and the key.
+In a swarm, call [`task.act()`](/write-an-agent#run-an-action). The worker supplies the principal and key.

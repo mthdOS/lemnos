@@ -1,12 +1,12 @@
 # Save requests
 
-`memoryStore()` forgets every request when the process ends. In production, use `postgresStore()`.
+Use `postgresStore()` to deduplicate standalone `parade.execute()` requests across processes and restarts.
 
-`postgresStore()` keeps requests in a table that all of your servers share, so a repeat is recognised everywhere. You only need a store for `createParade()`. A swarm keeps its actions with the rest of its state, [in Postgres](/postgres) or [on Ursula](/ursula).
+`memoryStore()` loses records on process exit. Swarms record `task.act()` outcomes in [Postgres](/postgres) or [Ursula](/ursula) streams without an execution table.
 
 ## Use Postgres
 
-Create this table once, with your other migrations:
+Add this migration. The unique constraint ensures only one concurrent caller can claim a request.
 
 ```sql
 create table parade_executions (
@@ -25,7 +25,7 @@ create table parade_executions (
 );
 ```
 
-Then pass a connection pool, such as the one from [`pg`](https://node-postgres.com):
+Install [`pg`](https://node-postgres.com) and pass a pool to the store.
 
 ```ts
 import { createParade, postgresStore } from "@mthd/parade";
@@ -37,70 +37,70 @@ pool.on("error", console.error); // Without this, a dropped connection ends the 
 const parade = createParade({ store: postgresStore({ pool }), approve: askManager });
 ```
 
-Parade doesn't install `pg`, so add it to your app. Any object with the same `query` function works too. [Services in Rust](/rust#run-an-action-without-a-swarm) can use the same table.
+Any compatible `query` implementation works. [Rust](/rust#run-an-action-without-a-swarm) and TypeScript can share the table.
 
-Connect the pool to your primary server, because a replica can be behind. Don't pass a client that is inside a transaction. A rollback would delete the request after its action has run.
+Use a primary connection outside application transactions. Rolling back a claim after the provider commits can cause duplicate execution.
 
 ## Saved data
 
-The table doesn't keep everything exactly as it was:
+| Field           | Persisted form          | Effect on a retry                                                                                                 |
+| --------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Validated input | Hash of its fingerprint | Different input under the same key returns `failed`.                                                              |
+| Result          | JSON text               | The first caller receives the return value. Subsequent callers receive the JSON copy, so a date becomes a string. |
+| Error           | Name and message        | Other properties and the error class are lost.                                                                    |
 
-- **Results are saved as JSON.** The first caller gets what `execute` returned, and a repeat gets the saved copy, so a date arrives as text. If the result can't become JSON, for example because it holds a `bigint`, both get `unknown`.
-- **Errors keep their name and message.** Other fields are lost.
-- **The input is saved as a hash.** Results and error messages are plain text, so protect the table as carefully as you protect that data elsewhere.
+Unencodable results such as `bigint` produce `unknown` for both callers. Restrict table access. Results and errors may expose input data.
 
 ## Crashed processes
 
-While a process runs an action, it writes to the table every 10 seconds to show that it's still running. After 30 seconds without that sign, a repeat of the request returns `unknown`. Parade doesn't run the action again.
+The owner renews `alive_until` every 10 seconds. After 30 seconds without renewal, duplicates return `unknown`. Expiry never authorizes re-execution.
 
-Look for the requests that someone has to check:
+Find recorded uncertainties and expired claims with no outcome.
 
 ```sql
 select * from parade_executions
 where status = 'unknown' or (status is null and alive_until < now());
 ```
 
-[Check with the provider](/results#unknown-results) whether each one happened. Then save what you found, and every repeat gets your answer:
+[Verify the result with the provider](/results#unknown-results) and ensure the original execution has stopped. For a confirmed refund, substitute its execution ID and receipt below. Check that exactly one row changed.
 
 ```sql
 update parade_executions
 set status = 'succeeded', value = '{"refundId": "re_123"}'
-where execution_id = '…';
+where execution_id = '00000000-0000-0000-0000-000000000000'
+  and (status = 'unknown' or (status is null and alive_until < now()))
+returning execution_id;
 ```
 
-`value` holds the result as JSON. For any other status, it holds the error as `{"name": "…", "message": "…"}`. If the action didn't happen, you can also delete the row, and the same request can run again.
+A successful `value` holds the JSON result. For other statuses, store an error as `{"name":"…","message":"…"}`. Deleting a claim permits another execution, so first establish that the original operation cannot still complete.
 
 ## Database outages
 
-What an outage does depends on when it happens:
-
-- **Before the action runs,** Parade tries for about 15 seconds, and then `parade.execute()` throws. Send the request again with the same key. If that returns `unknown` after a wait, the request may have been saved although the answer got lost. [Settle it](#crashed-processes) by hand.
-- **After the action has run,** Parade tries to save the result for about 30 seconds. If that fails, you get `unknown`.
-- **If your database fails over to a replica,** the replica can miss the last requests, and a repeat of those runs their action again. To prevent this, use synchronous replication. `synchronous_commit = off` has the same risk when the database server crashes.
+| Failure point                        | Behaviour                                                                                          | Response                                                                                 |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Claim                                | Retry transient errors for about 15 seconds, then throw. A lost reply can leave a committed claim. | Retry with the same key. [Inspect stale claims](#crashed-processes) if necessary.        |
+| Record outcome                       | Retry for about 30 seconds, then return `unknown`.                                                 | Check the original key and the provider.                                                 |
+| Failover loses an acknowledged write | A duplicate can appear to be a new request.                                                        | Use synchronous replication to the failover target and keep synchronous commits enabled. |
 
 ## Delete old requests
 
-Parade never deletes a row. After you delete one, the same request runs again. Keep each row until no queue, script or person can send its request again.
+Rows never expire automatically. Retain them through the longest retry window, including queue redeliveries and manual replays. Deletion ends deduplication.
 
 ## Use another database
 
-Write an object with two functions. Parade calls `claim` before anything runs, and `record` when the request has ended.
+Implement `claim` and `record` on an [execution store](/actions-api). Parade claims before authorization and records the final outcome.
 
-`claim` returns one of three answers:
+Match on action name, principal and key. Compare `inputFingerprint` only after matching the identity.
 
-| Answer                                | When                                                                                    |
-| ------------------------------------- | --------------------------------------------------------------------------------------- |
-| `{ status: "claimed", executionId }`  | The request is new. Make a new ID for it.                                               |
-| `{ status: "existing", outcome }`     | It came before with the same `inputFingerprint`. `outcome` is a promise for its result. |
-| `{ status: "conflict", executionId }` | It came before with another `inputFingerprint`.                                         |
+| Return from `claim`                   | Condition                                                           |
+| ------------------------------------- | ------------------------------------------------------------------- |
+| `{ status: "claimed", executionId }`  | The caller atomically created a record with a new execution ID.     |
+| `{ status: "existing", outcome }`     | The fingerprint matches. Return a promise for the existing outcome. |
+| `{ status: "conflict", executionId }` | The fingerprint differs. Preserve the original execution.           |
 
-Your functions also have to keep these promises:
+Enforce uniqueness atomically. Separate reads and inserts allow competing claims. Wait across processes, resolve abandoned claims as `unknown` and make `record` idempotent. Never overwrite a stored outcome, including `unknown`.
 
-- **Only one caller gets `claimed`,** even if a hundred ask at the same moment. Use a unique key for this. If you look for a row first and insert it afterwards, two callers can both find nothing.
-- **`outcome` waits for other processes too.** The first request may be running on another server. If that one has died, end the wait with an `unknown`, or repeats wait forever.
-- **`record` never replaces a saved result,** not even an `unknown`.
-
-[Parade's Postgres store](https://github.com/mthdOS/parade/blob/main/packages/ts/src/store/postgres.ts) is an example. Run these tests against yours, with a real database:
+Compare your adapter with the [Postgres implementation](https://github.com/mthdOS/parade/blob/main/packages/ts/src/store/postgres.ts). Run these tests against an isolated database.
 
 ```ts
 import assert from "node:assert/strict";

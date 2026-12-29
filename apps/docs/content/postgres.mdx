@@ -1,12 +1,12 @@
 # Keep swarms in Postgres
 
-In production, a swarm keeps its state in Postgres or on an [Ursula server](/ursula).
+Use `postgresStreams()` to share runs, task claims and saved steps across workers.
 
-If your app already has a Postgres database, start with that, because there is nothing else to run. You can move to Ursula later, but not in the middle of a run.
+Reuse your existing Postgres pool. Each run stays on one backend. You can choose [Ursula](/ursula) for new runs.
 
 ## Create the tables
 
-Create these once, with your other migrations:
+Create both tables in one migration. Each append advances the stream position and inserts an event batch in one statement. Writers serialize on the stream row. `length` stores the latest position, not the event count.
 
 ```sql
 create table parade_streams (
@@ -24,7 +24,7 @@ create table parade_events (
 
 ## Connect your swarm
 
-Pass a connection pool, such as the one from [`pg`](https://node-postgres.com):
+Install [`pg`](https://node-postgres.com), set `DATABASE_URL` and pass a pool connected to the primary.
 
 ```ts
 import { createSwarm, postgresStreams } from "@mthd/parade";
@@ -39,31 +39,31 @@ const swarm = createSwarm({
 });
 ```
 
-Parade doesn't install `pg`, so add it to your app. The same pool also works for [`postgresStore()`](/database).
+[Standalone actions](/database) can share the pool but require a separate table. `task.act()` uses only the stream tables.
 
-Connect the pool to your primary server, because a replica can be behind. Don't pass a client that is inside a transaction.
+Keep stream writes outside application transactions. Workers need to observe committed claims before they can act on them.
 
-The tables hold one swarm. For a second one, such as a test environment, use another database, or another schema that you choose with `search_path`.
+Each swarm needs its own two tables. Isolate environments by database or set `search_path` on every connection to select a separate schema.
 
 ## Restrict access
 
-Inputs, results and approvals are plain text in these tables. Whoever can write to them can start runs and approve actions, so give access only to your workers and your app.
+These tables expose inputs, results and approvals. Restrict access to trusted apps and workers. Writers can inject tasks or approve actions.
 
 ## How quickly workers see changes
 
-Each process asks the database what is new in all of its runs, with one query. It asks again within milliseconds while something happens, and once a second when all is quiet. So a worker can take up to a second to notice a new run, a free task or an answer to an approval.
+The adapter batches reads across streams. After receiving events, it waits 5 ms before polling again. When idle, the interval doubles from 50 ms up to one second. Detection latency includes both the polling delay and query time.
 
 ## Outages
 
-Parade repeats a failed query for up to a minute, so a quick restart goes unnoticed. After that, workers tell `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Postgres did not answer for a minute`, and you can call them again. They throw at once if trying again can't help, for example because a table is missing.
+Transient query errors trigger retries for up to a minute. Workers then report the failure through `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Postgres did not answer for a minute`. Retry with the original identifiers. Permanent errors such as a missing table fail immediately.
 
-An action that is running when the database goes away runs to its end. If its result can't be saved within a minute, [`recover`](/crashes) decides, as after a crash. A step whose result can't be saved is done again, and costs the same again.
+An action can finish during an outage. If its outcome remains unsaved after retries, [action recovery](/crashes) applies. Retries consume additional budget.
 
-If your database fails over to a replica, the replica can miss the last writes. Actions in those can then run again. To prevent this, use synchronous replication. `synchronous_commit = off` has the same risk when the database server crashes.
+Losing an acknowledged claim during failover can cause a second execution. Use synchronous replication to the failover target and keep synchronous commits enabled.
 
 ## Delete old runs
 
-Parade never deletes a row. This deletes one run that has ended, here `tickets-2027-01-04`:
+Parade retains events indefinitely. Wait at least one minute after the run ends so other processes can observe completion. This query removes the run and its task streams for `tickets-2027-01-04`. Substitute the ID in all three places.
 
 ```sql
 with lines as (
@@ -84,10 +84,10 @@ events as (
 delete from parade_streams where name in (select name from names);
 ```
 
-Do this a minute or more after the run has ended, so that every process has seen the end. After that, you can use its `runId` again. The actions of the new run have the same keys as before, so a provider that still remembers a key won't do that action again.
+Reusing a deleted `runId` can regenerate old action keys and retrieve stale provider results. Use a fresh ID for each job.
 
-Keep the stream called `runs`, which lists all runs. The streams that start with `worker-` hold the signs that a worker is alive. You can delete them once that worker has stopped.
+Preserve `runs`, the shared run index. Remove a `worker-` stream only after that worker stops.
 
 ## Large runs
 
-Each worker reads every open run in full, so split a very large job into several runs.
+Each worker reads every open run’s full history. Split independent batches into separate runs to bound history per run. Each run has its own budget.

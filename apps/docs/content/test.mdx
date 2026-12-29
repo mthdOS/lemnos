@@ -1,10 +1,10 @@
 # Test your app
 
-You can test actions and swarms in one process, without a database.
+Test policy and replay in memory. Test crash recovery against the storage backend you deploy.
 
 ## Test an action
 
-Use `memoryStore()`, and test the decisions that are yours, such as who may act and when a person is asked:
+Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
 
 ```ts
 import assert from "node:assert/strict";
@@ -25,13 +25,13 @@ test("a large refund needs approval", async () => {
 });
 ```
 
-Create a new store in each test. With a shared one, the second test gets the saved result of the first.
+Use a fresh `memoryStore()` per test to avoid reusing previous outcomes.
 
-Test what you do with `unknown` too. An `execute` that throws is enough to get one.
+Make `execute` throw a plain error. Assert `unknown` and verify that your app requests reconciliation.
 
 ## Test an agent
 
-A test shouldn't call a model or move money, so build your agents and actions in a function that takes the model and the payment provider as arguments, like `createClerk` here. Start a worker in the test, and stop it even if the test fails, because a running worker keeps the process alive:
+Pass a model stub and test payment client to `createClerk`. Stop the worker in `finally` so failed assertions cannot keep the process alive.
 
 ```ts
 import assert from "node:assert/strict";
@@ -61,11 +61,11 @@ test("a broken product gets a refund", async () => {
 });
 ```
 
-The signal ends the wait if the run hangs. Give it 30 seconds, because a step that keeps failing can take up to 16 seconds to run out of tries, plus the time that the step itself needs.
+`AbortSignal.timeout` bounds the wait without cancelling the run. Allow for execution time plus roughly 16 seconds for retries.
 
 ## Test a restart
 
-Let a late step fail once. The task then starts again from the top, and the steps before it must not run twice:
+Fail the second step once. Count callback invocations to distinguish replay from execution.
 
 ```ts
 let reads = 0;
@@ -85,16 +85,16 @@ const flaky = agent({
 });
 ```
 
-After a run, `reads` is 1 and `writes` is 2. To test an agent of your own, make its model client fail once in the same way.
+Give `flaky` at least three budget units. Expect `reads === 1`, `writes === 2` and `"done"`. The second attempt reuses the recorded read.
 
 ## Test a crash
 
-Before you go live, break a swarm on purpose. Use a real database or Ursula server, and your providers in test mode:
+Use isolated storage, two eligible workers and a test provider that records keys. Verify provider records independently of the run outcome.
 
-| Do this                                                                        | You should see                                                                                  |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Kill a worker with `kill -9` during a step                                     | After 10 to 15 seconds, another worker does that step again.                                    |
-| Kill a worker during an action                                                 | One refund at the provider, or an `unknown`. If you see two, the key didn't reach the provider. |
-| Kill every worker, and start one an hour later                                 | The runs continue.                                                                              |
-| Restart Postgres or Ursula                                                     | The runs continue. If they're gone from Ursula, [`path` isn't set](/ursula#start-a-server).     |
-| Freeze a worker for a minute with `kill -STOP`, then wake it with `kill -CONT` | Others have taken its tasks, and it doesn't finish them a second time.                          |
+| Fault to inject                                               | What to verify                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Kill one worker during an ordinary step                       | A replacement retries the unfinished step after detecting silence. The worker reuses recorded results.        |
+| Kill one worker during an action                              | Check provider records for duplicate effects. An `unknown` result is possible even if the provider committed. |
+| Stop all workers, then restart one                            | Durable runs resume without resubmission.                                                                     |
+| Restart Postgres or Ursula                                    | Run history survives. For Ursula, check the [log path and volume](/ursula#start-a-server).                    |
+| Suspend a worker beyond the silence threshold, then resume it | The original worker yields its lost tasks. Check for late provider responses.                                 |

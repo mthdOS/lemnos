@@ -1,8 +1,8 @@
 # Cancel an action
 
-You can stop an action until its `execute` function starts. After that, you can only ask it to stop.
+Abort a standalone request before `execute` starts. After that, cancellation is cooperative.
 
-Pass an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) with the request, or set a time limit for all of them:
+Pass an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) per request, set `timeoutMs` on `createParade()`, or use both.
 
 ```ts
 const parade = createParade({ store, timeoutMs: 30_000 });
@@ -16,25 +16,25 @@ const outcome = parade.execute(refundPayment, {
 controller.abort();
 ```
 
-There is no time limit unless you set one. It starts with the request, and it doesn't interrupt `authorize` or `approve`. If the time runs out while a person decides, the request still waits for the answer, and a yes becomes `cancelled`.
+The optional timeout starts with the request. Cancellation does not interrupt `authorize` or `approve`.
 
 ## Results
 
-The result depends on what the request was doing when you cancelled it:
+The status depends on which operation observes the abort.
 
-| When you cancel                                        | Result                                                                                     |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| Before `execute` starts                                | `cancelled`. This request ran nothing.                                                     |
-| While `authorize` or `approve` is deciding             | Parade waits for the answer. A yes becomes `cancelled`. A no stays `denied` or `rejected`. |
-| While `execute` runs, and it throws                    | `unknown`, because the work may be done. With `knownFailure()`, it's `failed`.             |
-| While `execute` runs, and it returns                   | `succeeded`. It was too late to stop.                                                      |
-| While waiting for the same request to finish elsewhere | `unknown`. The other one goes on. If that one is cancelled, this one is `cancelled` too.   |
+| Operation                                  | Outcome                                                                                                           |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Before execution, with no decision pending | `cancelled`                                                                                                       |
+| Authorization or approval in progress      | Wait for the decision. Permission to proceed becomes `cancelled`. Refusal remains `denied` or `rejected`.         |
+| `execute` returns a result                 | `succeeded`                                                                                                       |
+| `execute` throws                           | `unknown` unless `knownFailure()` establishes `failed`                                                            |
+| Waiting for another caller                 | `unknown` if the wait ends first. The other execution continues. If its result arrives first, return that result. |
 
-To try again after `cancelled`, send the request with the same key first. An earlier request with that key may have run, and then you get its result. If you get `cancelled` again, that result is saved under the key, and you need a new key.
+After `cancelled`, retry with the same key and a fresh signal to check for an earlier execution. A stored cancellation requires a new key.
 
 ## Pass the signal
 
-Parade can't interrupt your function. It aborts the signal, and waits until `execute` returns or throws. Give the signal to whatever you call:
+Forward `context.signal` to the provider client. Parade waits for `execute` to settle.
 
 ```ts
 const readInvoice = capability({
@@ -51,12 +51,10 @@ const readInvoice = capability({
 });
 ```
 
-If you don't pass the signal on, a call can take much longer than `timeoutMs`.
+A client that ignores the signal can keep the request open past `timeoutMs`.
 
 ## In a swarm
 
-`timeoutMs` belongs to `createParade()`. In a swarm, the worker's [`stepTimeoutMs`](/run-workers#set-a-time-limit) limits every step and action. An agent never gets `cancelled`. If an action runs out of time, even in `authorize`, [`recover`](/crashes) decides what happens. Without `recover`, the result is `unknown`.
+Workers apply [`stepTimeoutMs`](/run-workers#set-a-time-limit) to steps and actions. Action timeouts trigger [recovery](/crashes) even during authorization. The default outcome is `unknown`. Agents never receive `cancelled`.
 
-You can't cancel a single run. It ends when its first task ends, and its [budget](/run-workers#set-a-budget) limits how much it can do until then. The signal that you pass to `run.outcome()` only stops the waiting.
-
-You can end every open run of an agent at once. Replace all workers with ones whose agent has the same name and a `run` that throws. Each task then fails after three tries. A task that waits for a person or for other tasks fails when that wait is over.
+Aborting `run.outcome()` cancels only the wait. [Stopping a worker](/run-workers#stop-a-worker) releases its tasks. Runs end with the root task and cannot be cancelled individually.

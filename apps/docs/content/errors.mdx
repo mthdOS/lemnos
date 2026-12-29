@@ -1,8 +1,8 @@
 # Errors
 
-What the most common errors mean, and how to fix them.
+Identify the failed operation before retrying.
 
-If your error isn't here, `outcome.status` tells you [whether the action ran](/results). A `…` stands for a value from your program.
+`…` marks a runtime value. Check [`outcome.status`](/results) to distinguish refusal from uncertain execution.
 
 ## Actions
 
@@ -10,35 +10,35 @@ If your error isn't here, `outcome.status` tells you [whether the action ran](/r
 
 `Invalid capability input.`
 
-The input doesn't fit the action's schema. `parade.execute()` throws, and `error.issues` lists what to correct. Nothing ran, and you can use the same key again.
+Correct the fields in `error.issues`. Standalone validation precedes the claim, so reuse the key.
 
 ### Missing approve function
 
 `Approval is required but no approve handler was configured.`
 
-The action needs approval, but Parade has no function that asks for it. Pass [`approve`](/ask-a-person) to `createParade()`, or to `createSwarm()` if an agent runs the action.
+Configure [`approve`](/ask-a-person) on the executing instance. Swarms and standalone clients use separate handlers.
 
-`parade.execute()` has saved the `rejected` result under the key, so try again with a new one.
+The standalone store retains the rejection. Submit a new key to request approval again.
 
 ### Reused key
 
 `Idempotency key "…" was already used for a different request.`
 
-An earlier request had the same action, user and key, but different input. This one did nothing. Find out [what the earlier one did](/results#reused-keys) before you choose a new key.
+The same action, principal and key have different validated input. [Check the original outcome](/results#reused-keys) before issuing a new key.
 
-If you sent the same input twice, your schema may fill in the current time or a random ID. [Every repeat then looks different](/keys#matching-requests).
+If the raw requests match, check for [variable defaults](/keys#matching-requests) such as generated IDs or timestamps.
 
 ### Unsupported input
 
 `Cannot fingerprint input: …`
 
-Parade compares the input of each request, and can't compare a value such as a `Map`, a `URL` or `NaN`. [Convert it in your schema](/keys#supported-input). Nothing ran, and you can use the same key again.
+[Convert unsupported values](/keys#supported-input) such as `Map`, `URL` or `NaN` in the schema. Reuse the unclaimed key.
 
 ### Database error
 
 `Execution store failed to claim the operation.`
 
-Your database refused the request, or didn't answer for about 15 seconds. `error.cause` has its error. If the table `parade_executions` doesn't exist, [create it](/database#use-postgres). Nothing ran, so send the request again with the same key.
+Inspect `error.cause`. Create [`parade_executions`](/database#use-postgres) if missing. After a transient failure the client can give up after about 15 seconds even if the claim committed. Retry the same key.
 
 ## Swarms
 
@@ -48,30 +48,30 @@ Your database refused the request, or didn't answer for about 15 seconds. `error
 
 `Ursula did not answer for a minute: …`
 
-The message ends with the last problem. Check that the server is running, and that its address is right. If both are fine, Postgres may be overloaded, or all connections in your pool may be in use. With Ursula, the storage [may be full](/ursula#storage-limits).
+Read the final cause. Check the endpoint, available pool connections and database load. For Ursula, check [group capacity](/ursula#storage-limits) as well as connectivity.
 
-Workers keep trying. If `swarm.start()`, `swarm.decide()` or `run.outcome()` threw the error, call it again.
+Workers retry automatically. Retry failed `swarm.start()`, `swarm.decide()` or `run.outcome()` calls with the original identifiers.
 
 ### Parallel steps
 
 `Step "…" began before the one before it finished. Await each step.`
 
-The agent started a step without waiting for the one before it, for example in `Promise.all`, and the task failed. Put `await` before each step. To work in parallel, use [`task.delegate()`](/write-an-agent#delegate-tasks).
+Await each step. Concurrent steps in `Promise.all` fail the task. Use [`task.delegate()`](/write-an-agent#delegate-tasks) for parallel work.
 
 ### Changed steps
 
 `Step … was saved as "…", but the agent now calls "…".`
 
-The task started again, took other steps than the saved ones, and failed. Put whatever can change, such as a call to the model or the current time, [inside a step](/write-an-agent#repeatable-steps). If you deployed other steps, [give the new version a new name](/deploy#change-an-agents-steps).
+Compare the two names at the reported position. [Record variable inputs](/write-an-agent#repeatable-steps) before branching. If a deployment changed the sequence, [version the agent](/deploy#change-an-agents-steps).
 
 ### Spent budget
 
 `The run's budget is spent: … of … used, and this step needs ….`
 
-Look for a loop, or for steps that failed, because each new try costs the same again. If the run needed more, start a new one with a [larger budget](/run-workers#set-a-budget). Leave out what is already done, because a new run has new keys and runs its actions again.
+Compare remaining units with the next step’s cost. Check loops and repeated failures. If a [larger budget](/run-workers#set-a-budget) requires a new run, submit only unfinished work. A new run generates new action keys.
 
 ### Interrupted action
 
 `An earlier attempt started this action and its outcome was lost. Check whether it happened.`
 
-A worker died during the action, the action ran out of time, or its result couldn't be saved. It may have happened, so look it up at the provider before anyone repeats it. [Set `recover`](/crashes#set-recover), so that Parade can look it up or repeat it after the next crash.
+A crash, timeout or storage failure obscured the outcome. Check the provider by key before retrying. Set [`recover`](/crashes#set-recover) for future interruptions.

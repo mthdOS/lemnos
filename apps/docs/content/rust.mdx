@@ -1,15 +1,19 @@
 # Rust
 
-There is a Rust version of Parade that follows the same rules. It can share a swarm, and a database of saved requests, with TypeScript.
+Rust and TypeScript share a WebAssembly core and can use the same swarm streams and execution store.
 
-The crate isn't on crates.io yet. Clone [Parade's repository](https://github.com/mthdOS/parade/tree/main/packages/rs), [compile the rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md) that it shares with TypeScript, and add the crate by its path. It needs Rust 1.94 or newer and Tokio:
+With Rust 1.94+, clone [Parade](https://github.com/mthdOS/parade), [compile the rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md) and add the local crate, Tokio and Serde to `Cargo.toml`.
 
 ```toml
 [dependencies]
 parade = { path = "../parade/packages/rs" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
 ```
 
 ## Run a swarm
+
+Start [Ursula](/ursula) on port 4437. The lead delegates one review per file and counts successful reviews.
 
 ```rust no_run
 use parade::{Agent, RunRequest, Swarm, Task, Ursula, WorkerOptions};
@@ -48,20 +52,23 @@ async fn main() -> Result<(), parade::Error> {
     let outcome = swarm.start(&lead, request).await?.outcome().await?;
     worker.stop().await;
 
-    println!("{} files are fine", outcome.result?);
+    println!("{} reviews completed", outcome.result?);
     Ok(())
 }
 ```
 
-While you develop, use `Streams::memory()` in place of `Ursula::new()`. To keep the swarm [in Postgres](/postgres), use `Streams::postgres(pool)`, which needs the feature `postgres` and [a pool from `sqlx`](#run-an-action-without-a-swarm). An agent has to [take the same steps every time](/write-an-agent#repeatable-steps), as in TypeScript.
+For a local test, import `parade::Streams` and replace `Ursula::new(…)?` with `Streams::memory()`. For [Postgres](/postgres), enable the `postgres` feature and pass [a SQLx pool](#run-an-action-without-a-swarm) to `Streams::postgres(pool)`. All backends require a [repeatable sequence of calls](/write-an-agent#repeatable-steps).
 
 ## Write an action
+
+Define the input type and authorization check alongside the function that performs the action.
 
 ```rust no_run
 use parade::{ActionError, Capability, ConfigurationError, Context, Request};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Refund {
     payment_id: String,
     amount: u32,
@@ -100,11 +107,11 @@ fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
 }
 ```
 
-Agents run it with `task.act()`. `.recover_by_repeating()` is `recover: "repeat"` in TypeScript, and `.recover(…)` takes a function that looks the action up. [Recover from crashes](/crashes) says which one to use.
+Call `task.act()` to execute the action. For [recovery](/crashes), use `.recover(…)` to look up the result or `.recover_by_repeating()` if the provider deduplicates by key.
 
 ## Run an action without a swarm
 
-`Parade` runs single actions, as `createParade()` does in TypeScript. To save the requests in Postgres, turn on the feature `postgres` and add `sqlx` with a [TLS feature](https://docs.rs/sqlx) that fits your database:
+For standalone calls, construct a `Parade` client. To persist claims, replace the `parade` dependency above with the version below and add `sqlx`. Choose a [TLS feature](https://docs.rs/sqlx) appropriate to your database.
 
 ```toml
 [dependencies]
@@ -112,7 +119,7 @@ parade = { path = "../parade/packages/rs", features = ["postgres"] }
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio", "tls-rustls"] }
 ```
 
-Create [the table](/database#use-postgres) once, and pass a pool:
+Create [`parade_executions`](/database#use-postgres) once. Pass the connection pool to `Store::postgres`.
 
 ```rust no_run
 use parade::{Capability, Parade, Request, Store};
@@ -132,15 +139,15 @@ async fn refund(action: &Capability<u32, String>) -> Result<String, parade::Erro
 }
 ```
 
-If the pool connects through PgBouncer in transaction mode, set `max_prepared_statements` there to more than 0. Without it, requests fail, because `sqlx` prepares its queries.
+Set PgBouncer’s `max_prepared_statements` above zero for SQLx prepared statements in transaction pooling mode.
 
-Build one `Parade` when your service starts, and use it for every request. TypeScript services can use the same table. If one of them has already run a request, the other gets its result, as long as the action's name, the principal, the key and the JSON of the input are the same.
+Reuse the client. TypeScript can retrieve a Rust outcome from the same table when action name, principal, key and validated JSON input match.
 
-Without `.store(…)`, requests are kept in memory and forgotten when the process ends.
+The default in-memory store loses claims on process exit.
 
 ## Ask for approval
 
-Return `Decision::PendingFor` from `approve`, and call `swarm.decide()` when the person has answered. [Ask for approval](/ask-a-person#ask-from-a-swarm) has the rules.
+Return `Decision::PendingFor` to release the worker during review. Authenticate the reviewer before calling `swarm.decide()` with the [approval decision](/ask-a-person#ask-from-a-swarm).
 
 ```rust no_run
 use std::time::Duration;
@@ -165,20 +172,20 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 ## Differences from TypeScript
 
-| TypeScript                        | Rust                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `input` is a schema               | The type of the input is the schema.                                                                                     |
-| `knownFailure(error)`             | `ActionError::known(error)`. A panic gives `Status::Unknown`.                                                            |
-| `context.signal`                  | There is none. An action that has started runs to its end.                                                               |
-| `task.signal`                     | There is none. The agent stops at its next `await`.                                                                      |
-| `createParade({ store })`         | `.store(…)` takes `Store::memory()` or `Store::postgres(pool)`. It can't take your own.                                  |
-| `createParade({ timeoutMs })`     | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
-| `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                  |
-| `Streams` can be your own         | Only `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` work.                                                   |
-| `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                |
+| TypeScript                        | Rust                                                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Input schema                      | Deserialize into a typed input.                                                                                                       |
+| `knownFailure(error)`             | `ActionError::known(error)`. A panic yields `Status::Unknown`.                                                                        |
+| `context.signal`                  | No signal. An action that has started runs to completion.                                                                             |
+| `task.signal`                     | No signal. Agent cancellation takes effect at an await point.                                                                         |
+| `createParade({ store })`         | Choose `Store::memory()` or `Store::postgres(pool)`. Custom stores are unsupported.                                                   |
+| `createParade({ timeoutMs })`     | Wrap `parade.execute()` in `tokio::time::timeout`. An action already running can finish and record its result after the wait expires. |
+| `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                               |
+| Custom `Streams`                  | Choose memory, Postgres or Ursula.                                                                                                    |
+| `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                             |
 
 ## Mixed swarms
 
-Rust and TypeScript workers can share a swarm, on Ursula or in Postgres. The names of agents and actions have to match, and so does the JSON. A field called `payment_id` in Rust is only `paymentId` in TypeScript if you add `#[serde(rename_all = "camelCase")]`.
+Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `payment_id` to `paymentId`.
 
-If both have the same agent, either one can continue a task that the other began. Both then have to take the same steps, with the same names, in the same order. If you can't promise that, give the two agents different names.
+Either language can replay a task under the same agent name. Match step names and order across implementations or register distinct agents.
