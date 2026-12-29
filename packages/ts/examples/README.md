@@ -189,7 +189,7 @@ model calls: 3, budget used: 17
 
 **The failure:** the tracing service never answers. After three tries with a time limit, that investigator fails, and the lead reports the gap instead of hiding it. The first server also stops after one answer, when nobody knows yet what else will be asked.
 
-**The recovery:** the second server carries on. Three questions had an answer, and the model was called three times. Compare the evidence with `investigate/telemetry`. To follow another cause, change `release 812` to `release 811` in `database.log` there, and run it again.
+**The recovery:** the second server carries on. Three questions had an answer, and the model was called three times. Compare the evidence with `investigate/telemetry`. To follow another cause, change `release 812` to `release 811` in `database.txt` there, and run it again.
 
 - **Without Parade:** a loop asks questions with `Promise.allSettled` and a timeout until none are left. For a short investigation, that is enough.
 - **Where that gets difficult:** a long one that dies has to start over. Saving it is harder than for a backfill, because there is no list of the work: it is a growing tree, and what comes next depends on what the model said before.

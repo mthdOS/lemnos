@@ -1,0 +1,3 @@
+13:58:00 orders-db connections 31 of 50
+14:02:12 orders-db connections 5 of 5, limit changed by release 812
+14:02:30 orders-db connections 5 of 5, 48 waiting

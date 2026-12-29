@@ -59,7 +59,7 @@ const investigator = agent({
       lines = parts.flatMap((part) => (part.status === "succeeded" ? part.result : []));
     } else {
       lines = await task.step(`query ${source}`, () =>
-        source === "traces" ? queryTraces(task.signal) : readLines(`${source}.log`),
+        source === "traces" ? queryTraces(task.signal) : readLines(`${source}.txt`),
       );
     }
     return task.step("interpret", () => interpret(question, lines));
