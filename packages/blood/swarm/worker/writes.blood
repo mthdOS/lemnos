@@ -1,0 +1,38 @@
+/// The lines a worker writes to a run, and which of them go together.
+namespace parade.worker
+
+/// Keeps one request far below the server's limit when results are large.
+const MAX_BATCH_BYTES: u64 = 4_000_000
+
+/// Lines that come while a write to the same stream is on its way go together in the next one,
+/// so many tasks cost the server about as much as one.
+fn Worker.write(mut worker: Worker, run: str, line: parade.run.Line) {
+    let stream = "run-$run"
+    let lines = worker.waiting.remove(stream) ?? []
+    lines.push(line.clone())
+    if worker.sending.contains(stream) { worker.waiting.insert(stream, move lines) } else { worker.send(stream, lines) }
+}
+
+priv fn Worker.send(mut worker: Worker, stream: str, lines: Vec<parade.run.Line>) {
+    let end: u64 = 0
+    let size: u64 = 0
+    while end < lines.len() {
+        size += std.json.encode(lines[end]).len()
+        // The first one always goes, even when it is too large on its own.
+        if end > 0 && size > MAX_BATCH_BYTES { break }
+        end += 1
+    }
+    let batch = lines.slice(0, end)
+    let ops: Vec<str> = []
+    for line in batch { ops.push(parade.run.op_of(line)) }
+    worker.sending.insert(stream.clone(), move ops)
+    if end < lines.len() { worker.waiting.insert(stream.clone(), lines.slice(end, lines.len())) }
+    worker.asks.push(.Write { stream: stream.clone(), lines: move batch })
+}
+
+fn Worker.wrote(mut worker: Worker, stream: str, error: Option<parade.run.Failure>) {
+    let ops = worker.sending.remove(stream) ?? []
+    if worker.waiting.remove(stream) is .Some(lines) { worker.send(stream, lines) }
+    let .Some(why) = error else { return }
+    for op in ops { if worker.writing.remove(op) is .Some(claim) { worker.tell(claim, .NotWritten(why.clone())) } }
+}

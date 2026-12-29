@@ -53,4 +53,6 @@ Two checks need a running Ursula server that keeps its data on disk (`[raft.wal]
 
 `packages/ts/README.md` must match the root `README.md`. Run `bun run readme:check` after editing either one.
 
+A source file may have at most 400 lines. Run `bun run length:check` after adding code. CI does not run it yet.
+
 Read `AGENTS.md` before making repository changes. Releases follow `docs/playbooks/release.md`.

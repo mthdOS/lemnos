@@ -127,14 +127,19 @@ The rules, in `packages/blood/`:
 | `claims.blood` | What `memoryStore()` remembers |
 | `input.blood` | How an input is spelled, so that equal inputs compare as equal |
 | `ursula.blood` | Requests to Ursula, and what to do when one fails |
-| `postgres.blood` | The Postgres store's queries, and what to do when one fails |
+| `postgres/store.blood` | The Postgres store's queries, and what to do when one fails |
+| `postgres/streams.blood` | The same for streams in Postgres, and who gets told about new lines |
 | `swarm/run.blood` | The state of a run: tasks, claims, budget, approvals |
-| `swarm/history.blood` | A task's saved steps and actions |
-| `swarm/attempt.blood` | One attempt at one task |
-| `swarm/steps.blood` | The attempt's agent and its steps |
-| `swarm/actions.blood` | The attempt's actions: at most once, approved, and recovered |
-| `swarm/worker.blood` | Which tasks a worker claims, when it takes over from others, and which lines it writes together |
 | `swarm/lines.blood` | Lines as a host passes them on, which a later version may have written |
+| `swarm/task/protocol.blood` | What an attempt is told, and what it asks for |
+| `swarm/task/attempt.blood` | One attempt at one task |
+| `swarm/task/steps.blood` | The attempt's agent and its steps |
+| `swarm/task/actions.blood` | The attempt's actions: at most once, approved, and recovered |
+| `swarm/task/history.blood` | A task's saved steps and actions |
+| `swarm/worker/worker.blood` | What a worker is told and asks for, and the runs it follows |
+| `swarm/worker/tasks.blood` | Which tasks a worker claims |
+| `swarm/worker/writes.blood` | Which lines a worker writes together |
+| `swarm/worker/watch.blood` | A worker's signs of life, and when it takes over from others |
 | `exports.blood` | The functions that hosts call |
 
 The hosts, in `packages/ts/src/` and `packages/rs/src/`:

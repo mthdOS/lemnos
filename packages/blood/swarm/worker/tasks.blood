@@ -1,0 +1,45 @@
+/// Which tasks a worker takes.
+namespace parade.worker
+
+fn Worker.claim_ready_tasks(mut worker: Worker) {
+    if worker.is_stopping { return }
+    // Taking turns between runs keeps a large one from starving a small one.
+    let open = worker.runs.keys()
+    worker.random.shuffle(mut open)
+    let found = true
+    while found {
+        found = false
+        for name in open {
+            if worker.busy.len() >= worker.setup.concurrency { return }
+            let .Some(task) = worker.pick(name) else { continue }
+            found = true
+            worker.claim(name, task, .None)
+        }
+    }
+}
+
+/// Finds a ready task, starting at a random one. Workers that all started at the first task
+/// would keep claiming the same one.
+priv fn Worker.pick(mut worker: Worker, name: str) -> Option<str> {
+    let .Some(run) = worker.runs.get_view(name) else { return .None }
+    let count = run.ready.len()
+    if count == 0 { return .None }
+    let start = worker.random.below(count)
+    for i in 0..count {
+        let task = run.tasks[run.ready[(start + i) % count]]
+        if worker.can_take(name, task) { return .Some(task.id.clone()) }
+    }
+    .None
+}
+
+fn Worker.can_take(worker: Worker, run: str, task: parade.run.Task) -> bool {
+    worker.setup.agents.contains(task.agent) && !worker.busy.contains(name_of(run, task.id))
+}
+
+fn Worker.claim(mut worker: Worker, run: str, task: str, replaces: Option<str>) {
+    let claim = worker.new_id()
+    let _ = worker.busy.insert(name_of(run, task))
+    worker.attempts.insert(claim.clone(), parade.attempt.Attempt.new(run, task, claim))
+    worker.writing.insert(claim.clone(), claim.clone())
+    worker.write(run, .Claim { op: claim, task: task.clone(), worker: worker.setup.worker.clone(), replaces: replaces.clone() })
+}

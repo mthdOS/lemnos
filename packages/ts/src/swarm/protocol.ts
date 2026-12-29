@@ -24,7 +24,7 @@ export type Call =
       readonly problem?: string;
     };
 
-/** The events of packages/blood/swarm/attempt.blood. */
+/** The events of packages/blood/swarm/task/protocol.blood. */
 export type AttemptEvent =
   | { readonly type: "logged"; reason: string; lines: readonly unknown[]; offset: string }
   | { readonly type: "notLogged"; reason: string; error: SavedError }
@@ -40,7 +40,7 @@ export type AttemptEvent =
   | { readonly type: "recording"; outcome: StoredExecution; problem?: string }
   | ({ readonly type: "found"; inputFingerprint: string } & Json);
 
-/** What packages/blood/swarm/attempt.blood asks for. */
+/** What packages/blood/swarm/task/protocol.blood asks for. */
 export type AttemptAsk =
   | { readonly do: "log"; reason: string; stream: string; offset?: string; line: unknown }
   | { readonly do: "sleep"; wake: string; ms: number }
@@ -61,7 +61,7 @@ export type AttemptAsk =
   | { readonly do: "recorded" }
   | { readonly do: "work" | "rethrow" | "forget" };
 
-/** The events of packages/blood/swarm/worker.blood. */
+/** The events of packages/blood/swarm/worker/worker.blood. */
 export type WorkerEvent =
   | { readonly type: "begin"; setup: object }
   | { readonly type: "listed"; lines: readonly unknown[] }
@@ -72,7 +72,7 @@ export type WorkerEvent =
   | { readonly type: "seen"; worker: string; offset?: string; now: number }
   | { readonly type: "attempt"; claim: string; event: AttemptEvent };
 
-/** What packages/blood/swarm/worker.blood asks for. */
+/** What packages/blood/swarm/worker/worker.blood asks for. */
 export type WorkerAsk =
   | { readonly do: "append"; stream: string; line: unknown }
   | { readonly do: "write"; stream: string; lines: readonly unknown[] }

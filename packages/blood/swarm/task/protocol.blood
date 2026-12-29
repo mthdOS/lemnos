@@ -1,0 +1,95 @@
+/// What an attempt is told, and what it asks for.
+namespace parade.attempt
+
+/// What a capability allows when nobody knows whether its action happened.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum Recovery { None, Repeat, Ask }
+
+/// What the agent asks for. `problem` says why a value is not JSON.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase")
+pub enum Call {
+    Step { name: str, cost: f64 }
+    Act { name: str, recovery: Recovery, @std.Json(raw: true, omit_empty: true) input: str = "", problem: Option<str> }
+    Delegate { agent: str, children: Vec<parade.run.Child>, problem: Option<str> }
+}
+
+/// Why a line went to the task's stream. It comes back with the answer.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Reason { Begin, CaughtError, Result, ActionStart, ActionWait, ActionOutcome, LostOutcome, FoundOutcome }
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Wake { Release, ReportFailure, RecoverAction }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "camelCase")
+pub enum Event {
+    /// The run's stream has shown whether the last line counted.
+    Written { counted: bool }
+    NotWritten { error: parade.run.Failure }
+    /// Everything in the task's stream after the last offset, up to and including the line.
+    Logged { reason: Reason, lines: parade.lines.Lines<parade.history.Line>, offset: str }
+    NotLogged { reason: Reason, error: parade.run.Failure }
+    Woke { wake: Wake }
+
+    Called { call: Call }
+    Returned { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str> }
+    /// The agent threw, or cannot run at all, in which case `isFinal`.
+    Crashed { error: parade.run.Failure, @std.Json(rename: "isFinal") is_final: bool }
+    TimedOut { ms: f64 }
+
+    Worked { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str> }
+    Threw { error: parade.run.Failure }
+
+    /// The execution wants to claim its key, or to record its outcome.
+    Claiming { @std.Json(rename: "inputFingerprint") input_fingerprint: str }
+    /// The execution needs a person's approval.
+    Approving
+    /// The answer was yes, at once. The execution is about to run, and waits for `Claimed`.
+    Approved
+    /// The person will answer later, but not after `expiresAt`.
+    Pending { @std.Json(rename: "expiresAt") expires_at: f64 }
+    Recording { outcome: parade.history.Outcome, problem: Option<str> }
+    Executed
+    /// The input can never be accepted.
+    Refused { error: parade.run.Failure }
+    Found { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str>, @std.Json(rename: "inputFingerprint") input_fingerprint: str }
+    NotFound
+
+    /// Another worker has the task, or the run has ended.
+    Lost
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Ask {
+    Write { line: parade.run.Line }
+    Log { reason: Reason, stream: str, @std.Json(omit_empty: true) offset: Option<str>, line: parade.history.Line }
+    Sleep { wake: Wake, ms: f64 }
+    /// Validates the input and calls the agent.
+    Run { run: str, task: str, principal_id: str, agent: str, @std.Json(raw: true, omit_empty: true) input: str = "" }
+    /// Does the work of the current step.
+    Work
+    /// Runs the capability, with its claim and outcome kept here.
+    Execute { @std.Json(raw: true, omit_empty: true) input: str = "", idempotency_key: str }
+    /// Asks the capability whether the action happened.
+    Recover { @std.Json(raw: true, omit_empty: true) input: str = "", idempotency_key: str }
+    Claimed { execution_id: str }
+    Recorded
+    /// Asks the application for a decision, which it may give later by this id.
+    AskPerson { approval_id: str }
+    Decided { approved: bool }
+    StoreFailed { error: parade.run.Failure }
+    Answer { @std.Json(raw: true, omit_empty: true) result: str = "", @std.Json(omit_empty: true) error: Option<parade.run.Failure> }
+    /// The agent's call throws what its work threw.
+    Rethrow
+    Abort { error: parade.run.Failure }
+    Report { error: parade.run.Failure }
+    /// The worker has room for another task.
+    Release
+    /// Nothing more can happen here.
+    Forget
+}
