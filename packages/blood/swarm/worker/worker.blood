@@ -21,6 +21,8 @@ pub struct Setup {
     pub worker: str
     /// The agents that it can run.
     pub agents: Vec<str>
+    /// The shared limits that its agents use.
+    pub limits: Vec<parade.limits.Limit> = []
     pub concurrency: u64
     /// How long a worker may be silent before others take its tasks.
     pub silent_after_ms: f64
@@ -34,7 +36,9 @@ pub enum Event {
     Listed { lines: parade.lines.Lines<Listed> }
     /// The next lines of a run's stream.
     Followed { run: str, lines: parade.lines.Lines<parade.run.Line> }
-    /// The last `Write` to this stream has ended.
+    /// The next lines of the stream of limits.
+    Limited { lines: parade.lines.Lines<parade.limits.Line> }
+    /// The last `Write` or `WriteLimits` to this stream has ended.
     Wrote { stream: str, @std.Json(omit_empty: true) error: Option<parade.run.Failure> }
     /// Comes at least three times in the time a worker may be silent. `now` is in milliseconds
     /// since 1970.
@@ -54,7 +58,9 @@ pub enum Ask {
     /// Writes lines whose place in the stream decides whether they count. There is one at a time
     /// per stream.
     Write { stream: str, lines: Vec<parade.run.Line> }
+    WriteLimits { stream: str, lines: Vec<parade.limits.Line> }
     Follow { run: str, stream: str }
+    FollowLimits { stream: str }
     Leave { run: str }
     /// Finds the end of another worker's stream.
     Look { worker: str, stream: str, @std.Json(omit_empty: true) offset: Option<str> }
@@ -84,13 +90,14 @@ pub struct Worker {
     sending: Map<str, Vec<str>>
     waiting: Map<str, Vec<parade.run.Line>>
     watched: Map<str, Watched>
+    places: Places
     asks: Vec<Ask>
 }
 
 pub fn Worker.new() -> Worker {
     Worker {
         setup: Setup { worker: "", agents: [], concurrency: 0, silent_after_ms: 0.0, seed: 0 }, random: std.rand.seeded(0), ops: 0, is_stopping: false, now: 0.0
-        runs: Map.new(), attempts: Map.new(), busy: Set.new(), writing: Map.new(), sending: Map.new(), waiting: Map.new(), watched: Map.new(), asks: []
+        runs: Map.new(), attempts: Map.new(), busy: Set.new(), writing: Map.new(), sending: Map.new(), waiting: Map.new(), watched: Map.new(), places: Places.new(), asks: []
     }
 }
 
@@ -99,19 +106,25 @@ pub fn Worker.step(mut worker: Worker, event: Event) -> Vec<Ask> {
         .Begin(setup) => {
             worker.setup = setup.clone()
             worker.random = std.rand.seeded(setup.seed)
+            if !setup.limits.is_empty() { worker.follow_limits() }
         }
         .Listed(.Read(lines)) => worker.listed(lines)
         .Listed(.Unreadable) => worker.asks.push(.Report(parade.lines.unreadable(RUNS)))
         .Followed { run, lines: .Read(lines) } => worker.followed(run, lines)
         .Followed { run, lines: .Unreadable } => worker.abandon(run)
-        .Wrote { stream, error } => worker.wrote(stream, error)
-        .Tick(now) => worker.tick(now)
+        .Limited(lines) => worker.limited(lines)
+        .Wrote { stream, error } => if stream == parade.limits.STREAM { worker.wrote_places(error) } else { worker.wrote(stream, error) }
+        .Tick(now) => {
+            worker.tick(now)
+            worker.repeat_missing()
+        }
         .Seen { worker: other, offset, now } => worker.seen(other, offset, now)
-        .Attempt { claim, event: inner } => worker.tell(claim, inner)
+        .Attempt { claim, event: inner } => if worker.refusal(claim, inner) is .Some(error) { worker.tell(claim, .Crashed { error, is_final: true }) } else { worker.tell(claim, inner) }
         .Stop => worker.is_stopping = true
     }
     worker.claim_ready_tasks()
-    if worker.is_stopping && worker.busy.is_empty() { worker.asks.push(.Stopped) }
+    worker.send_places()
+    if worker.is_stopping && worker.busy.is_empty() && worker.places.is_quiet() { worker.asks.push(.Stopped) }
     std.mem.take(mut worker.asks)
 }
 
@@ -135,8 +148,11 @@ priv fn Worker.followed(mut worker: Worker, name: str, lines: Vec<parade.run.Lin
         // pass through many hands before the first of them could show a sign of life, and would
         // count each of them as lost.
         if counted && line is .Claim { worker: other, .. } { worker.heard_from(other) }
-        if worker.writing.remove(parade.run.op_of(line)) is .Some(claim) { answers.push((claim, counted)) }
+        let writer = worker.writing.remove(parade.run.op_of(line))
+        if counted && run.uses_limits { worker.announce(name, run, line, writer.is_some()) }
+        if writer is .Some(claim) { answers.push((claim, counted)) }
     }
+    if run.uses_limits { worker.follow_limits() }
     let has_ended = run.outcome().is_some()
     let lost: Vec<str> = []
     for claim in worker.attempts.keys_view() {
@@ -147,10 +163,14 @@ priv fn Worker.followed(mut worker: Worker, name: str, lines: Vec<parade.run.Lin
     for answer in answers { worker.tell(answer.0, .Written(answer.1)) }
     for claim in lost { worker.tell(claim, .Lost) }
     if has_ended {
-        let _ = worker.runs.remove(name)
         worker.asks.push(.Leave(name.clone()))
-        worker.asks.push(.Append { stream: RUNS, line: std.json.encode(Listed { change: .Ended, run: name.clone() }) })
+        if worker.runs.remove(name) is .Some(ended) && ended.uses_limits { worker.close(name, ended.start) } else { worker.end(name) }
     }
+}
+
+/// Tells workers that start later not to follow the run.
+fn Worker.end(mut worker: Worker, run: str) {
+    worker.asks.push(.Append { stream: RUNS, line: std.json.encode(Listed { change: .Ended, run: run.clone() }) })
 }
 
 /// Leaves a run to workers that can read it. They only get its tasks if this one lets go of them.

@@ -4,6 +4,7 @@
 pub(crate) mod action;
 pub(crate) mod agent;
 pub(crate) mod attempt;
+pub(crate) mod limits;
 pub(crate) mod protocol;
 pub(crate) mod worker;
 
@@ -25,11 +26,14 @@ use crate::{
 };
 use agent::{Agent, Failure, Start, load};
 use attempt::Shared;
-use protocol::Settled;
+use limits::{Limits, checked, declare, places_for};
+use protocol::{Child, Limit, Settled};
 use worker::{Agents, Worker, WorkerOptions, start_worker};
 
 /// The list of runs, which tells workers what to follow.
 const RUNS_STREAM: &str = "runs";
+/// Who has which place of the shared limits, for all runs.
+const LIMITS_STREAM: &str = "limits";
 
 fn stream_of(run: &str) -> String {
     format!("run-{run}")
@@ -45,12 +49,14 @@ fn millis_since_1970() -> f64 {
 pub struct Swarm {
     streams: Streams,
     agents: Agents,
+    limits: Limits,
     approve: Option<Arc<Approve>>,
 }
 
 pub struct SwarmBuilder {
     streams: Streams,
     agents: Vec<(String, Arc<Start>)>,
+    limits: Vec<Limit>,
     approve: Option<Arc<Approve>>,
 }
 
@@ -58,6 +64,14 @@ impl SwarmBuilder {
     /// Adds an agent that this process knows. Its workers take only tasks of such agents.
     pub fn agent<Input, Output>(mut self, agent: &Agent<Input, Output>) -> Self {
         self.agents.push((agent.name.clone(), agent.start.clone()));
+        self
+    }
+
+    /// Lets at most this many tasks have a place of the limit at once, over all runs and workers.
+    /// [`Agent::needs`] says what a task takes. Tasks take the limits in the order in which they
+    /// are given here. The number that is used first counts for every worker.
+    pub fn limit(mut self, name: impl Into<String>, places: u64) -> Self {
+        self.limits.push(Limit { name: name.into(), places });
         self
     }
 
@@ -79,7 +93,8 @@ impl SwarmBuilder {
         if agents.len() != count || agents.keys().any(|name| name.trim().is_empty()) {
             return Err(refused("The agents of a swarm must have different, non-empty names."));
         }
-        Ok(Swarm { streams: self.streams, agents: Arc::new(agents), approve: self.approve })
+        let limits = checked(self.limits)?;
+        Ok(Swarm { streams: self.streams, agents: Arc::new(agents), limits, approve: self.approve })
     }
 }
 
@@ -123,7 +138,12 @@ pub enum Approved {
 
 impl Swarm {
     pub fn builder(streams: impl Into<Streams>) -> SwarmBuilder {
-        SwarmBuilder { streams: streams.into(), agents: Vec::new(), approve: None }
+        SwarmBuilder {
+            streams: streams.into(),
+            agents: Vec::new(),
+            limits: Vec::new(),
+            approve: None,
+        }
     }
 
     /// Records the run. Any worker on the same streams can then pick it up.
@@ -143,17 +163,31 @@ impl Swarm {
         if !(budget > 0.0 && budget.is_finite()) {
             return Err(refused("budget must be a number greater than 0.").into());
         }
+        let needs = places_for(agent, &input, &self.limits)?;
+        let mut lines = Vec::new();
+        if !needs.is_empty() {
+            // Workers wait for a limit that they do not know.
+            self.streams.append(LIMITS_STREAM, vec![declare(&self.limits)]).await?;
+        }
+        if !self.limits.is_empty() {
+            // Keeps workers away whose version would ignore what a task needs, or create tasks
+            // without.
+            lines.push(json!({ "type": "uses-limits", "op": uuid::Uuid::new_v4().to_string() }));
+        }
+        let input = serde_json::to_value(input)?;
         let start = json!({
             "type": "start",
             "op": uuid::Uuid::new_v4().to_string(),
             "principalId": principal_id,
             "budget": budget,
-            "task": { "agent": agent.name, "input": input },
+            "task": Child { agent: agent.name.clone(), input, needs },
         });
+        lines.push(start.clone());
         let stream = stream_of(&run_id);
         let writer = self.streams.writer(stream);
-        let lines = writer.write(vec![start.clone()], None).await?.events;
-        if described(lines.first().unwrap_or(&Value::Null))? != described(&start)? {
+        let lines = writer.write(lines, None).await?.events;
+        let first = lines.iter().find(|line| line["type"] == "start").unwrap_or(&Value::Null);
+        if described(first)? != described(&start)? {
             let message = format!("Run \"{run_id}\" was already started with a different request.");
             return Err(message.into());
         }
@@ -207,6 +241,7 @@ impl Swarm {
         let shared = Shared {
             streams: self.streams.clone(),
             agents: self.agents.clone(),
+            limits: self.limits.clone(),
             approve: self.approve.clone(),
             step_timeout,
             on_error,

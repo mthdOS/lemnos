@@ -357,6 +357,7 @@ export function agent<Schema extends StandardSchemaV1, Result>(definition: {
   readonly name: string;
   readonly input: Schema;
   readonly run: (input: SchemaOutput<Schema>, task: Task) => Result | Promise<Result>;
+  readonly needs?: (input: SchemaOutput<Schema>) => readonly string[];
 }): Agent<SchemaInput<Schema>, Result>;
 
 export type Task = {
@@ -444,6 +445,7 @@ export function createSwarm(options: {
   readonly streams: Streams;
   readonly agents: readonly Agent<unknown, unknown>[];
   readonly approve?: SwarmApproveHandler;
+  readonly limits?: Readonly<Record<string, number>>;
 }): Swarm;
 
 export type Swarm = {
@@ -489,6 +491,35 @@ export type RunOutcome<Result> = TaskOutcome<Result> & {
 `stop()` takes no new tasks, hands the current ones back at their next step, and then resolves. While the stream server is unreachable, it keeps trying for a few minutes and then resolves without handing the tasks back. Ending the process at any point is safe too, and others take over after `silentAfterMs`.
 
 `outcome()` rejects when `signal` aborts or the streams cannot be read for a minute. The run goes on either way.
+
+### Shared limits
+
+`limits` says how many tasks may do the same thing at once, over all runs and workers. An agent's `needs` says which places a task takes:
+
+```ts
+const coder = agent({
+  name: "coder",
+  input: z.object({ file: z.string(), change: z.string() }),
+  needs: ({ file }) => [`file:${file}`],
+  run: ({ file, change }, task) => editFile(file, change, task),
+});
+
+const swarm = createSwarm({ streams, agents: [coder], limits: { file: 1, checks: 5 } });
+```
+
+A place is the name of a limit, such as `checks`, or that name and a key, such as `file:src/a.ts`. Each key has places of its own, so `file: 1` lets one task at a time have each file. Keys must match exactly: `file:src` has nothing to do with `file:src/a.ts`.
+
+- A task starts once it has all of its places. First come, first served.
+- It keeps them until it settles, also while it waits for a person or for its helpers, and when its worker dies. A task that fails for good gives them back at once.
+- Tasks take the limits in the order in which `limits` lists them. A helper may only need limits that come after those of every task that waits for it. Otherwise the delegating task settles as `failed`, because the two could wait for each other forever.
+- `needs` is called once, where the task is created: in `start()` or `delegate()`. That swarm must have the limits that it names, or the call fails with `ParadeConfigurationError`.
+- The size that is used first counts for every worker. A worker that was given another one reports that to `onError`.
+
+The name of a limit is a letter, and then at most 99 letters, digits, `-` or `_`. Its size is a whole number above 0.
+
+A place says who may work, and does not stop work that has begun. A worker that was frozen can still be in the middle of a step when another one has taken over its task. Parade does not check what a task really touches.
+
+Update every process that starts runs or works on them before you use limits. A worker of version 0.4.4 leaves such a run to others.
 
 ### Approval in a swarm
 
@@ -584,7 +615,7 @@ create table parade_events (
 
 It takes the same `pool` as `postgresStore()`, and it needs the primary server, because workers have to see every write that has finished. Each append locks the stream's row in `parade_streams` until it is saved, which puts the writes in one order. It is one row in `parade_events`. One query per process looks for what is new in all the runs that the process follows: about 5 ms after something new, then less and less often, and once a second when all is quiet. So another process can take up to a second to see a line. Queries that fail are repeated for a minute, except after an error that another try cannot solve, such as a missing table. The tables have no separation between swarms, so give each swarm a schema of its own with `search_path`.
 
-Parade never deletes a stream. Once a run has ended and an operator has deleted all its streams, its `runId` can be used again. Wait a minute after the end, so that every process has seen it. The new run has the same idempotency keys. A stream in Postgres that is made again starts at a higher position than the old one had, so a process that still follows it misses nothing.
+Parade never deletes a stream. Keep `runs` and `limits`, which all runs share. Once a run has ended and an operator has deleted all its streams, its `runId` can be used again. Wait a minute after the end, so that every process has seen it. The new run has the same idempotency keys. A stream in Postgres that is made again starts at a higher position than the old one had, so a process that still follows it misses nothing.
 
 Another store needs one order per stream that all readers agree on, and reads that include every append that has finished. `writer` is optional. It appends and returns everything after `offset` in one call, which `ursulaStreams()` does with one request as long as nobody else writes to the stream. Without it, a swarm calls `append` and then `read`. `packages/ts/src/streams/streams.ts` states the full contract. `packages/ts/tests/streams.test.ts` checks all of it except that `follow` reconnects after a dead connection.
 
@@ -693,4 +724,5 @@ let outcome = run.outcome().await?;
 - `Streams` cannot be implemented by the application. `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` are the ones that exist.
 - `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
 - A step returns `TryLater::new(cause, after)` as its error in place of throwing `tryLater()`. `.for_at_most(limit)` sets the limit.
+- `Swarm::builder(streams).limit(name, places)` adds one shared limit, and `Agent::new(name, run).needs(|input| …)` says what its tasks take.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

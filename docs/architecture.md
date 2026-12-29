@@ -73,6 +73,7 @@ subgraph S["Streams"]
   R["run-…<br/>tasks, claims, budget"]
   T["task-…<br/>saved steps, actions"]
   H["worker-…<br/>a sign of life"]
+  P["limits<br/>who has which place"]
 end
 subgraph W["Worker process, any number"]
   F["live run<br/>follows the run"]
@@ -91,6 +92,8 @@ X --> T
 X -->|act| E
 E --> T
 W --> H
+P --> C
+W --> P
 ```
 
 What happens when something goes wrong:
@@ -108,6 +111,8 @@ What happens when something goes wrong:
 | The stream server is unreachable | Workers keep trying and carry on when it returns. |
 | Another server of an Ursula cluster takes over a stream | Ursula does not end the old connection. A process that writes to the run notices within about 2 seconds. Any other can take up to 30 seconds to see something new there, such as a task, an answer to an approval, or the result in `run.outcome()`. |
 | An action waits for a person | The task waits without a worker. The answer, or its expiry, makes it ready again. |
+| A task has places of shared limits, and its worker dies | The task keeps them, and the next worker continues with them. |
+| A worker dies before it has asked for places or given them back | The other workers notice at their next sign of life, and do it. |
 | A worker is stopped with `stop()` | It hands its tasks back at their next step. |
 
 A parent that delegates does not occupy a worker while it waits. It becomes ready again when its last child settles.
@@ -131,6 +136,7 @@ The rules, in `packages/blood/`:
 | `postgres/store.blood` | The Postgres store's queries, and what to do when one fails |
 | `postgres/streams.blood` | The same for streams in Postgres, and who gets told about new lines |
 | `swarm/run.blood` | The state of a run: tasks, claims, budget, approvals |
+| `swarm/limits.blood` | The state of all shared limits: sizes, who has a place, and who is next |
 | `swarm/lines.blood` | Lines as a host passes them on, which a later version may have written |
 | `swarm/task/protocol.blood` | What an attempt is told, and what it asks for |
 | `swarm/task/attempt.blood` | One attempt at one task |
@@ -140,6 +146,7 @@ The rules, in `packages/blood/`:
 | `swarm/task/history.blood` | A task's saved steps and actions |
 | `swarm/worker/worker.blood` | What a worker is told and asks for, and the runs it follows |
 | `swarm/worker/tasks.blood` | Which tasks a worker claims |
+| `swarm/worker/places.blood` | When a worker asks for places of shared limits, and gives them back |
 | `swarm/worker/writes.blood` | Which lines a worker writes together |
 | `swarm/worker/watch.blood` | A worker's signs of life, and when it takes over from others |
 | `exports.blood` | The functions that hosts call |
@@ -159,6 +166,7 @@ The hosts, in `packages/ts/src/` and `packages/rs/src/`:
 | `postgres.ts` | `postgres.rs` | Runs one query for the store and the streams, with a time limit |
 | `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |
 | `swarm/agent.ts` | `swarm/agent.rs` | An agent, and the `Task` it works through |
+| `swarm/limits.ts` | `swarm/limits.rs` | Checks the limits of a swarm, and what a new task needs |
 | `swarm/worker.ts` | `swarm/worker.rs` | Does what the worker's rules ask |
 | `swarm/attempt.ts` | `swarm/attempt.rs`, `swarm/action.rs` | Does what an attempt's rules ask |
 | `swarm/protocol.ts` | `swarm/protocol.rs` | The events and requests that pass between rules and host |

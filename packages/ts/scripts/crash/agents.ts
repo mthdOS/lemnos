@@ -13,6 +13,10 @@ const input = <T>() => ({
     types: undefined as unknown as { input: T; output: T },
   },
 });
+/** Two tasks at a time may use a desk. The runs share the desks. */
+export const LIMITS = { desk: 2 };
+const DESKS = 100;
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function crashAgents(serviceUrl: string) {
@@ -54,7 +58,12 @@ export function crashAgents(serviceUrl: string) {
   const writer = agent({
     name: "writer",
     input: input<{ n: number }>(),
+    needs: ({ n }) => [`desk:${n % DESKS}`],
     run: async ({ n }, task) => {
+      const visit = { key: `${task.runId}/${task.id}`, desk: n % DESKS };
+      // The other language reads what a step has saved, so both have to save the same.
+      const go = (path: string) => call(path, visit, task.signal).then(() => null);
+      await task.step("sit down", () => go("/sit"));
       let text = `${n}`;
       const sent: SentAction[] = [];
       for (let i = 0; i < 4; i += 1) {
@@ -69,6 +78,7 @@ export function crashAgents(serviceUrl: string) {
         const { status, evidence } = await task.act(actions[kind], { text });
         sent.push({ key: evidence.idempotencyKey, kind, status, text });
       }
+      await task.step("get up", () => go("/leave"));
       return sent;
     },
   });

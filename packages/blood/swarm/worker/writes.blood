@@ -9,11 +9,13 @@ const MAX_BATCH_BYTES: u64 = 4_000_000
 fn Worker.write(mut worker: Worker, run: str, line: parade.run.Line) {
     let stream = "run-$run"
     let lines = worker.waiting.remove(stream) ?? []
+    if line is .Delegate { children, .. } && children.any({ child => !child.needs.is_empty() }) { lines.push(.UsesLimits(worker.new_id())) }
     lines.push(line.clone())
     if worker.sending.contains(stream) { worker.waiting.insert(stream, move lines) } else { worker.send(stream, lines) }
 }
 
-priv fn Worker.send(mut worker: Worker, stream: str, lines: Vec<parade.run.Line>) {
+/// How many of the lines fit into one request.
+fn batch_end<Line: std.Json>(lines: Vec<Line>) -> u64 {
     let end: u64 = 0
     let size: u64 = 0
     while end < lines.len() {
@@ -22,6 +24,11 @@ priv fn Worker.send(mut worker: Worker, stream: str, lines: Vec<parade.run.Line>
         if end > 0 && size > MAX_BATCH_BYTES { break }
         end += 1
     }
+    end
+}
+
+priv fn Worker.send(mut worker: Worker, stream: str, lines: Vec<parade.run.Line>) {
+    let end = batch_end(lines)
     let batch = lines.slice(0, end)
     let ops: Vec<str> = []
     for line in batch { ops.push(parade.run.op_of(line)) }

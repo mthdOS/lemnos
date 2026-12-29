@@ -5,7 +5,7 @@ import type { Streams } from "../streams/streams.ts";
 import type { AgentDefinition } from "./agent.ts";
 import type { SwarmApproveHandler } from "./approval.ts";
 import { Attempt } from "./attempt.ts";
-import { RUNS_STREAM, type WorkerAsk, type WorkerEvent } from "./protocol.ts";
+import { RUNS_STREAM, type Limit, type WorkerAsk, type WorkerEvent } from "./protocol.ts";
 
 export type WorkerOptions = {
   /** How many tasks this worker runs at the same time. 10 unless given. */
@@ -33,6 +33,7 @@ export type Worker = {
 export function startWorker(
   streams: Streams,
   agents: ReadonlyMap<string, AgentDefinition<StandardSchemaV1, unknown>>,
+  limits: readonly Limit[],
   approve: SwarmApproveHandler | undefined,
   options: Required<WorkerOptions>,
 ): Worker {
@@ -67,10 +68,14 @@ export function startWorker(
         streams.append(ask.stream, [ask.line]).catch(onError);
         return;
       case "write":
+      case "writeLimits":
         void write(ask.stream, ask.lines);
         return;
       case "follow":
-        void follow(ask.run, ask.stream);
+        void followRun(ask.run, ask.stream);
+        return;
+      case "followLimits":
+        void follow(ask.stream, closed.signal, (lines) => tell({ type: "limited", lines }));
         return;
       case "leave":
         following.get(ask.run)?.abort();
@@ -96,6 +101,7 @@ export function startWorker(
       attempt = new Attempt({
         streams,
         agents,
+        limits,
         approve,
         stepTimeoutMs,
         onError,
@@ -117,21 +123,29 @@ export function startWorker(
     tell({ type: "wrote", stream });
   }
 
-  async function follow(run: string, stream: string): Promise<void> {
-    const left = new AbortController();
-    following.set(run, left);
-    while (!left.signal.aborted) {
+  async function follow(
+    stream: string,
+    left: AbortSignal,
+    onLines: (lines: readonly unknown[]) => void,
+  ): Promise<void> {
+    while (!left.aborted) {
       try {
         // Starting over after an error is safe: lines already applied are ignored.
-        for await (const { events } of streams.follow(stream, left.signal)) {
-          if (left.signal.aborted) return;
-          tell({ type: "followed", run, lines: events });
+        for await (const { events } of streams.follow(stream, left)) {
+          if (left.aborted) return;
+          onLines(events);
         }
       } catch (error) {
         onError(error);
-        await delay(1_000, left.signal);
+        await delay(1_000, left);
       }
     }
+  }
+
+  function followRun(run: string, stream: string): Promise<void> {
+    const left = new AbortController();
+    following.set(run, left);
+    return follow(stream, left.signal, (lines) => tell({ type: "followed", run, lines }));
   }
 
   async function look(worker: string, stream: string, from: string | undefined): Promise<void> {
@@ -145,23 +159,10 @@ export function startWorker(
     tell(offset === undefined ? seen : { ...seen, offset });
   }
 
-  async function followRunList(): Promise<void> {
-    while (!closed.signal.aborted) {
-      try {
-        for await (const { events } of streams.follow(RUNS_STREAM, closed.signal)) {
-          if (closed.signal.aborted) return;
-          tell({ type: "listed", lines: events });
-        }
-      } catch (error) {
-        onError(error);
-        await delay(1_000, closed.signal);
-      }
-    }
-  }
-
   const setup = {
     worker: crypto.randomUUID(),
     agents: [...agents.keys()],
+    limits,
     concurrency,
     silentAfterMs,
     seed: Math.floor(Math.random() * Number.MAX_SAFE_INTEGER),
@@ -170,7 +171,7 @@ export function startWorker(
   const tick = () => tell({ type: "tick", now: Date.now() });
   tick();
   const ticking = setInterval(tick, silentAfterMs / 4);
-  const listening = followRunList();
+  const listening = follow(RUNS_STREAM, closed.signal, (lines) => tell({ type: "listed", lines }));
 
   return {
     async stop() {

@@ -86,7 +86,7 @@ delete from parade_streams where name in (select name from names);
 
 Reusing a deleted `runId` can regenerate old action keys and retrieve stale provider results. Use a fresh ID for each job.
 
-Preserve `runs`, the shared run index. Remove a `worker-` stream only after that worker stops.
+Preserve `runs`, the shared run index, and `limits`, which holds [shared limits](/write-an-agent#share-a-limit). Remove a `worker-` stream only after that worker stops.
 
 ## Large runs
 

@@ -25,19 +25,28 @@ fn Worker.claim_ready_tasks(mut worker: Worker) {
 /// keep claiming the same one.
 priv fn Worker.pick(mut worker: Worker, name: str) -> Option<(str, Option<str>)> {
     let .Some(run) = worker.runs.get_view(name) else { return .None }
-    if run.due(worker.now, { task => worker.can_take(name, task) }) is .Some(task) { return .Some((task.id.clone(), .Some(task.claim.clone()))) }
+    if run.due(worker.now, { task => worker.can_take(name, run, task) }) is .Some(task) { return .Some((task.id.clone(), .Some(task.claim.clone()))) }
+    // Those that have places go before others, because someone may wait for the places.
+    let served: Vec<str> = if run.limited.is_empty() { [] } else { worker.places.limits.served(parade.limits.key_of(name, run.start)) }
+    if !served.is_empty() {
+        let start = worker.random.below(served.len())
+        for i in 0..served.len() {
+            let .Some(at) = run.find(served[(start + i) % served.len()]) else { continue }
+            if run.tasks[at].phase == .Ready && worker.can_take(name, run, run.tasks[at]) { return .Some((run.tasks[at].id.clone(), .None)) }
+        }
+    }
     let count = run.ready.len()
     if count == 0 { return .None }
     let start = worker.random.below(count)
     for i in 0..count {
         let task = run.tasks[run.ready[(start + i) % count]]
-        if worker.can_take(name, task) { return .Some((task.id.clone(), .None)) }
+        if worker.can_take(name, run, task) { return .Some((task.id.clone(), .None)) }
     }
     .None
 }
 
-fn Worker.can_take(worker: Worker, run: str, task: parade.run.Task) -> bool {
-    worker.setup.agents.contains(task.agent) && !worker.busy.contains(name_of(run, task.id))
+fn Worker.can_take(worker: Worker, name: str, run: parade.run.Run, task: parade.run.Task) -> bool {
+    worker.setup.agents.contains(task.agent) && !worker.busy.contains(name_of(name, task.id)) && worker.has_places(name, run, task)
 }
 
 fn Worker.claim(mut worker: Worker, run: str, task: str, replaces: Option<str>) {

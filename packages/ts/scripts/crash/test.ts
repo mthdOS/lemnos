@@ -4,13 +4,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseArgs, promisify } from "node:util";
 import { createSwarm, type RunOutcome } from "../../src/index.ts";
-import { crashAgents, type SentAction } from "./agents.ts";
+import { crashAgents, LIMITS, type SentAction } from "./agents.ts";
 import { openPool, openStreams } from "./streams.ts";
 
 /**
  * Kills worker processes, and optionally the Ursula or Postgres server, while a few runs
  * are going, then checks that no action happened twice and that every action
- * reported as done did happen.
+ * reported as done did happen. No more tasks may share a desk than its limit allows.
  *
  *   node scripts/crash/test.ts --url http://127.0.0.1:4437 [--container name] [--rust program]
  *
@@ -41,10 +41,31 @@ const acted: { key: string; text: string }[] = [];
 /** The approvals that a person still has to answer, and what they answered to each action. */
 const askedPerson = new Set<string>();
 const approvedByKey = new Map<string, boolean>();
+/** Who sits at each desk, and who has left. A worker that was frozen can come back late. */
+const seated = new Map<number, Set<string>>();
+const gone = new Set<string>();
+const crowds: string[][] = [];
+function visit(url: string, key: string, desk: number): void {
+  const others = seated.get(desk) ?? new Set();
+  seated.set(desk, others);
+  if (url === "/leave") {
+    gone.add(key);
+    others.delete(key);
+  } else if (!gone.has(key)) {
+    others.add(key);
+    if (others.size > LIMITS.desk) crowds.push([...others]);
+  }
+}
 const service = createServer(async (request, response) => {
   let body = "";
   for await (const chunk of request) body += chunk;
-  const { key, text, kind } = JSON.parse(body) as { key: string; text: string; kind: string };
+  const { key, text, kind, desk } = JSON.parse(body) as Record<"key" | "text" | "kind", string> & {
+    desk: number;
+  };
+  if (desk !== undefined) {
+    visit(request.url!, key, desk);
+    return response.end("{}");
+  }
   if (request.url === "/approve") {
     askedPerson.add(key);
     return response.end("{}");
@@ -71,8 +92,10 @@ if (options.url.startsWith("postgres")) {
   await pool.end();
 }
 const { lead, writer } = crashAgents(serviceUrl);
+const streams = openStreams(options.url, space);
 const swarm = createSwarm({
-  streams: openStreams(options.url, space),
+  streams,
+  limits: LIMITS,
   agents: [lead, writer],
 });
 const startedAt = performance.now();
@@ -177,6 +200,18 @@ const outcomes = await Promise.all(
 const seconds = (performance.now() - startedAt) / 1_000;
 over = true;
 await chaos;
+// Whichever worker is left gives back all places, and only then ends the run for others.
+for (let i = 0; i < 100; i += 1) {
+  const { events } = await streams.read("runs");
+  const ended = new Set((events as Listed[]).filter(({ type }) => type === "ended").map(toRun));
+  if (ended.size === handles.length) break;
+  if (i === 99) problems.push(`only ${ended.size} runs were announced as ended`);
+  await pause(200);
+}
+const { events: limitLines } = await streams.read("limits");
+const closed = new Set((limitLines as Listed[]).filter(({ type }) => type === "close").map(toRun));
+if (closed.size !== handles.length)
+  problems.push(`only ${closed.size} runs gave back their places`);
 for (const worker of workers) worker.kill("SIGKILL");
 // Some actions happen seconds after their caller has gone.
 await pause(2_000);
@@ -191,6 +226,8 @@ const textByKey = new Map(acted.map(({ key, text }) => [key, text]));
 
 const byStatus: Record<string, number> = {};
 let tasksGivenUp = 0;
+/** These never got up. */
+const givenUp = new Set<string>();
 for (const [i, outcome] of outcomes.entries()) {
   if (outcome === undefined) continue;
   if (outcome.status === "failed") {
@@ -204,10 +241,21 @@ for (const [i, outcome] of outcomes.entries()) {
       // Asking about a lost action takes 6 s, about as long as a worker lives
       // here. Losing ten in a row at one step is rare and correctly reported.
       tasksGivenUp += 1;
+      givenUp.add(`run-${i}/0.0.${n}`);
     } else {
       problems.push(`run-${i} task ${n} failed: ${sent}`);
     }
   }
+}
+
+for (const crowd of crowds) {
+  const present = crowd.filter((key) => !givenUp.has(key));
+  if (present.length > LIMITS.desk) problems.push(`${present.join(" and ")} shared a desk`);
+}
+
+type Listed = { type: string; run: string };
+function toRun({ run }: Listed): string {
+  return run;
 }
 
 function checkAction(outcome: RunOutcome<unknown>, { key, kind, status, text }: SentAction): void {
@@ -231,7 +279,16 @@ function checkAction(outcome: RunOutcome<unknown>, { key, kind, status, text }: 
 const spent = outcomes.reduce((sum, outcome) => sum + (outcome?.spent ?? 0), 0);
 console.log(
   JSON.stringify(
-    { space, seconds, ...counts, acted: acted.length, tasksGivenUp, spent, byStatus },
+    {
+      space,
+      seconds,
+      ...counts,
+      acted: acted.length,
+      sat: gone.size,
+      tasksGivenUp,
+      spent,
+      byStatus,
+    },
     null,
     2,
   ),

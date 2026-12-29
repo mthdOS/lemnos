@@ -6,7 +6,8 @@ import { writerOf, type Streams } from "../streams/streams.ts";
 import { agentDefinition, type Agent, type TaskOutcome } from "./agent.ts";
 import { decide, type SwarmApproveHandler, type SwarmDecision } from "./approval.ts";
 import { loadOutcome } from "./attempt.ts";
-import { RUNS_STREAM, runStream, stringify } from "./protocol.ts";
+import { limitsOf, placesFor } from "./limits.ts";
+import { LIMITS_STREAM, RUNS_STREAM, runStream, stringify, type Child } from "./protocol.ts";
 import { startWorker, type Worker, type WorkerOptions } from "./worker.ts";
 
 /** The largest delay `setTimeout` honors; larger values fire immediately. */
@@ -18,6 +19,12 @@ export type SwarmOptions = {
   readonly agents: readonly Agent<unknown, unknown>[];
   /** Decides on every action that needs approval, now or later. Without it, they are rejected. */
   readonly approve?: SwarmApproveHandler;
+  /**
+   * How many tasks may do the same thing at once, over all runs and workers.
+   * An agent's `needs` says what its tasks take. They take the limits in this
+   * order. The number that is used first counts for every worker.
+   */
+  readonly limits?: Readonly<Record<string, number>>;
 };
 
 export type RunRequest<Input> = {
@@ -70,6 +77,7 @@ export type Swarm = {
  */
 export function createSwarm(options: SwarmOptions): Swarm {
   const { streams } = options;
+  const limits = limitsOf(options.limits ?? {});
   const agents = new Map(
     options.agents.map((agent) => [agent.name, agentDefinition(agent)] as const),
   );
@@ -92,17 +100,25 @@ export function createSwarm(options: SwarmOptions): Swarm {
       // Workers get the input as JSON, so that is the form to check and compare.
       const json = stringify({ agent: agent.name, input: request.input })!;
       const task = JSON.parse(json) as { agent: string; input: unknown };
-      await validateInput(agentDefinition(agent).input, task.input);
+      const definition = agentDefinition(agent);
+      await validateInput(definition.input, task.input);
+      const needs = await placesFor(definition, task.input, limits);
       const start: RunStart = {
         type: "start",
         op: crypto.randomUUID(),
         principalId,
         budget,
-        task,
+        task: needs.length === 0 ? task : { ...task, needs },
       };
       const description = describeStart(start);
       const stream = runStream(runId);
-      const [first] = (await writerOf(streams, stream)([start])).events as RunStart[];
+      const lines: unknown[] = [start];
+      // Keeps workers away whose version would ignore what a task needs, or create tasks without.
+      if (limits.length > 0) lines.unshift({ type: "uses-limits", op: crypto.randomUUID() });
+      // Workers wait for a limit that they do not know.
+      if (needs.length > 0) await streams.append(LIMITS_STREAM, [{ type: "declare", limits }]);
+      const { events } = await writerOf(streams, stream)(lines);
+      const first = (events as RunStart[]).find(({ type }) => type === "start");
       if (describeStart(first!) !== description) {
         throw new Error(`Run "${runId}" was already started with a different request.`);
       }
@@ -128,7 +144,7 @@ export function createSwarm(options: SwarmOptions): Swarm {
           );
         }
       }
-      return startWorker(streams, agents, options.approve, {
+      return startWorker(streams, agents, limits, options.approve, {
         concurrency,
         stepTimeoutMs,
         silentAfterMs,
@@ -144,7 +160,7 @@ type RunStart = {
   readonly op: string;
   readonly principalId: string;
   readonly budget: number;
-  readonly task: { readonly agent: string; readonly input: unknown };
+  readonly task: Child;
 };
 
 /** What packages/blood/swarm/run.blood says once a run has ended. */

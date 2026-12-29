@@ -53,7 +53,7 @@ priv fn Worker.take_over_from(mut worker: Worker, other: str) {
     for name in worker.runs.keys() {
         let held: Vec<(str, str)> = []
         let .Some(run) = worker.runs.get_view(name) else { continue }
-        for at in run.claimed { if run.tasks[at].worker == other && worker.can_take(name, run.tasks[at]) { held.push((run.tasks[at].id.clone(), run.tasks[at].claim.clone())) } }
+        for at in run.claimed { if run.tasks[at].worker == other && worker.can_take(name, run, run.tasks[at]) { held.push((run.tasks[at].id.clone(), run.tasks[at].claim.clone())) } }
         for task in held {
             if worker.busy.len() >= worker.setup.concurrency { return }
             worker.claim(name, task.0, .Some(task.1.clone()))

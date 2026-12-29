@@ -155,3 +155,39 @@ const answer = await task.step("ask", async () => {
 Write `isTooBusy` for the errors of your model client. Waiting doesn't count as a failure and takes nothing from the budget.
 
 A step can wait for one hour in total, unless you set `forAtMostMs`. After that, it throws the error that you passed to `tryLater()`. Catch it to use another model.
+
+## Share a limit
+
+Give a swarm `limits` when too many tasks could do the same thing at once. Let `needs` return the places that a task takes. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+
+```ts
+import { agent, createSwarm } from "@mthd/parade";
+
+const fixer = agent({
+  name: "fixer",
+  input: z.object({ name: z.string(), problem: z.string() }),
+  needs: ({ name }) => [`package:${name}`, "models"],
+  run: async ({ name, problem }, task) => {
+    const code = await task.step("read", () => readPackage(name));
+    return task.step("fix", () => proposeFix(code, problem, task.signal));
+  },
+});
+
+const swarm = createSwarm({
+  streams,
+  agents: [fixer],
+  limits: { package: 1, models: 5 },
+});
+```
+
+One task at a time can fix a package, and five fixers can run at once. Both limits cover all runs and workers.
+
+A place is the name of a limit, or that name with a key after a colon. Each key has its own places. Keys must match exactly.
+
+- A task starts once it has all its places. Tasks that asked first go first.
+- It keeps them until it succeeds or fails for good. Waiting for a person, for delegated tasks or for a new worker doesn't release them.
+- Tasks take limits in the order you list them. A delegated task can only need limits that come after those of the tasks waiting for it. If it needs an earlier one, the task that delegates it fails.
+
+The first size that a swarm uses counts for all workers. A worker with another size reports it through [`onError`](/run-workers#log-errors).
+
+A place doesn't stop work that has begun. A frozen worker can finish its step after another worker has taken over the task.

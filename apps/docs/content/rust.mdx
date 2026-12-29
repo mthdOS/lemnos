@@ -172,18 +172,20 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 ## Differences from TypeScript
 
-| TypeScript                           | Rust                                                                                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Input schema                         | Deserialize into a typed input.                                                                                                       |
-| `knownFailure(error)`                | `ActionError::known(error)`. A panic yields `Status::Unknown`.                                                                        |
-| `context.signal`                     | No signal. An action that has started runs to completion.                                                                             |
-| `task.signal`                        | No signal. Agent cancellation takes effect at an await point.                                                                         |
-| `createParade({ store })`            | Choose `Store::memory()` or `Store::postgres(pool)`. Custom stores are unsupported.                                                   |
-| `createParade({ timeoutMs })`        | Wrap `parade.execute()` in `tokio::time::timeout`. An action already running can finish and record its result after the wait expires. |
-| `task.step(name, work, { cost })`    | `task.step_with_cost(name, cost, work)`                                                                                               |
-| `throw tryLater(error, { afterMs })` | `Err(TryLater::new(error, after).into())`                                                                                             |
-| Custom `Streams`                     | Choose memory, Postgres or Ursula.                                                                                                    |
-| `ursulaStreams({ headers })`         | `Ursula::with_headers(…)`                                                                                                             |
+| TypeScript                             | Rust                                                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Input schema                           | Deserialize into a typed input.                                                                                                       |
+| `knownFailure(error)`                  | `ActionError::known(error)`. A panic yields `Status::Unknown`.                                                                        |
+| `context.signal`                       | No signal. An action that has started runs to completion.                                                                             |
+| `task.signal`                          | No signal. Agent cancellation takes effect at an await point.                                                                         |
+| `createParade({ store })`              | Choose `Store::memory()` or `Store::postgres(pool)`. Custom stores are unsupported.                                                   |
+| `createParade({ timeoutMs })`          | Wrap `parade.execute()` in `tokio::time::timeout`. An action already running can finish and record its result after the wait expires. |
+| `task.step(name, work, { cost })`      | `task.step_with_cost(name, cost, work)`                                                                                               |
+| `throw tryLater(error, { afterMs })`   | `Err(TryLater::new(error, after).into())`                                                                                             |
+| `createSwarm({ limits: { file: 1 } })` | `Swarm::builder(streams).limit("file", 1)`                                                                                            |
+| `agent({ needs })`                     | `Agent::new(name, run).needs(…)`                                                                                                      |
+| Custom `Streams`                       | Choose memory, Postgres or Ursula.                                                                                                    |
+| `ursulaStreams({ headers })`           | `Ursula::with_headers(…)`                                                                                                             |
 
 ## Mixed swarms
 

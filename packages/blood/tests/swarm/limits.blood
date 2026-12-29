@@ -1,0 +1,107 @@
+namespace parade.limits
+
+priv fn ask(task: str, places: Vec<str>) -> Line { .Ask { run: "r", task: task.clone(), places: places.clone() } }
+priv fn give_back(task: str) -> Line { .GiveBack { run: "r", task: task.clone() } }
+
+/// One task per file, and two checks at once.
+priv fn after(lines: Vec<Line>) -> Limits {
+    let limits = Limits.new()
+    limits.apply(.Declare([Limit { name: "file", places: 1 }, Limit { name: "checks", places: 2 }]))
+    for line in lines { limits.apply(line) }
+    limits
+}
+
+/// The tasks of the run `r` that may start, in alphabetical order.
+priv fn served(limits: Limits) -> Vec<str> {
+    let tasks = limits.served("r")
+    tasks.sort()
+    tasks
+}
+
+test "places go to whoever asked first, and to the next one once they are given back" {
+    let limits = after([ask("a", ["checks"]), ask("b", ["checks"]), ask("c", ["checks"]), ask("d", ["checks"])])
+    assert served(limits) == ["a", "b"]
+    limits.apply(give_back("b"))
+    assert served(limits) == ["a", "c"]
+}
+
+test "each key has places of its own" {
+    let limits = after([ask("a", ["file:x"]), ask("b", ["file:y"]), ask("c", ["file:x"])])
+    assert served(limits) == ["a", "b"]
+}
+
+test "a task gets all places of one limit together, and nobody passes it at any of them" {
+    let limits = after([ask("a", ["file:x"]), ask("b", ["file:y", "file:x"]), ask("c", ["file:y"])])
+    assert served(limits) == ["a"]
+    limits.apply(give_back("a"))
+    assert served(limits) == ["b"]
+    limits.apply(give_back("b"))
+    assert served(limits) == ["c"]
+}
+
+test "a task that waits for a file keeps no check from others" {
+    let limits = after([ask("a", ["file:x"]), ask("b", ["checks", "file:x"]), ask("c", ["checks"]), ask("d", ["checks"]), ask("e", ["checks"])])
+    assert served(limits) == ["a", "c", "d"]
+    limits.apply(give_back("a"))
+    // It has the file now, and lines up for a check behind the others.
+    limits.apply(give_back("c"))
+    assert served(limits) == ["d", "e"]
+    limits.apply(give_back("d"))
+    assert served(limits) == ["b", "e"]
+}
+
+test "lines that come twice or too late change nothing" {
+    let limits = after([ask("a", ["file:x"]), ask("a", ["file:y"]), give_back("a"), give_back("a"), ask("a", ["file:x"]), ask("b", ["file:x"]), ask("c", ["file:y"])])
+    assert served(limits) == ["b", "c"]
+    limits.apply(.Declare([Limit { name: "file", places: 9 }]))
+    limits.apply(ask("d", ["file:x"]))
+    assert served(limits) == ["b", "c"]
+}
+
+test "a run that ends gives back everything, and never asks again" {
+    let limits = after([ask("a", ["file:x"]), ask("b", ["file:x"]), .Ask { run: "other", task: "a", places: ["file:x"] }])
+    limits.apply(.Close("r"))
+    assert limits.is_served("other", "a") && limits.unsettled("r").is_empty()
+    limits.apply(.Close("other"))
+    assert limits.has_asked("r", "c")
+    limits.apply(ask("c", ["file:x"]))
+    assert served(limits).is_empty() && limits.places.is_empty() && limits.holders.is_empty()
+}
+
+test "asking for a limit that nobody has declared counts for nobody" {
+    let limits = after([ask("a", ["model"])])
+    assert !limits.has_asked("r", "a")
+    limits.apply(.Declare([Limit { name: "model", places: 1 }]))
+    limits.apply(ask("a", ["model"]))
+    assert served(limits) == ["a"]
+}
+
+/// Checks the rule itself, whatever the order of events: nobody is above a limit, and whoever
+/// waits has a reason to.
+test "limits hold in any order, and everyone gets a turn" {
+    let names: Vec<str> = ["file:x", "file:y", "checks"]
+    for seed in 1u64..=300 {
+        let random = std.rand.seeded(seed)
+        let limits = after([])
+        let needs: Map<str, Vec<str>> = Map.new()
+        for i in 0u64..12 {
+            let wanted = names.filter { _ => random.below(2) == 0 }
+            needs.insert("$i", wanted.clone())
+            limits.apply(ask("$i", wanted))
+        }
+        let left: u64 = 12
+        while left > 0 {
+            let ready = limits.served("r")
+            // Two tasks that wait for each other would end up here.
+            assert !ready.is_empty()
+            for name in names {
+                let holders: u64 = 0
+                for task in ready { if (needs.get_cloned(task) ?? []).contains(name) { holders += 1 } }
+                assert holders <= (if name == "checks" { 2u64 } else { 1u64 })
+            }
+            limits.apply(give_back(ready[random.below(ready.len())]))
+            left -= 1
+        }
+        assert limits.places.is_empty()
+    }
+}
