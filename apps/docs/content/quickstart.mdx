@@ -1,6 +1,6 @@
 # Quickstart
 
-Run a swarm that delegates two support tickets and issues one simulated refund.
+Run a swarm that reviews two pull requests and merges the one without problems.
 
 ## Install
 
@@ -12,27 +12,27 @@ npm install @mthd/parade zod
 
 ## Write an action
 
-Save this example as `refund.mjs`. It prints refund amounts without contacting a provider. Four standalone calls test the action’s rules.
+Save this example as `merge.mjs`. It prints what it would merge, without contacting a Git host. Four standalone calls test the action’s rules.
 
 ```js
 import { capability, createParade, memoryStore } from "@mthd/parade";
 import { z } from "zod";
 
 // 1. Describe the action and its rules.
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
+const mergePull = capability({
+  name: "pulls.merge",
+  input: z.object({ pull: z.number(), lines: z.number() }),
 
   // Who may do this?
-  authorize: ({ principalId }) => principalId.startsWith("support_"),
+  authorize: ({ principalId }) => principalId.startsWith("merge_"),
 
   // When does a person have to say yes first?
-  approval: ({ input }) => input.amount > 100,
+  approval: ({ input }) => input.lines > 100,
 
-  // What the action does. Call your payment provider here.
-  execute: async ({ paymentId, amount }) => {
-    console.log(`  (sending back $${amount})`);
-    return { refundId: `refund_${paymentId}` };
+  // What the action does. Call your Git host here.
+  execute: async ({ pull }) => {
+    console.log(`  (merging #${pull})`);
+    return { commit: `commit-of-${pull}` };
   },
 });
 
@@ -43,8 +43,8 @@ const parade = createParade({
 });
 
 // 3. Send it requests, as an agent would.
-async function refund(principalId, idempotencyKey, input) {
-  const outcome = await parade.execute(refundPayment, {
+async function merge(principalId, idempotencyKey, input) {
+  const outcome = await parade.execute(mergePull, {
     principalId,
     idempotencyKey,
     input,
@@ -52,68 +52,68 @@ async function refund(principalId, idempotencyKey, input) {
   console.log(`${idempotencyKey}: ${outcome.status}`);
 }
 
-await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 });
-await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 }); // the same request again
-await refund("support_ana", "request-2", { paymentId: "pay_2", amount: 5000 }); // too large
-await refund("visitor_bob", "request-3", { paymentId: "pay_3", amount: 50 }); // not allowed
+await merge("merge_ana", "request-1", { pull: 41, lines: 12 });
+await merge("merge_ana", "request-1", { pull: 41, lines: 12 }); // the same request again
+await merge("merge_ana", "request-2", { pull: 42, lines: 5000 }); // too large
+await merge("visitor_bob", "request-3", { pull: 43, lines: 12 }); // not allowed
 ```
 
-Run it with `node refund.mjs`. If you use Yarn's Plug'n'Play, run `yarn node refund.mjs` instead:
+Run it with `node merge.mjs`. If you use Yarn's Plug'n'Play, run `yarn node merge.mjs` instead:
 
 ```text
-  (sending back $50)
+  (merging #41)
 request-1: succeeded
 request-1: succeeded
 request-2: rejected
 request-3: denied
 ```
 
-Only one call reaches `execute`. The second `request-1` returns the stored result. `request-2` exceeds 100, so the approval handler rejects it. Bob fails authorization before review.
+Only one call reaches `execute`. The second `request-1` returns the stored result. `request-2` changes more than 100 lines, so the approval handler rejects it. Bob fails authorization before review.
 
 Derive `principalId` from the authenticated session. [Assign a key](/keys) per operation and reuse it across retries.
 
 ## Run a swarm
 
-Append this code to `refund.mjs`. The lead delegates one task per ticket. Two clerks can run concurrently, using a string comparison in place of a model call.
+Append this code to `merge.mjs`. The lead delegates one task per pull request. Two reviewers can run concurrently, using a string comparison in place of a model call.
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
 
-// Handles one support ticket.
-const clerk = agent({
-  name: "clerk",
-  input: z.object({ paymentId: z.string(), message: z.string() }),
-  run: async ({ paymentId, message }, task) => {
+// Reviews one pull request, and merges it if there is no problem.
+const reviewer = agent({
+  name: "reviewer",
+  input: z.object({ pull: z.number(), lines: z.number(), diff: z.string() }),
+  run: async ({ pull, lines, diff }, task) => {
     // step() saves its result. Do anything that can vary, like calling a language model, inside one.
-    const amount = await task.step("decide", () =>
-      message.includes("broken") ? 20 : 0,
+    const problem = await task.step("review", () =>
+      diff.includes("password") ? "It logs a password" : null,
     );
-    if (amount === 0) return "no refund";
+    if (problem !== null) return problem;
 
     // act() runs an action with all of its rules.
-    const outcome = await task.act(refundPayment, { paymentId, amount });
+    const outcome = await task.act(mergePull, { pull, lines });
     return outcome.status;
   },
 });
 
-// Gives each ticket to its own clerk.
+// Gives each pull request to its own reviewer.
 const lead = agent({
   name: "lead",
   input: z.object({
-    tickets: z.array(z.object({ paymentId: z.string(), message: z.string() })),
+    pulls: z.array(z.object({ pull: z.number(), lines: z.number(), diff: z.string() })),
   }),
-  run: ({ tickets }, task) => task.delegate(clerk, tickets),
+  run: ({ pulls }, task) => task.delegate(reviewer, pulls),
 });
 
-const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, clerk] });
+const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, reviewer] });
 const run = await swarm.start(lead, {
-  runId: "tickets-monday",
-  principalId: "support_bot",
+  runId: "pulls-monday",
+  principalId: "merge_bot",
   budget: 100,
   input: {
-    tickets: [
-      { paymentId: "pay_8", message: "It arrived broken" },
-      { paymentId: "pay_9", message: "Thanks, all good!" },
+    pulls: [
+      { pull: 51, lines: 12, diff: "+ total = sum(prices)" },
+      { pull: 52, lines: 3, diff: "+ console.log(password)" },
     ],
   },
 });
@@ -123,8 +123,8 @@ try {
   const outcome = await run.outcome();
   if (outcome.status === "failed") throw outcome.error;
   console.log(
-    outcome.result.map((ticket) =>
-      ticket.status === "succeeded" ? ticket.result : ticket.error.message,
+    outcome.result.map((review) =>
+      review.status === "succeeded" ? review.result : review.error.message,
     ),
   );
   console.log("Budget spent:", outcome.spent);
@@ -133,15 +133,15 @@ try {
 }
 ```
 
-Run `node refund.mjs` again. The swarm adds these lines.
+Run `node merge.mjs` again. The swarm adds these lines.
 
 ```text
-  (sending back $20)
-[ 'succeeded', 'no refund' ]
+  (merging #51)
+[ 'succeeded', 'It logs a password' ]
 Budget spent: 5
 ```
 
-Results follow ticket order. Delegation costs two units, the two `decide` steps cost two more and one `task.act()` brings the total to five. Standalone calls use no swarm budget.
+Results follow the order of the pull requests. Delegation costs two units, the two `review` steps cost two more and one `task.act()` brings the total to five. Standalone calls use no swarm budget.
 
 ## Next steps
 

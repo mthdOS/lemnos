@@ -6,20 +6,20 @@ Define an agent with a stable name, an input schema and a replayable `run` funct
 import { agent } from "@mthd/parade";
 import { z } from "zod";
 
-export const clerk = agent({
-  name: "clerk",
-  input: z.object({ paymentId: z.string(), message: z.string() }),
-  run: async ({ paymentId, message }, task) => {
-    const amount = await task.step("decide", () => chooseAmount(message));
-    if (amount === 0) return "no refund";
+export const reviewer = agent({
+  name: "reviewer",
+  input: z.object({ pull: z.number(), lines: z.number(), diff: z.string() }),
+  run: async ({ pull, lines, diff }, task) => {
+    const problem = await task.step("review", () => findProblem(diff));
+    if (problem !== null) return problem;
 
-    const outcome = await task.act(refundPayment, { paymentId, amount });
+    const outcome = await task.act(mergePull, { pull, lines });
     return outcome.status;
   },
 });
 ```
 
-`chooseAmount` calls your model. `task.step()` saves its decision before the [refund action](/write-an-action).
+`findProblem` calls your model and returns `null` if the change is fine. `task.step()` saves the answer before the [merge](/write-an-action).
 
 Choose the call by what should happen if the worker stops.
 
@@ -29,7 +29,7 @@ Choose the call by what should happen if the worker stops.
 | `task.act(action, input)`      | Change external state        | Reuse the outcome or apply the [recovery policy](/crashes). |
 | `task.delegate(agent, inputs)` | Distribute independent tasks | Collect the original child outcomes in input order.         |
 
-Workers restart `run` after takeover, delegation or deferred approval. Code between steps runs again. The clerk repeats the zero check even when replay supplies the amount.
+Workers restart `run` after takeover, delegation or deferred approval. Code between steps runs again. The check of `problem` runs again, even when replay supplies the answer.
 
 ## Call the model in a step
 
@@ -47,29 +47,28 @@ const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.si
 
 ## Let the model call actions
 
-Record each reply in a step. If the reply requests a refund, call the action and feed its outcome into the next model request.
+Record each reply in a step. If the reply asks for an action, run it and feed its outcome into the next model request.
 
 ```ts
-const support = agent({
-  name: "support",
-  input: z.object({ paymentId: z.string(), message: z.string() }),
-  run: async ({ paymentId, message }, task) => {
-    const messages = [message];
+const helper = agent({
+  name: "helper",
+  input: z.object({ pull: z.number(), question: z.string() }),
+  run: async ({ pull, question }, task) => {
+    const messages = [question];
     for (;;) {
       const reply = await task.step("ask", () => askModel(messages, task.signal));
-      if (reply.refund === undefined) return reply.text;
+      if (reply.comment === undefined) return reply.text;
 
-      const { amount } = reply.refund;
-      const outcome = await task.act(refundPayment, { paymentId, amount });
-      messages.push(reply.text, `Refund of ${amount}: ${outcome.status}`);
+      const outcome = await task.act(postComment, { pull, text: reply.comment });
+      messages.push(reply.text, `Your comment: ${outcome.status}`);
     }
   },
 });
 ```
 
-Have `askModel` return text and an optional refund amount. Take `paymentId` from the ticket so the model cannot redirect refunds.
+Have `askModel` return text and an optional comment. Take `pull` from the input, so the model cannot comment on another pull request.
 
-Each iteration creates a distinct action key. To allow only one refund per payment across iterations or tasks, [deduplicate by payment at the provider](/keys#in-a-swarm).
+Each iteration creates a distinct action key. To allow only one comment per pull request across iterations or tasks, [deduplicate at the provider](/keys#in-a-swarm).
 
 Each model step and action spends part of the [run budget](/run-workers#set-a-budget).
 
@@ -81,10 +80,10 @@ Each model step and action spends part of the [run budget](/run-workers#set-a-bu
 const lead = agent({
   name: "lead",
   input: z.object({
-    tickets: z.array(z.object({ paymentId: z.string(), message: z.string() })),
+    pulls: z.array(z.object({ pull: z.number(), lines: z.number(), diff: z.string() })),
   }),
-  run: async ({ tickets }, task) => {
-    const answers = await task.delegate(clerk, tickets);
+  run: async ({ pulls }, task) => {
+    const answers = await task.delegate(reviewer, pulls);
     return answers.map((answer) =>
       answer.status === "succeeded" ? answer.result : answer.error.message,
     );

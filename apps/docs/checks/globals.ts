@@ -6,10 +6,10 @@ import type * as Package from "@mthd/parade";
 import type * as zod from "zod";
 import type * as protocol from "../../../packages/ts/src/schema.ts";
 
-type Refund = { refundId: string };
-type RefundInput = { paymentId: string; amount: number };
+type Merge = { commit: string };
+type MergeInput = { pull: number; lines: number };
 type Options = { idempotencyKey: string; signal?: AbortSignal };
-type Ticket = { paymentId: string; message: string };
+type Pull = { pull: number; lines: number; diff: string };
 
 declare global {
   // The interface of standardschema.dev, as the reference names it.
@@ -22,22 +22,15 @@ declare global {
   const z: typeof zod.z;
   const assert: typeof import("node:assert/strict");
 
-  // The reader's payment provider.
-  const payments: {
-    refund(input: RefundInput, options: Options): Promise<Refund>;
-    charge(input: { cardId: string; amount: number }, options: Options): Promise<{ id: string }>;
+  // The reader's Git host.
+  const git: {
+    merge(input: MergeInput, options: Options): Promise<Merge>;
+    comment(comment: { pull: number; text: string; reference: string }): Promise<{ id: string }>;
+    findComment(reference: string): Promise<{ id: string } | undefined>;
   };
-  class CardDeclined extends Error {}
+  class MergeConflict extends Error {}
 
   // The rest of the reader's app.
-  const mail: {
-    send(message: {
-      template: string;
-      invoiceId: string;
-      reference: string;
-    }): Promise<{ id: string }>;
-    findByReference(reference: string): Promise<{ id: string } | undefined>;
-  };
   const logger: { error(details: object): void };
   const app: {
     post(path: string, handle: (request: WebRequest, response: WebResponse) => unknown): void;
@@ -46,35 +39,35 @@ declare global {
   type WebResponse = { status(code: number): WebResponse; end(): void; json(body: unknown): void };
   const user: { id: string };
   const pool: import("pg").Pool;
-  function createClerk(services: {
-    chooseAmount(message: string): Promise<number>;
-    refund(input: RefundInput, options: Options): Promise<Refund>;
-  }): Package.Agent<Ticket, string>;
+  function createReviewer(services: {
+    findProblem(diff: string): Promise<string | null>;
+    merge(input: MergeInput, options: Options): Promise<Merge>;
+  }): Package.Agent<Pull, string>;
   function isTooBusy(error: unknown): boolean;
   function askManager(request: { capability: string }): Promise<{ approved: boolean }>;
   function askInChat(text: string, input: unknown): Promise<string>;
   function postInChat(message: { text: string; input: unknown; approvalId: string }): Promise<void>;
   function signedInUser(request: WebRequest): Promise<{ isManager: boolean }>;
-  function mayRefund(principalId: string, paymentId: string): Promise<boolean>;
-  function maySendInvoices(principalId: string): Promise<boolean>;
-  function ownsCard(principalId: string, cardId: string): Promise<boolean>;
-  function showReceipt(refund: Refund): void;
+  function mayMerge(principalId: string, pull: number): Promise<boolean>;
+  function mayComment(principalId: string, pull: number): Promise<boolean>;
+  function showMerge(merge: Merge): void;
   function showError(error: unknown): void;
-  function askSupport(text: string, details: Package.ExecutionEvidence | string): Promise<void>;
-  function chooseAmount(message: string): Promise<number>;
+  function tellTeam(text: string, details: Package.ExecutionEvidence | string): Promise<void>;
+  function findProblem(diff: string): Promise<string | null>;
   function askModel(
     messages: string[],
     signal: AbortSignal,
-  ): Promise<{ text: string; refund?: { amount: number } }>;
+  ): Promise<{ text: string; comment?: string }>;
   function askLargeModel(prompt: string): Promise<string>;
   function askSmallModel(prompt: string): Promise<string>;
 
   // Defined by an earlier example.
-  const refundPayment: Package.Capability<RefundInput, Refund>;
-  const clerk: Package.Agent<Ticket, string>;
-  const lead: Package.Agent<{ tickets: Ticket[] }, string[]>;
-  const supportV1: Package.Agent<Ticket, string>;
-  const supportV2: Package.Agent<Ticket, string>;
+  const mergePull: Package.Capability<MergeInput, Merge>;
+  const postComment: Package.Capability<{ pull: number; text: string }, { id: string }>;
+  const reviewer: Package.Agent<Pull, string>;
+  const lead: Package.Agent<{ pulls: Pull[] }, string[]>;
+  const reviewerV1: Package.Agent<Pull, string>;
+  const reviewerV2: Package.Agent<Pull, string>;
   function databaseStore(): Package.ExecutionStore;
   const parade: ReturnType<typeof Package.createParade>;
   const store: Package.ExecutionStore;
@@ -82,10 +75,10 @@ declare global {
   const swarm: Package.Swarm;
   const worker: Package.Worker;
   const task: Package.Task;
-  const run: Awaited<ReturnType<typeof swarm.start<Ticket, string>>>;
-  const request: Package.ExecutionRequest & { input: RefundInput };
-  const { runId, input, principalId }: { runId: string; input: Ticket; principalId: string };
-  const tickets: Ticket[];
+  const run: Awaited<ReturnType<typeof swarm.start<Pull, string>>>;
+  const request: Package.ExecutionRequest & { input: MergeInput };
+  const { runId, input, principalId }: { runId: string; input: Pull; principalId: string };
+  const pulls: Pull[];
   const messages: string[];
   const text: string;
   const outline: string;

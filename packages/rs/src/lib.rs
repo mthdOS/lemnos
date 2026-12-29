@@ -1,4 +1,4 @@
-//! Runs application actions, like refunding a payment, safely when an agent, automation or API
+//! Runs application actions, like merging a pull request, safely when an agent, automation or API
 //! asks for them. See <https://parade.method.computer>.
 
 mod capability;

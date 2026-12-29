@@ -2,7 +2,7 @@
 
 Replacement workers replay saved steps. Interrupted actions default to `unknown`.
 
-A provider can accept a refund before the worker saves its receipt. A crash, timeout or exception can leave the outcome uncertain. Retrying risks a duplicate unless you can establish a [known failure](/results#known-failures) or the provider deduplicates requests.
+A Git host can merge a pull request before the worker saves the result. A crash, timeout or exception can leave the outcome uncertain. Retrying risks a duplicate unless you can establish a [known failure](/results#known-failures) or the provider deduplicates requests.
 
 ## Set `recover`
 
@@ -17,11 +17,11 @@ Choose `recover` for each swarm action according to the provider’s guarantees.
 With `"repeat"`, forward `idempotencyKey` on every attempt. The provider must retain it throughout recovery.
 
 ```ts
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
-  execute: (input, { idempotencyKey }) => payments.refund(input, { idempotencyKey }),
+const mergePull = capability({
+  name: "pulls.merge",
+  input: z.object({ pull: z.number(), lines: z.number() }),
+  authorize: ({ principalId, input }) => mayMerge(principalId, input.pull),
+  execute: (input, { idempotencyKey }) => git.merge(input, { idempotencyKey }),
   recover: "repeat",
 });
 ```
@@ -31,15 +31,15 @@ Retries can overlap the original request. Verify that the provider deduplicates 
 Return `{ result }` for a confirmed operation or `undefined` for an inconclusive lookup.
 
 ```ts
-const sendInvoice = capability({
-  name: "invoices.send",
-  input: z.object({ invoiceId: z.string() }),
-  authorize: ({ principalId }) => maySendInvoices(principalId),
-  execute: ({ invoiceId }, { idempotencyKey }) =>
-    mail.send({ template: "invoice", invoiceId, reference: idempotencyKey }),
+const postComment = capability({
+  name: "comments.post",
+  input: z.object({ pull: z.number(), text: z.string() }),
+  authorize: ({ principalId, input }) => mayComment(principalId, input.pull),
+  execute: ({ pull, text }, { idempotencyKey }) =>
+    git.comment({ pull, text, reference: idempotencyKey }),
   recover: async (_input, { idempotencyKey }) => {
-    const message = await mail.findByReference(idempotencyKey);
-    return message && { result: message };
+    const comment = await git.findComment(idempotencyKey);
+    return comment && { result: comment };
   },
 });
 ```
@@ -63,7 +63,7 @@ Agents can continue after `task.act()` returns `unknown`. Inspect `unknownAction
 ```ts
 const { unknownActions } = await run.outcome();
 for (const key of unknownActions) {
-  await askSupport("Check whether this happened", key);
+  await tellTeam("Check whether this happened", key);
 }
 ```
 

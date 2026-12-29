@@ -4,22 +4,22 @@ Test policy and replay in memory. Test crash recovery against the storage backen
 
 ## Test an action
 
-Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
+Reject an authorized merge above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
 
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createParade, memoryStore } from "@mthd/parade";
 
-test("a large refund needs approval", async () => {
+test("a large change needs approval", async () => {
   const parade = createParade({
     store: memoryStore(),
     approve: () => ({ approved: false }),
   });
-  const outcome = await parade.execute(refundPayment, {
-    principalId: "support_ana",
+  const outcome = await parade.execute(mergePull, {
+    principalId: "merge_ana",
     idempotencyKey: "request-1",
-    input: { paymentId: "pay_1", amount: 5000 },
+    input: { pull: 41, lines: 5000 },
   });
   assert.equal(outcome.status, "rejected");
 });
@@ -31,26 +31,26 @@ Make `execute` throw a plain error. Assert `unknown` and verify that your app re
 
 ## Test an agent
 
-Pass a model stub and test payment client to `createClerk`. Stop the worker in `finally` so failed assertions cannot keep the process alive.
+Pass a model stub and a test Git client to `createReviewer`. Stop the worker in `finally` so failed assertions cannot keep the process alive.
 
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSwarm, memoryStreams } from "@mthd/parade";
 
-test("a broken product gets a refund", async () => {
-  const clerk = createClerk({
-    chooseAmount: async () => 20,
-    refund: async ({ paymentId }) => ({ refundId: `refund_${paymentId}` }),
+test("a change without problems is merged", async () => {
+  const reviewer = createReviewer({
+    findProblem: async () => null,
+    merge: async () => ({ commit: "9f3c2e1" }),
   });
-  const swarm = createSwarm({ streams: memoryStreams(), agents: [clerk] });
+  const swarm = createSwarm({ streams: memoryStreams(), agents: [reviewer] });
   const worker = swarm.work();
   try {
-    const run = await swarm.start(clerk, {
+    const run = await swarm.start(reviewer, {
       runId: "test",
-      principalId: "support_bot",
+      principalId: "merge_bot",
       budget: 10,
-      input: { paymentId: "pay_1", message: "It arrived broken" },
+      input: { pull: 41, lines: 12, diff: "+ total = sum(prices)" },
     });
     const outcome = await run.outcome({ signal: AbortSignal.timeout(30_000) });
     assert(outcome.status === "succeeded");

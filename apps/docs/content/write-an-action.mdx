@@ -2,19 +2,19 @@
 
 Define an action with `capability()` to share validation and authorization rules across standalone and swarm calls.
 
-The refund action below checks access to a payment and requires approval for amounts above 100.
+The action below merges a pull request. It checks access to the pull request, and requires approval above 100 changed lines.
 
 ```ts
 import { capability } from "@mthd/parade";
 import { z } from "zod";
 
-export const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
-  approval: ({ input }) => input.amount > 100,
+export const mergePull = capability({
+  name: "pulls.merge",
+  input: z.object({ pull: z.number(), lines: z.number() }),
+  authorize: ({ principalId, input }) => mayMerge(principalId, input.pull),
+  approval: ({ input }) => input.lines > 100,
   execute: (input, { idempotencyKey, signal }) =>
-    payments.refund(input, { idempotencyKey, signal }),
+    git.merge(input, { idempotencyKey, signal }),
 });
 ```
 
@@ -57,10 +57,10 @@ import { createParade } from "@mthd/parade";
 
 const parade = createParade({ store, approve: askManager });
 
-const outcome = await parade.execute(refundPayment, {
+const outcome = await parade.execute(mergePull, {
   principalId: user.id,
-  idempotencyKey: "refund-order-123",
-  input: { paymentId: "pay_1", amount: 50 },
+  idempotencyKey: "merge-41",
+  input: { pull: 41, lines: 12 },
 });
 ```
 

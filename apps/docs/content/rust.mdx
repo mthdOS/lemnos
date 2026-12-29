@@ -46,7 +46,7 @@ async fn main() -> Result<(), parade::Error> {
     let request = RunRequest {
         run_id: "review-1".into(),
         input: vec!["cart.rs".into(), "login.rs".into()],
-        principal_id: "support_bot".into(),
+        principal_id: "merge_bot".into(),
         budget: 20.0,
     };
     let outcome = swarm.start(&lead, request).await?.outcome().await?;
@@ -68,38 +68,37 @@ use parade::{ActionError, Capability, ConfigurationError, Context, Request};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Refund {
-    payment_id: String,
-    amount: u32,
+struct Merge {
+    pull: u32,
+    lines: u32,
 }
 
 enum Answer {
-    Refunded(String),
-    AlreadyRefunded,
+    Merged(String),
+    Conflict,
 }
 
-async fn call_provider(refund: &Refund, key: &str) -> Result<Answer, std::io::Error> {
-    // Call your payment provider here.
-    Ok(match refund.amount {
-        0 => Answer::AlreadyRefunded,
-        _ => Answer::Refunded(format!("{}-{key}", refund.payment_id)),
+async fn call_git_host(merge: &Merge, key: &str) -> Result<Answer, std::io::Error> {
+    // Call your Git host here.
+    Ok(match merge.lines {
+        0 => Answer::Conflict,
+        _ => Answer::Merged(format!("{}-{key}", merge.pull)),
     })
 }
 
-fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
-    Capability::builder("payments.refund")
-        .authorize(|request: Request<Refund>| async move {
-            request.principal_id.starts_with("support_")
+fn merge_pull() -> Result<Capability<Merge, String>, ConfigurationError> {
+    Capability::builder("pulls.merge")
+        .authorize(|request: Request<Merge>| async move {
+            request.principal_id.starts_with("merge_")
         })
-        .approval(|request: &Request<Refund>| request.input.amount > 100)
-        .execute(|refund: Refund, context: Context| async move {
-            // After `?`, the refund may have gone through. A swarm repeats it, and
+        .approval(|request: &Request<Merge>| request.input.lines > 100)
+        .execute(|merge: Merge, context: Context| async move {
+            // After `?`, the merge may have gone through. A swarm repeats it, and
             // gives `Status::Unknown` if that doesn't help.
-            match call_provider(&refund, &context.idempotency_key).await? {
-                Answer::Refunded(id) => Ok(id),
+            match call_git_host(&merge, &context.idempotency_key).await? {
+                Answer::Merged(commit) => Ok(commit),
                 // The first try gives `Status::Failed`. A repeat stays `Status::Unknown`.
-                Answer::AlreadyRefunded => Err(ActionError::known("Already refunded.")),
+                Answer::Conflict => Err(ActionError::known("There is a merge conflict.")),
             }
         })
         .recover_by_repeating()
@@ -125,14 +124,14 @@ Create [`parade_executions`](/database#use-postgres) once. Pass the connection p
 use parade::{Capability, Parade, Request, Store};
 use sqlx::PgPool;
 
-async fn refund(action: &Capability<u32, String>) -> Result<String, parade::Error> {
-    let pool = PgPool::connect("postgres://localhost/shop").await?;
+async fn merge(action: &Capability<u32, String>) -> Result<String, parade::Error> {
+    let pool = PgPool::connect("postgres://localhost/factory").await?;
     let parade = Parade::builder().store(Store::postgres(pool)).build()?;
 
     let request = Request {
-        input: 50,
-        principal_id: "support_ana".into(),
-        idempotency_key: "refund-order-1001".into(),
+        input: 41,
+        principal_id: "merge_ana".into(),
+        idempotency_key: "merge-41".into(),
     };
     let outcome = parade.execute(action, request).await?;
     Ok(outcome.result?)
@@ -154,9 +153,9 @@ use std::time::Duration;
 
 use parade::{Agent, Approved, ConfigurationError, Decision, Streams, Swarm};
 
-fn build(clerk: &Agent<String, bool>, streams: Streams) -> Result<Swarm, ConfigurationError> {
+fn build(reviewer: &Agent<String, bool>, streams: Streams) -> Result<Swarm, ConfigurationError> {
     Swarm::builder(streams)
-        .agent(clerk)
+        .agent(reviewer)
         .approve(|request| async move {
             println!("Allow {}? {:?}", request.capability, request.approval_id);
             Ok(Decision::PendingFor(Duration::from_secs(3 * 24 * 60 * 60)))
@@ -187,6 +186,6 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 ## Mixed swarms
 
-Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `payment_id` to `paymentId`.
+Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `pull_request` to `pullRequest`.
 
 Either language can replay a task under the same agent name. Match step names and order across implementations or register distinct agents.

@@ -21,12 +21,12 @@ Action names and delegated agent names participate in matching, including an act
 Register both versions under distinct names when changing the order or meaning of existing steps.
 
 ```ts
-const swarm = createSwarm({ streams, agents: [supportV1, supportV2, clerk] });
+const swarm = createSwarm({ streams, agents: [reviewerV1, reviewerV2] });
 
-const run = await swarm.start(supportV2, { runId, principalId, budget: 200, input });
+const run = await swarm.start(reviewerV2, { runId, principalId, budget: 200, input });
 ```
 
-Deploy workers supporting both versions before routing new runs to `supportV2`. Otherwise, new tasks wait for compatible workers.
+Deploy workers supporting both versions before routing new runs to `reviewerV2`. Otherwise, new tasks wait for compatible workers.
 
 Track run IDs and versions yourself. Parade cannot list open runs. Retire the old agent after its last dependent run ends.
 

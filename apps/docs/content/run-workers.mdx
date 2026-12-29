@@ -8,7 +8,7 @@ import { createSwarm, postgresStreams } from "@mthd/parade";
 
 export const swarm = createSwarm({
   streams: postgresStreams({ pool }),
-  agents: [lead, clerk],
+  agents: [lead, reviewer],
 });
 ```
 
@@ -24,7 +24,7 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-Workers claim tasks only for registered agents. You can dedicate a worker pool to each agent. Without a worker for `clerk`, its tasks wait indefinitely.
+Workers claim tasks only for registered agents. You can dedicate a worker pool to each agent. Without a worker for `reviewer`, its tasks wait indefinitely.
 
 ## Start a run
 
@@ -32,10 +32,10 @@ Any connected process can submit the root task. Execution requires a worker.
 
 ```ts
 const run = await swarm.start(lead, {
-  runId: "tickets-2027-01-04",
-  principalId: "support_bot",
+  runId: "pulls-2027-01-04",
+  principalId: "merge_bot",
   budget: 500,
-  input: { tickets },
+  input: { pulls },
 });
 
 const outcome = await run.outcome();
