@@ -1,6 +1,6 @@
 # Handle the result
 
-Inspect `outcome.status` before retrying. Only `succeeded` carries a `result`. Every other status carries an `error`.
+Check `outcome.status` before retrying. Only `succeeded` carries `result`. Other statuses carry `error`.
 
 | Status      | Meaning                                      | Next step                                                 |
 | ----------- | -------------------------------------------- | --------------------------------------------------------- |
@@ -23,35 +23,35 @@ if (outcome.status === "succeeded") {
 }
 ```
 
-Retrying a stored denial, rejection or [known failure](#known-failures) returns the original outcome. Use a new key only when you intend a new attempt.
+Stored denials, rejections and [known failures](#known-failures) persist across retries. A new attempt requires a new key.
 
 `outcome.evidence` identifies the action, principal, request key and execution ID. Its [input fingerprint](/keys#supported-input) can contain sensitive values.
 
 ## Unknown results
 
-If `execute` loses its connection after a refund commits, Parade cannot infer the result from the error. Resolve the original operation first.
+A lost connection can hide a completed refund. Reconcile the original request first.
 
-1. Search the provider by the key sent with the original request.
+1. Search the provider by the original key.
 2. If the provider confirms success, record the receipt and stop.
-3. If no record appears, allow for in-flight requests and delayed indexing. Issue a new key only after confirming that the original request cannot take effect.
+3. Allow for in-flight requests and indexing delays. Issue a new key only after ruling out a late commit.
 
-Once the store records `unknown`, an identical retry returns that status without invoking `execute` again.
+A recorded `unknown` persists across retries without another call to `execute`.
 
 In swarms, [`recover`](/crashes) can resolve uncertainty before the agent receives the outcome.
 
 ### Stopped waiting
 
-`Stopped waiting for an identical request` means this caller aborted or timed out while another caller owned the execution. Query again with the same key to retrieve its eventual result.
+`Stopped waiting for an identical request` means this caller aborted or timed out waiting for a duplicate. Retry with the same key to retrieve the outcome.
 
 ### Unsaved results
 
-A write failure can produce `unknown` even for a denial. Inspect the database error and repeat the original request with the same key. The write may have committed despite a lost response.
+Even a denial can return `unknown` if recording fails. Inspect the database error and retry with the same key. The write may have committed.
 
 `The outcome of this action was not saved` indicates a claim with no final record. [Inspect the claim](/database#crashed-processes) before attempting another execution.
 
 ## Known failures
 
-Throw `knownFailure(error)` when the provider explicitly confirms that no change occurred, such as a declined charge. The caller receives `failed`.
+Throw `knownFailure(error)` only if the provider confirms no change occurred, as with a declined charge. The caller receives `failed`.
 
 ```ts
 import { capability, knownFailure } from "@mthd/parade";
@@ -76,7 +76,7 @@ const chargeCard = capability({
 
 A timeout or HTTP 500 alone cannot establish failure. Treating either as a decline could cause a second charge.
 
-During [`recover: "repeat"`](/crashes), a known failure describes only the repeat. The original attempt can still have succeeded, so the outcome remains `unknown`.
+A known failure during [`recover: "repeat"`](/crashes) says nothing about the original attempt. Its outcome remains `unknown`.
 
 ## Reused keys
 

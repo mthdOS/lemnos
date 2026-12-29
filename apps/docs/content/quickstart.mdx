@@ -12,7 +12,7 @@ bun add @mthd/parade zod
 
 ## Write an action
 
-Save the following code as `refund.mjs`. The action prints the amount instead of contacting a payment service. The first four calls exercise its rules before you use it in a swarm.
+Save this example as `refund.mjs`. It prints refund amounts without contacting a provider. Four standalone calls test the action’s rules.
 
 ```js
 import { capability, createParade, memoryStore } from "@mthd/parade";
@@ -68,13 +68,13 @@ request-2: rejected
 request-3: denied
 ```
 
-Four calls return four outcomes, but `execute` prints once. Both `request-1` calls have the same action name, principal, key and input. The second returns the stored result. `request-2` exceeds 100 and the approval handler rejects it. Bob fails authorization before approval.
+Only one call reaches `execute`. The second `request-1` returns the stored result. `request-2` exceeds 100, so the approval handler rejects it. Bob fails authorization before review.
 
-In an application, derive `principalId` from the authenticated session and [assign a key](/keys) to each operation. Keep the key across retries.
+Derive `principalId` from the authenticated session. [Assign a key](/keys) per operation and reuse it across retries.
 
 ## Run a swarm
 
-Append the following code to `refund.mjs`. The lead delegates one task per ticket. The worker can run both clerk tasks concurrently. Here a string comparison stands in for the model call.
+Append this code to `refund.mjs`. The lead delegates one task per ticket. Two clerks can run concurrently, using a string comparison in place of a model call.
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
@@ -133,7 +133,7 @@ try {
 }
 ```
 
-Run `node refund.mjs` again. The swarm appends the following output.
+Run `node refund.mjs` again. The swarm adds these lines.
 
 ```text
   (sending back $20)
@@ -141,11 +141,11 @@ Run `node refund.mjs` again. The swarm appends the following output.
 Budget spent: 5
 ```
 
-The array follows ticket order. Delegating two tickets costs two units. Each clerk spends one unit on `decide`. Only the first calls `task.act()`, bringing the total to five. The standalone requests run outside this budget.
+Results follow ticket order. Delegation costs two units, the two `decide` steps cost two more and one `task.act()` brings the total to five. Standalone calls use no swarm budget.
 
 ## Next steps
 
-Restarting the process clears both in-memory adapters. To preserve results across restarts, choose storage by call site.
+Both adapters lose state on process exit. Choose durable storage by call site.
 
 - For `swarm.start()`, [persist run and task streams](/postgres), including actions called with `task.act()`.
 - For `parade.execute()`, [persist standalone requests](/database).

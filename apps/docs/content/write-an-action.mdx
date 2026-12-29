@@ -1,6 +1,6 @@
 # Write an action
 
-Define an action with `capability()` to apply the same validation and authorization rules in a swarm and in your application.
+Define an action with `capability()` to share validation and authorization rules across standalone and swarm calls.
 
 The refund action below checks access to a payment and requires approval for amounts above 100.
 
@@ -18,19 +18,19 @@ export const refundPayment = capability({
 });
 ```
 
-Keep `name` stable. A rename gives standalone requests a new identity, so a retry can execute again. Replaying an unfinished task that already called the old name can fail with a step mismatch.
+Keep `name` stable. Renaming an action changes its identity, risking duplicate standalone execution and step mismatches during swarm replay.
 
 ## Check the input
 
-Use a [Standard Schema](https://standardschema.dev) validator such as Zod 3.24+, Valibot 1+ or ArkType 2+. The schema’s output, including defaults and conversions, becomes the input to `authorize`, `approval` and `execute`. It also determines whether [requests match](/keys#matching-requests).
+Use a [Standard Schema](https://standardschema.dev) validator such as Zod 3.24+, Valibot 1+ or ArkType 2+. `authorize`, `approval`, `execute` and [request matching](/keys#matching-requests) use the validated input, including defaults and conversions.
 
 ## Authorize the user
 
-Use `principalId` and the validated resource ID to check access. `authorize` may return a promise. Only `true` grants access. An exception, including a transient lookup failure, produces a stored `denied` outcome. A new authorization attempt requires a new key.
+Check `principalId` against the validated resource ID. `authorize` must return or resolve to `true`. Exceptions, including transient lookup failures, produce a stored `denied` outcome. Reauthorization requires a new key.
 
 ## Require approval
 
-Omit `approval` if authorization is sufficient. Otherwise return a synchronous boolean. Only `false` skips review. A promise triggers review even if it resolves to `false`. An exception returns `rejected` without contacting the [approval handler](/ask-a-person).
+Omit `approval` to skip review. Otherwise, only a synchronous `false` bypasses review. A promise triggers review even if it resolves to `false`. Exceptions return `rejected` without calling the [approval handler](/ask-a-person).
 
 ## Execute the action
 
@@ -42,11 +42,11 @@ Omit `approval` if authorization is sufficient. Otherwise return a synchronous b
 | `idempotencyKey` | Forward the same key to a provider that deduplicates requests. |
 | `signal`         | Pass cancellation to the provider client.                      |
 
-If the connection fails after the provider commits a change, the key lets the provider recognize a retry.
+If the provider commits before a disconnect, the key identifies retries.
 
-Returning a value signals success. Check `response.ok` when using `fetch` because an HTTP 500 still resolves the promise. Return [JSON-compatible data](/database#saved-data) for Postgres and swarms. A result that cannot be saved can leave the outcome `unknown`.
+A return value signals success. Check `response.ok` because `fetch` resolves even on HTTP 500. Postgres and swarms require [JSON-compatible results](/database#saved-data). Serialization failure can produce `unknown`.
 
-A thrown error normally produces `unknown`. Throw [`knownFailure(error)`](/results#known-failures) only when you know the operation had no effect.
+Exceptions normally produce `unknown`. Throw [`knownFailure(error)`](/results#known-failures) only when you know the operation had no effect.
 
 ## Send a request
 

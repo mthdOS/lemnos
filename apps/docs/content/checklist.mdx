@@ -1,12 +1,12 @@
 # Checklist
 
-Verify the failure cases your deployment must handle before sending production traffic.
+Test these failure cases before production.
 
 ## Actions
 
-- Derive `principalId` from the authenticated session. Reject attempts to override it in model output or request data.
-- [Assign a stable key](/keys) per operation. Forward it to the provider and confirm that overlapping requests produce one effect.
-- Persist standalone claims in [`postgresStore()`](/database). Repeat a request from a second process and verify that it receives the original result.
+- Derive `principalId` from the authenticated session. Ignore overrides from model output or request data.
+- [Assign a stable key](/keys) per operation. Forward it to the provider and verify that concurrent retries produce one effect.
+- Persist standalone claims in [`postgresStore()`](/database). Verify that a second process retrieves the original result.
 - Route [`unknown` outcomes](/results#unknown-results) to a reviewer. Monitor [expired claims](/database#crashed-processes) even if no caller retries.
 - Verify that [database failover](/database#database-outages) preserves acknowledged claims.
 - Set [`timeoutMs`](/cancel), forward `signal` and give approval handlers their own deadline.
@@ -14,13 +14,13 @@ Verify the failure cases your deployment must handle before sending production t
 ## Swarms
 
 - For [Postgres](/postgres#outages), verify that the failover target retains committed steps. Restrict [write access](/postgres#restrict-access) to trusted processes.
-- For Ursula, restart the server and verify that [the log survives](/ursula#start-a-server). [Restrict network access](/ursula#restrict-access).
+- Restart Ursula and verify [log persistence](/ursula#start-a-server). [Restrict network access](/ursula#restrict-access).
 - Choose a [recovery policy](/crashes) per action. Confirm that a provider can still resolve keys after your longest expected outage.
-- Configure `approve` on every worker that can execute a protected action. `createSwarm()` has its own handler, independent of `createParade()`.
+- Configure `approve` on every worker handling protected actions. `createSwarm()` and `createParade()` use separate handlers.
 - Authenticate reviewers before forwarding [decisions](/ask-a-person#ask-from-a-swarm). Send a second answer and verify that the first decision stands.
-- Include retries in the [run budget](/run-workers#set-a-budget). Size concurrency across all workers against provider capacity.
+- Budget for [retries](/run-workers#set-a-budget). Size total worker concurrency against provider capacity.
 - Allow [`worker.stop()`](/run-workers#stop-a-worker) to drain current steps. Then [test an abrupt exit](/test#test-a-crash) during an action.
 
 ## Test coverage
 
-The repository’s crash tests exercise workers and storage on one machine with a provider that deduplicates by key. They do not establish behaviour across hosts, during power loss or after promotion of a lagging replica. Repeat the tests with your replication settings and connection pooler.
+Parade’s crash tests run on one machine with a provider that deduplicates by key. Test multi-host recovery, power loss and replica promotion with your own replication settings and connection pooler.

@@ -1,10 +1,10 @@
 # Introduction
 
-Parade is a framework for running agent swarms across one or more servers.
+Parade is a framework for running agent swarms on your compute.
 
-You write each agent as a function and run workers on your own infrastructure. Agents can delegate tasks to one another. Workers claim tasks and save completed steps. All tasks in a run share one budget.
+Write each agent as a function. Agents can delegate tasks to one another. Workers claim tasks and save step results. All tasks in a run share one budget.
 
-If a worker stops, another can replay the task from durable storage. In this example, once the worker has recorded the refund amount, replay uses that amount without calling the model again.
+With durable storage, another worker can replay an interrupted task. Here, replay reuses the saved refund amount without calling the model again.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -22,11 +22,13 @@ const clerk = agent({
 });
 ```
 
-`chooseAmount` calls your model. The step callback can run again if the worker stops before saving the result. Use `task.act()` for an [action](/write-an-action) such as `refundPayment`. Parade checks authorization and any required approval before calling the provider. If the provider accepted a request but the worker lost the response, the default outcome is [`unknown`](/crashes).
+`chooseAmount` calls your model. If the worker stops before saving the result, the call can repeat.
+
+Use `task.act()` for [actions](/write-an-action) such as refunds. Parade checks authorization and any required approval before execution. A lost provider response can leave the outcome [`unknown`](/crashes).
 
 ## Requirements
 
-Install `@mthd/parade` for Node.js 22 or later, or build the [Rust crate](/rust) from source. Both use the same execution rules. Your application supplies any model client it needs.
+Install `@mthd/parade` for Node.js 22+ or build the [Rust crate](/rust) from source. Both share a WebAssembly core. Model clients are optional.
 
 | Workload                                | Storage                                                                    |
 | --------------------------------------- | -------------------------------------------------------------------------- |
@@ -36,7 +38,7 @@ Install `@mthd/parade` for Node.js 22 or later, or build the [Rust crate](/rust)
 
 ## Alternatives
 
-A single model call needs only a model client. Use Parade when tasks delegate work, wait for approval or need to survive a restart. For scheduled starts or timers, use an external scheduler or a workflow engine such as [Temporal](https://temporal.io).
+For a single model call, use your model client directly. Use Parade for delegation, approvals or crash recovery. For timers and scheduled starts, use a scheduler or workflow engine such as [Temporal](https://temporal.io).
 
 ## Next steps
 

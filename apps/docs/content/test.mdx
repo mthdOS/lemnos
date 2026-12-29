@@ -1,10 +1,10 @@
 # Test your app
 
-Use in-memory adapters for policy and replay tests. Test process loss against the storage backend you deploy.
+Test policy and replay in memory. Test crash recovery against the storage backend you deploy.
 
 ## Test an action
 
-Force a negative approval decision on an authorized refund above the threshold. Assert `rejected` to distinguish refusal from an authorization failure.
+Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
 
 ```ts
 import assert from "node:assert/strict";
@@ -25,13 +25,13 @@ test("a large refund needs approval", async () => {
 });
 ```
 
-Give each test a fresh `memoryStore()`. Otherwise a previous outcome can satisfy the request without exercising the handler.
+Use a fresh `memoryStore()` per test to avoid reusing previous outcomes.
 
-Make `execute` throw a plain error in a second test. Assert `unknown` and verify that your application requests reconciliation.
+Make `execute` throw a plain error. Assert `unknown` and verify that your app requests reconciliation.
 
 ## Test an agent
 
-Inject a model stub and a test payment client through `createClerk`. Start a worker and stop it in `finally` so a failed assertion cannot leave the process running.
+Pass a model stub and test payment client to `createClerk`. Stop the worker in `finally` so failed assertions cannot keep the process alive.
 
 ```ts
 import assert from "node:assert/strict";
@@ -61,11 +61,11 @@ test("a broken product gets a refund", async () => {
 });
 ```
 
-`AbortSignal.timeout` bounds the wait for the outcome. Allow enough time for retries and execution. Retry delays alone can take about 16 seconds. Aborting the wait does not cancel the run.
+`AbortSignal.timeout` bounds the wait without cancelling the run. Allow for execution time plus roughly 16 seconds for retries.
 
 ## Test a restart
 
-Make the second step fail on its first attempt. The counters separate a replayed result from a fresh call.
+Fail the second step once. Count callback invocations to distinguish replay from execution.
 
 ```ts
 let reads = 0;
@@ -85,11 +85,11 @@ const flaky = agent({
 });
 ```
 
-Run `flaky` with a budget of at least three units. Expect `reads === 1`, `writes === 2` and a result of `"done"`. Both attempts enter `run`, but only the first invokes the read callback.
+Give `flaky` at least three budget units. Expect `reads === 1`, `writes === 2` and `"done"`. The second attempt reuses the recorded read.
 
 ## Test a crash
 
-Use an isolated database or Ursula server, a test provider that records keys and at least two eligible workers. Inspect provider records independently of the run outcome.
+Use isolated storage, two eligible workers and a test provider that records keys. Verify provider records independently of the run outcome.
 
 | Fault to inject                                               | What to verify                                                                                                |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |

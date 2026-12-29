@@ -1,10 +1,10 @@
 # Ask for approval
 
-Use `approval` to decide when review is required and `approve` to obtain the decision.
+`approval` determines when review is required. `approve` obtains the decision.
 
 ## Ask from your own code
 
-For standalone actions, pass `approve` to `createParade()`. The handler receives the action name, principal, validated input and request key.
+Pass `approve` to `createParade()` for standalone requests. It receives the action name, principal, validated input and key.
 
 ```ts
 const parade = createParade({
@@ -22,7 +22,7 @@ Keep the process alive until the handler returns. If it exits with an unresolved
 
 ## Ask from a swarm
 
-For longer reviews, send the request and return `pending` from the swarm handler. Use `approvalId` to identify the question.
+For deferred review, send the question and return `pending`. Identify it by `approvalId`.
 
 ```ts
 const swarm = createSwarm({
@@ -35,7 +35,7 @@ const swarm = createSwarm({
 });
 ```
 
-A pending task releases its worker. With durable streams, the decision can arrive after all workers restart. Any process connected to the swarm can submit it.
+Pending tasks release their workers. Durable streams preserve the wait across restarts. Any connected process can submit the decision.
 
 ```ts
 app.post("/approvals", async (request, response) => {
@@ -47,9 +47,9 @@ app.post("/approvals", async (request, response) => {
 });
 ```
 
-Authenticate the reviewer and check their authority over the specific request before calling `decide`. Parade accepts decisions from any caller with access to the swarm.
+Verify the reviewer’s identity and authority over this request. Anyone with access to `decide` can submit a decision.
 
-Configure `approve` on every worker. A worker missing the handler rejects requests requiring approval, even if a decision already exists.
+Configure `approve` on every worker. Without it, the worker rejects protected actions even after approval.
 
 | Event                                       | Result                                                                                              |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -60,4 +60,4 @@ Configure `approve` on every worker. A worker missing the handler rejects reques
 | Validated input changes during review       | Parade rejects the action. Keep schema defaults deterministic.                                      |
 | Worker stops after sending a question       | Another worker can call `approve` with the same `approvalId`. Update the existing message on retry. |
 
-For an immediate decision, return `{ approved: true }` or `{ approved: false }` within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Parade records an immediate approval for [recovery](/crashes#approved-actions) just as it records a deferred one.
+For immediate review, return `{ approved: true }` or `{ approved: false }` within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Both immediate and deferred approvals survive [recovery](/crashes#approved-actions).

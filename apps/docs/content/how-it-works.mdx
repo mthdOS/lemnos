@@ -1,10 +1,10 @@
 # How it works
 
-Workers coordinate through ordered event streams. Each run records task ownership and each task records its steps.
+Workers coordinate through ordered event streams. Run streams record task ownership. Task streams record progress.
 
 ## A swarm
 
-`swarm.start()` creates the root task. Each call to `task.delegate()` creates a child task per input. A child can delegate further within the same run budget.
+`swarm.start()` creates the root task. `task.delegate()` creates one child per input. Children can delegate within the same budget.
 
 ```mermaid
 flowchart TB
@@ -20,9 +20,9 @@ flowchart TB
   class app,agents1,agents2,agents3 shaded
 ```
 
-Workers read the same run stream in [Postgres](/postgres) or [Ursula](/ursula). When two workers claim a task, the order of claims in that stream determines ownership. The owner records step results in the task stream.
+Workers share a run stream in [Postgres](/postgres) or [Ursula](/ursula). Stream order determines which worker owns a contested task. The owner records step results in the task stream.
 
-A parent releases its worker while its children run. Once all children finish, a worker calls the parent’s `run` function from the beginning. Completed calls return their recorded results, including child outcomes in input order. Code outside those calls executes again.
+A parent releases its worker while its children run. Once they finish, a worker restarts the parent’s `run` function. Completed steps return saved results, including child outcomes in input order. Code between steps runs again.
 
 ## One action
 
@@ -49,9 +49,9 @@ flowchart TB
 The shaded nodes run application code.
 
 1. Validate the input. Invalid input raises an error before the store receives a claim.
-2. Claim the [request key](/keys#matching-requests). A matching request waits for the existing outcome or returns it immediately. A different validated input under the same identity returns `failed`.
+2. Claim the [request key](/keys#matching-requests). A duplicate waits for the original outcome or returns it immediately. Conflicting validated input returns `failed`.
 3. Call `authorize`. Only `true` permits execution. If the policy requires approval, call `approve` and check its decision.
-4. Call `execute` and record the outcome. The store also retains denials and rejections, so repeating the request cannot prompt another review.
+4. Call `execute` and record the outcome. Stored denials and rejections prevent duplicate reviews.
 
 Inside a swarm, `task.act()` changes how Parade handles storage and failure.
 

@@ -1,6 +1,6 @@
 # Write an agent
 
-Define an agent with a stable name, an input schema and a `run` function that a worker can replay.
+Define an agent with a stable name, an input schema and a replayable `run` function.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -19,7 +19,7 @@ export const clerk = agent({
 });
 ```
 
-The clerk records its decision before requesting a refund. `chooseAmount` is your model call. `refundPayment` is an [action](/write-an-action) that can change the payment record.
+`chooseAmount` calls your model. `task.step()` saves its decision before the [refund action](/write-an-action).
 
 Choose the call by what should happen if the worker stops.
 
@@ -29,11 +29,11 @@ Choose the call by what should happen if the worker stops.
 | `task.act(action, input)`      | Change external state        | Reuse the outcome or apply the [recovery policy](/crashes). |
 | `task.delegate(agent, inputs)` | Distribute independent tasks | Collect the original child outcomes in input order.         |
 
-A worker calls `run` from the beginning after a takeover, delegation or deferred approval. Code between steps runs again. In the clerk above, the comparison with zero runs again even if `chooseAmount` returned a saved value.
+Workers restart `run` after takeover, delegation or deferred approval. Code between steps runs again. The clerk repeats the zero check even when replay supplies the amount.
 
 ## Call the model in a step
 
-If a worker loses the task after receiving a model response but before recording it, another worker can issue the same request. Account for that extra call when estimating model usage.
+Losing a task before saving a model response can trigger a second model call. Budget for both.
 
 Pass `task.signal` to clients that support cancellation so they can stop work on timeout or loss of ownership.
 
@@ -43,7 +43,7 @@ const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.si
 
 ## Run an action
 
-`task.act()` takes the principal from the run and derives a [key](/keys#in-a-swarm) from the step. Inspect the returned [status](/results) before continuing. For example, an unauthorized request returns `denied` and invalid action input returns `failed`. Neither ends the task automatically. Swarm actions never return `cancelled` to the agent.
+`task.act()` inherits the run principal and derives a [step key](/keys#in-a-swarm). Inspect the [status](/results) before continuing. Failed authorization returns `denied` and invalid input returns `failed`. Neither ends the task automatically. Agents never receive `cancelled`.
 
 ## Let the model call actions
 
@@ -67,7 +67,7 @@ const support = agent({
 });
 ```
 
-Implement `askModel` to return the reply text and an optional refund amount. Bind `paymentId` to the original ticket so the model cannot redirect a refund to another payment.
+Have `askModel` return text and an optional refund amount. Take `paymentId` from the ticket so the model cannot redirect refunds.
 
 Each iteration creates a distinct action key. To allow only one refund per payment across iterations or tasks, [deduplicate by payment at the provider](/keys#in-a-swarm).
 
@@ -75,7 +75,7 @@ Each model step and action spends part of the [run budget](/run-workers#set-a-bu
 
 ## Delegate tasks
 
-`task.delegate()` creates one child per input and releases the parent’s worker while the children run. The call returns after every child finishes. Result order follows input order, regardless of completion time.
+`task.delegate()` creates one child per input and releases the parent’s worker. Once all children finish, it returns their outcomes in input order.
 
 ```ts
 const lead = agent({
@@ -92,7 +92,7 @@ const lead = agent({
 });
 ```
 
-Inspect each child’s `status` before reading `result` or `error`. A child failure appears in the array. The parent decides whether to fail, return partial results or delegate more work.
+Check each child’s `status` before reading `result` or `error`. The parent can fail, return partial results or delegate more work.
 
 ## Repeatable steps
 
@@ -102,21 +102,21 @@ Replay matches the name and position of each call. Preserve both across retries 
 - Await each call. Concurrent `task` calls in `Promise.all` fail the task. Delegate independent work, or group repeatable operations in one step if retrying them together is acceptable.
 - Include a stable item ID in the step name when iterating. For example, `task.step("read " + file, () => readFile(file))` makes a change in file order detectable.
 
-For a code review, delegate one task per file and include the commit ID in each input. A replacement worker can then read the same revision. Recording a step result does not preserve a worker’s local files.
+For code review, delegate one task per file with a commit ID. Replacement workers can read the same revision. Parade does not snapshot the worker’s filesystem.
 
-A name mismatch fails the task and reports both names. If two calls share a name and swap positions, replay can silently return the wrong value.
+A mismatch reports both names and fails the task. Swapping identically named calls can silently return the wrong value.
 
 ## Return plain data
 
 Inputs and results cross a JSON boundary. Dates become strings, so use a schema such as `z.coerce.date()` to restore them. `Map` and `Set` become empty objects and `NaN` becomes `null`. A `bigint` normally fails the task. For `task.act()`, a `bigint` in the input returns `failed` and one in the result returns `unknown`.
 
-Branch on an error’s `name` or `message`. Replay restores only those fields, so `instanceof` can give a different answer after a restart.
+Replay restores only the error’s `name` and `message`. Avoid `instanceof`.
 
 ## Failed steps
 
 An uncaught step error causes a retry. Three failures at the same step fail the task with the last error. Ten consecutive worker losses at one step also fail the task.
 
-If you catch the error and continue, replay throws the recorded error at the same call. This keeps the fallback path stable.
+Catching an error and continuing records it for replay. Replaying that call throws the saved error and preserves the fallback path.
 
 ```ts
 let summary: string;

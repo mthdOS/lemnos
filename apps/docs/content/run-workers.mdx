@@ -1,6 +1,6 @@
 # Run workers
 
-Start a worker in each process that should claim tasks. All processes in the swarm must use the same streams.
+Start workers in any process connected to the swarm’s streams.
 
 ```ts
 // swarm.ts
@@ -12,7 +12,7 @@ export const swarm = createSwarm({
 });
 ```
 
-Connect `pool` to the database containing the [swarm tables](/postgres), or configure [Ursula](/ursula). Call `work()` in the processes that will execute agents.
+Connect `pool` to the [swarm database](/postgres) or configure [Ursula](/ursula). Start each worker with `work()`.
 
 ```ts
 // worker.ts
@@ -24,11 +24,11 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-Workers claim tasks only for agents they register. You can run separate pools for different agents. If no worker registers `clerk`, every task delegated to `clerk` waits indefinitely.
+Workers claim tasks only for registered agents. You can dedicate a worker pool to each agent. Without a worker for `clerk`, its tasks wait indefinitely.
 
 ## Start a run
 
-Submit the root task from any process connected to the swarm. At least one worker must be running to make progress.
+Any connected process can submit the root task. Execution requires a worker.
 
 ```ts
 const run = await swarm.start(lead, {
@@ -41,15 +41,15 @@ const run = await swarm.start(lead, {
 const outcome = await run.outcome();
 ```
 
-Persist `runId` in your application. Parade has no API to list runs. To reconnect from another process or retry after losing the reply, call `start` with the same ID, agent, input, principal and budget. You get a handle to the existing run.
+Persist `runId` in your app. Parade cannot list runs. To reconnect or retry after a lost response, call `start` with the same ID, agent, input, principal and budget.
 
-Set `principalId` from trusted application state. All child tasks inherit it for authorization.
+Set `principalId` from trusted application state. All tasks inherit it.
 
-`run.outcome()` resolves with the root task’s `status` and `result` or `error`. Check `spent` for total budget use and [`unknownActions`](/crashes#unknown-actions) for unresolved requests, even on success.
+`run.outcome()` returns the root task’s status, result or error, and total `spent`. Check [`unknownActions`](/crashes#unknown-actions) even on success.
 
 ## Set a budget
 
-`budget` limits the total cost of work across the root task and all its descendants. Parade charges before starting a call. Units are application-defined and do not track tokens or currency automatically.
+`budget` covers the entire run. Parade charges before each call. You define the units. Parade does not meter tokens or currency.
 
 | Call              | Cost                          |
 | ----------------- | ----------------------------- |
@@ -61,19 +61,19 @@ Set `principalId` from trusted application state. All child tasks inherit it for
 await task.step("write the report", () => askLargeModel(outline), { cost: 20 });
 ```
 
-Reading a saved result costs nothing. Retrying an unfinished step charges its cost again.
+Replay is free for saved steps. Retrying unfinished work incurs the same cost again.
 
 If the next call exceeds the balance, its task fails. Other tasks can still use the remaining units.
 
 ## Set the concurrency
 
-`concurrency` limits active tasks per worker and defaults to 10. Four workers at the default can run up to 40 tasks across their runs. Increasing the worker count does not enforce a shared limit on provider requests.
+`concurrency` defaults to 10 tasks per worker. Four workers can run 40 tasks concurrently across runs. Enforce provider rate limits separately.
 
-CPU-intensive work can block the event loop long enough to miss heartbeats. At the default silence threshold another worker can reclaim the task after roughly 10 to 15 seconds. Use a [worker thread](https://nodejs.org/api/worker_threads.html) or increase `silentAfterMs` consistently across workers.
+CPU-intensive work can block heartbeats. By default, another worker can reclaim the task after roughly 10 to 15 seconds of silence. Use a [worker thread](https://nodejs.org/api/worker_threads.html) or raise `silentAfterMs` on all workers.
 
 ## Set a time limit
 
-`stepTimeoutMs` defaults to 600,000 ms. Set it above the expected duration of a single step. An ordinary step timeout counts toward the three failures allowed at that position.
+`stepTimeoutMs` defaults to 600,000 ms. Allow time for your slowest step. An ordinary step timeout counts toward the three-failure limit at that position.
 
 For actions, authorization, approval and execution share a timeout. If a person needs longer, return [`pending`](/ask-a-person#ask-from-a-swarm) to release the worker and apply the approval deadline instead.
 
@@ -81,13 +81,13 @@ The provider may complete an action after the timeout. Choose a [recovery policy
 
 ## Stop a worker
 
-On shutdown, call `worker.stop()` to stop claiming tasks and release active tasks at their next step boundary. After a hard kill, another worker must first detect the silence. It can retry unfinished work and apply [action recovery](/crashes).
+`worker.stop()` stops new claims and releases tasks at step boundaries. After a hard kill, another worker must detect silence before retrying unfinished steps or applying [action recovery](/crashes).
 
-Allow enough termination grace time for the slowest current step. `stop()` waits for current steps but can return while an action that already timed out is still running.
+Allow time for the slowest active step to finish. `stop()` can return while a timed-out action is still running.
 
 ## Log errors
 
-Use `onError` for storage failures and [incompatible run records](/deploy#update-parade). It does not receive errors thrown by agent code. Only the last error survives in a failed task’s outcome. To capture each attempt, log and rethrow inside the step.
+`onError` reports storage failures and [incompatible records](/deploy#update-parade). It skips agent exceptions. A failed task retains only its last error. To capture every agent failure, log and rethrow inside the step.
 
 ```ts
 const answer = await task.step("ask", async () => {

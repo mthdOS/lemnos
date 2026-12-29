@@ -1,12 +1,12 @@
 # Recover from crashes
 
-A replacement worker replays recorded steps. An interrupted action needs a separate recovery decision.
+Replacement workers replay saved steps. Interrupted actions default to `unknown`.
 
-Suppose the provider accepts a refund and the worker dies before saving the receipt. A second refund could duplicate the first. A timeout or an exception from `execute` leaves the same uncertainty unless you can establish a [known failure](/results#known-failures).
+A provider can accept a refund before the worker saves its receipt. A crash, timeout or exception can leave the outcome uncertain. Retrying risks a duplicate unless you can establish a [known failure](/results#known-failures) or the provider deduplicates requests.
 
 ## Set `recover`
 
-Set `recover` on each action used with `task.act()`. Choose according to the guarantees of the external service.
+Choose `recover` for each swarm action according to the provider’s guarantees.
 
 | `recover`  | Behaviour                                                   | Requirement                                            |
 | ---------- | ----------------------------------------------------------- | ------------------------------------------------------ |
@@ -14,7 +14,7 @@ Set `recover` on each action used with `task.act()`. Choose according to the gua
 | `"repeat"` | Call the action again with the original input and key       | Provider deduplicates concurrent and repeated requests |
 | Function   | Look up the original result without calling `execute` again | Provider can search by key                             |
 
-With `"repeat"`, forward `idempotencyKey` on the first call and every retry. The provider must retain the key throughout the recovery window.
+With `"repeat"`, forward `idempotencyKey` on every attempt. The provider must retain it throughout recovery.
 
 ```ts
 const refundPayment = capability({
@@ -26,9 +26,9 @@ const refundPayment = capability({
 });
 ```
 
-The original request can still be in flight when the retry arrives. Verify that the provider handles overlapping calls with the same key.
+Retries can overlap the original request. Verify that the provider deduplicates concurrent calls.
 
-For lookup, return `{ result }` when the provider confirms the operation. Return `undefined` if you cannot yet determine the outcome.
+Return `{ result }` for a confirmed operation or `undefined` for an inconclusive lookup.
 
 ```ts
 const sendInvoice = capability({
@@ -44,7 +44,7 @@ const sendInvoice = capability({
 });
 ```
 
-A missing record can mean the provider has yet to index the request. Parade retries the lookup up to five times over roughly six seconds, then returns `unknown` if no lookup resolves it.
+Indexing delays can hide completed requests. Parade attempts up to five lookups over roughly six seconds before returning `unknown`.
 
 The same five-attempt limit applies to `"repeat"`. An unsuccessful repeat cannot rule out success on the first attempt.
 
@@ -52,13 +52,13 @@ Standalone `parade.execute()` calls ignore `recover`. [Reconcile those outcomes]
 
 ## Approved actions
 
-A repeat reuses an approval whether it arrived immediately through `approve` or later through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
+Repeats reuse approvals from `approve` and [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
 
 The approval covers the validated input. If an updated schema changes that input, or an action now requires approval that it never received, Parade leaves the original outcome `unknown`.
 
 ## Unknown actions
 
-`task.act()` returns `unknown` to the agent. The agent can continue, so check `unknownActions` even when the run succeeds.
+Agents can continue after `task.act()` returns `unknown`. Inspect `unknownActions` even on success.
 
 ```ts
 const { unknownActions } = await run.outcome();
@@ -67,4 +67,4 @@ for (const key of unknownActions) {
 }
 ```
 
-Search the provider’s records with each key or your mapping to a provider-specific key. Starting a new run creates new action keys and can repeat work that already succeeded.
+Search the provider by key, translating to provider keys if needed. A new run generates fresh keys and can duplicate completed work.

@@ -26,7 +26,7 @@ function capability<Schema extends StandardSchemaV1, Result>(definition: {
 }): Capability<SchemaOutput<Schema>, Result>;
 ```
 
-`StandardSchemaV1` denotes a [Standard Schema](https://standardschema.dev) validator. `SchemaOutput` denotes its inferred output after validation. These types describe the signature and are private to the package.
+`StandardSchemaV1` represents a [Standard Schema](https://standardschema.dev) validator. `SchemaOutput` is its inferred output type. Both types are internal.
 
 | Field       | Contract                                                                             |
 | ----------- | ------------------------------------------------------------------------------------ |
@@ -63,7 +63,7 @@ type Recovery<Input, Result> =
 
 ## createParade()
 
-Returns a client for standalone requests. Reuse it across calls that share storage and approval policy.
+Returns a standalone client. Reuse it for requests with the same store and approval policy.
 
 ```ts signature
 function createParade(options: {
@@ -106,9 +106,9 @@ type ExecutionRequest = {
 };
 ```
 
-The request accepts `unknown` input. The action schema validates it at runtime before the store claims the key.
+The schema validates `input` at runtime before the claim. Its TypeScript type is `unknown`.
 
-[Validation and claim errors](/results#thrown-errors) reject the promise before this caller executes the action. A database error while waiting for another execution can also reject the promise.
+[Validation and claim errors](/results#thrown-errors) reject the promise before execution. Waiting for a duplicate can also surface database errors.
 
 ```ts
 type ExecutionResult<Result> =
@@ -141,7 +141,7 @@ type ExecutionEvidence = {
 
 ## knownFailure()
 
-Throw the returned wrapper from `execute` to report a [confirmed failure](/results#known-failures). A timeout alone does not establish that the operation had no effect.
+Throw this wrapper from `execute` for a [confirmed failure](/results#known-failures). A timeout alone is inconclusive.
 
 ```ts signature
 function knownFailure(cause: unknown): Error;
@@ -174,7 +174,7 @@ type StoredExecution = ExecutionResult<unknown>;
 
 ## postgresStore()
 
-Stores standalone executions in [`parade_executions`](/database#use-postgres) so processes sharing the table can deduplicate requests.
+Deduplicates standalone requests across processes using [`parade_executions`](/database#use-postgres).
 
 ```ts signature
 function postgresStore(options: PostgresOptions): ExecutionStore;
@@ -191,11 +191,11 @@ type PostgresOptions = {
 };
 ```
 
-Each `query` must commit its writes before resolving. A transaction controlled by the caller can roll back a claim after the external effect.
+Each `query` must commit before resolving. An enclosing transaction could roll back a claim after execution.
 
 ## memoryStore()
 
-Returns a process-local store for tests. Each instance has independent records and loses them on restart.
+Returns an isolated in-memory store for tests. Records disappear on process exit.
 
 ```ts signature
 function memoryStore(): ExecutionStore;

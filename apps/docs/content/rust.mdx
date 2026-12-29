@@ -1,8 +1,8 @@
 # Rust
 
-The Rust crate uses the same WebAssembly rules as TypeScript and can share both swarm streams and standalone execution records.
+Rust and TypeScript share a WebAssembly core and can use the same swarm streams and execution store.
 
-Use Rust 1.94 or later. Clone [Parade](https://github.com/mthdOS/parade), [build the shared rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md) and point your application’s `Cargo.toml` at the local crate. The examples also use Tokio and Serde.
+With Rust 1.94+, clone [Parade](https://github.com/mthdOS/parade), [compile the rules](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md) and add the local crate, Tokio and Serde to `Cargo.toml`.
 
 ```toml
 [dependencies]
@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 
 ## Run a swarm
 
-The lead delegates one review per file and counts successful child tasks. Start [Ursula](/ursula) on port 4437 before running the example.
+Start [Ursula](/ursula) on port 4437. The lead delegates one review per file and counts successful reviews.
 
 ```rust no_run
 use parade::{Agent, RunRequest, Swarm, Task, Ursula, WorkerOptions};
@@ -107,7 +107,7 @@ fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
 }
 ```
 
-Call the action with `task.act()`. For [recovery](/crashes), use `.recover_by_repeating()` only with a provider that deduplicates by key. Use `.recover(…)` to look up an earlier result.
+Call `task.act()` to execute the action. For [recovery](/crashes), use `.recover(…)` to look up the result or `.recover_by_repeating()` if the provider deduplicates by key.
 
 ## Run an action without a swarm
 
@@ -139,11 +139,11 @@ async fn refund(action: &Capability<u32, String>) -> Result<String, parade::Erro
 }
 ```
 
-For PgBouncer transaction pooling, set `max_prepared_statements` above zero so SQLx can reuse prepared statements.
+Set PgBouncer’s `max_prepared_statements` above zero for SQLx prepared statements in transaction pooling mode.
 
-Share a client across requests. TypeScript services using the same table can retrieve the Rust outcome when action name, principal, key and validated JSON input match.
+Reuse the client. TypeScript can retrieve a Rust outcome from the same table when action name, principal, key and validated JSON input match.
 
-Omitting `.store(…)` selects process-local memory. Restarting clears its claims.
+The default in-memory store loses claims on process exit.
 
 ## Ask for approval
 
@@ -188,4 +188,4 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `payment_id` to `paymentId`.
 
-With the same agent name, either language may replay a task started by the other. Keep the step sequence and names identical. Use separate agent names if the implementations diverge.
+Either language can replay a task under the same agent name. Match step names and order across implementations or register distinct agents.

@@ -1,6 +1,6 @@
 # Cancel an action
 
-Abort a standalone request before `execute` starts. Once execution begins, cancellation depends on the action.
+Abort a standalone request before `execute` starts. After that, cancellation is cooperative.
 
 Pass an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) per request, set `timeoutMs` on `createParade()`, or use both.
 
@@ -16,7 +16,7 @@ const outcome = parade.execute(refundPayment, {
 controller.abort();
 ```
 
-The timeout starts with the request. By default there is no deadline. Aborting signals cancellation but does not interrupt an authorization or approval handler.
+The optional timeout starts with the request. Cancellation does not interrupt `authorize` or `approve`.
 
 ## Results
 
@@ -30,11 +30,11 @@ The status depends on which operation observes the abort.
 | `execute` throws                           | `unknown` unless `knownFailure()` establishes `failed`                                                            |
 | Waiting for another caller                 | `unknown` if the wait ends first. The other execution continues. If its result arrives first, return that result. |
 
-After `cancelled`, retry with the same key and a fresh signal. A previous request may own the key. If the store returns a recorded cancellation, use a new key to start a new attempt.
+After `cancelled`, retry with the same key and a fresh signal to check for an earlier execution. A stored cancellation requires a new key.
 
 ## Pass the signal
 
-Forward `context.signal` to the client doing the work. Parade waits for `execute` to return or throw.
+Forward `context.signal` to the provider client. Parade waits for `execute` to settle.
 
 ```ts
 const readInvoice = capability({
@@ -55,6 +55,6 @@ A client that ignores the signal can keep the request open past `timeoutMs`.
 
 ## In a swarm
 
-Workers use [`stepTimeoutMs`](/run-workers#set-a-time-limit) for steps and actions. An action timeout, even during authorization, invokes [recovery](/crashes). Without a recovery policy the agent receives `unknown`. Swarm actions do not expose `cancelled`.
+Workers apply [`stepTimeoutMs`](/run-workers#set-a-time-limit) to steps and actions. Action timeouts trigger [recovery](/crashes) even during authorization. The default outcome is `unknown`. Agents never receive `cancelled`.
 
-Aborting `run.outcome()` stops only that caller’s wait. Parade has no per-run cancellation API. [Stopping a worker](/run-workers#stop-a-worker) releases its tasks for another worker. The run ends when the root task finishes.
+Aborting `run.outcome()` cancels only the wait. [Stopping a worker](/run-workers#stop-a-worker) releases its tasks. Runs end with the root task and cannot be cancelled individually.

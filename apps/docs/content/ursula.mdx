@@ -1,10 +1,10 @@
 # Set up Ursula
 
-Use [Ursula](https://github.com/tonbo-io/ursula) to persist swarm events on a dedicated stream server.
+Persist swarm events on a dedicated [Ursula](https://github.com/tonbo-io/ursula) server.
 
-Workers follow live streams over HTTP. [Postgres](/postgres) stores the same kinds of events in tables and polls for changes.
+Workers follow live streams over HTTP. The [Postgres adapter](/postgres) polls for changes.
 
-For single-process tests, `memoryStreams()` needs no server and discards all events on exit.
+For single-process tests, `memoryStreams()` discards events on exit.
 
 ## Start a server
 
@@ -44,7 +44,7 @@ docker run -d --name ursula --restart unless-stopped -p 127.0.0.1:4437:4437 \
   ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1
 ```
 
-This configuration targets Ursula 0.13.0. Choose `core_count` and `group_count` before initializing the volume. Changing either prevents startup with the existing data.
+Set `core_count` and `group_count` before initializing the volume. Ursula 0.13.0 cannot reopen existing data with different values.
 
 The port binds to localhost. For remote workers, bind to a private interface such as `-p 10.0.0.5:4437:4437` and restrict network access. For node redundancy, [deploy a cluster](https://ursula.tonbo.io/docs/deploy-cluster) of three or five servers.
 
@@ -59,11 +59,11 @@ const swarm = createSwarm({
 });
 ```
 
-Use one bucket per swarm and environment. Parade creates it on first use. Names must contain 4 to 64 lowercase letters, digits, hyphens or underscores and cannot begin with `__`.
+Parade creates the bucket on first use. Isolate swarms and environments by bucket. Use 4 to 64 lowercase letters, digits, hyphens or underscores. Avoid the reserved `__` prefix.
 
 ## Restrict access
 
-Ursula provides no authentication. Any client with network access can read results, start runs and approve requests. Restrict access to a private network or authenticate through a proxy. `headers` supplies the proxy credentials on every request.
+Ursula has no authentication. Any connected client can read results, start runs and approve actions. Restrict network access or use an authenticating proxy. Pass proxy credentials in `headers` for every request.
 
 ```ts
 const streams = ursulaStreams({
@@ -77,9 +77,9 @@ const streams = ursulaStreams({
 
 Parade retries transient failures for up to one minute. Workers then report the error through `onError` and keep trying. Callers of `swarm.start()`, `swarm.decide()` and `run.outcome()` receive `Ursula did not answer for a minute` and can retry with the same identifiers.
 
-An external action can finish while storage is offline. If Parade cannot record its outcome, [`recover`](/crashes) determines the next attempt. Repeating an unsaved ordinary step incurs its cost again.
+Actions may finish during outages. [`recover`](/crashes) handles unsaved outcomes. Retrying an unsaved step incurs its cost again.
 
-After a cluster leader change, a live connection can remain open without delivering events. A process that has not written to the run since the change may take up to 30 seconds to observe a task, approval or `run.outcome()` result. A writer typically detects the change within two seconds.
+After a leader change, an open connection can stop delivering events. Processes that have not written to the run since the change can see tasks, approvals or `run.outcome()` results up to 30 seconds late. Writers typically detect changes within two seconds.
 
 ## Storage limits
 
@@ -94,7 +94,7 @@ Parade retains four kinds of streams.
 | `task-{runId}-{taskId}` | Recorded steps and action outcomes         |
 | `worker-{id}`           | Worker heartbeats                          |
 
-Ursula limits `bucket/stream` to 122 bytes. For longer paths, Parade truncates the stream name and appends a period followed by the first 32 hexadecimal digits of the full name’s SHA-256 hash.
+Ursula limits `bucket/stream` to 122 bytes. Parade shortens longer names with a suffix consisting of a period and the first 32 hex digits of the full name’s SHA-256 hash.
 
 For a completed run, read its `claim` events to identify every task. Ursula cannot list the streams for you. Delete each task stream before deleting the run stream. The following example assumes the only task is `0`.
 
@@ -104,8 +104,8 @@ curl -X DELETE http://127.0.0.1:4437/support/task-tickets-2027-01-04-0
 curl -X DELETE http://127.0.0.1:4437/support/run-tickets-2027-01-04
 ```
 
-Keep `runs`. A leftover task stream can supply stale results if you reuse a run ID. Even after complete cleanup, a provider may still recognize the original action keys. Assign a fresh ID to a new job.
+Keep `runs`. Leftover task streams can return stale results. Even after complete cleanup, providers may retain action keys. Give new jobs fresh IDs.
 
 ## Large runs
 
-Every worker replays every open run’s history. Partition large jobs at independent boundaries to limit the history per run.
+Each worker reads every open run’s history. Split independent batches into separate runs to bound history per run.

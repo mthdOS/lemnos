@@ -2,11 +2,11 @@
 
 Use `postgresStreams()` to share runs, task claims and saved steps across workers.
 
-Choose one backend for the lifetime of a run. If you already operate Postgres, the swarm can use your existing pool. [Ursula](/ursula) is an alternative for new runs.
+Reuse your existing Postgres pool. Each run stays on one backend. You can choose [Ursula](/ursula) for new runs.
 
 ## Create the tables
 
-Add both tables in one migration. Each append updates the stream’s position and inserts a batch of events in the same SQL statement. Concurrent writers serialize on the row for that stream. `length` holds the latest position, so it is not an event count.
+Create both tables in one migration. Each append advances the stream position and inserts an event batch in one statement. Writers serialize on the stream row. `length` stores the latest position, not the event count.
 
 ```sql
 create table parade_streams (
@@ -39,25 +39,25 @@ const swarm = createSwarm({
 });
 ```
 
-The same pool can serve [standalone actions](/database), which use a separate table. `task.act()` uses only the stream tables.
+[Standalone actions](/database) can share the pool but require a separate table. `task.act()` uses only the stream tables.
 
 Keep stream writes outside application transactions. Workers need to observe committed claims before they can act on them.
 
-Each pair of tables represents one swarm. Isolate environments in separate databases or select a separate schema with `search_path` on every connection.
+Each swarm needs its own two tables. Isolate environments by database or set `search_path` on every connection to select a separate schema.
 
 ## Restrict access
 
-The tables contain readable inputs, results and approval records. Grant access only to trusted application and worker processes. A writer can inject tasks or approve actions.
+These tables expose inputs, results and approvals. Restrict access to trusted apps and workers. Writers can inject tasks or approve actions.
 
 ## How quickly workers see changes
 
-The adapter batches reads across watched streams. After receiving events it polls again after 5 ms. During idle periods the delay doubles from 50 ms to a maximum of one second. Allow for that polling delay plus query time when measuring how quickly a worker sees a task or decision.
+The adapter batches reads across streams. After receiving events, it waits 5 ms before polling again. When idle, the interval doubles from 50 ms up to one second. Detection latency includes both the polling delay and query time.
 
 ## Outages
 
 Transient query errors trigger retries for up to a minute. Workers then report the failure through `onError` and keep trying. `swarm.start()`, `swarm.decide()` and `run.outcome()` throw `Postgres did not answer for a minute`. Retry with the original identifiers. Permanent errors such as a missing table fail immediately.
 
-A running action can still complete during an outage. If Parade cannot persist its outcome within the retry window, [action recovery](/crashes) applies. An unfinished ordinary step can run again and spend budget again.
+An action can finish during an outage. If its outcome remains unsaved after retries, [action recovery](/crashes) applies. Retries consume additional budget.
 
 Losing an acknowledged claim during failover can cause a second execution. Use synchronous replication to the failover target and keep synchronous commits enabled.
 
@@ -84,10 +84,10 @@ events as (
 delete from parade_streams where name in (select name from names);
 ```
 
-Reusing a deleted `runId` can reproduce the same action keys. A provider that retained those keys may return old results. Use a fresh ID for a new job.
+Reusing a deleted `runId` can regenerate old action keys and retrieve stale provider results. Use a fresh ID for each job.
 
 Preserve `runs`, the shared run index. Remove a `worker-` stream only after that worker stops.
 
 ## Large runs
 
-Each worker reads the full history of every open run. Split independent batches into separate runs to bound the history of any one run. Each batch gets its own budget.
+Each worker reads every open run’s full history. Split independent batches into separate runs to bound history per run. Each run has its own budget.

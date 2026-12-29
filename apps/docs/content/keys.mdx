@@ -1,8 +1,8 @@
 # Choose a key
 
-Assign one `idempotencyKey` to each logical operation. Reuse it when retrying an identical request.
+Assign each operation an `idempotencyKey`. Reuse it across retries.
 
-Pick an identifier that already exists before the first attempt.
+Choose a stable identifier before the first attempt.
 
 | Operation            | Key source                                                   |
 | -------------------- | ------------------------------------------------------------ |
@@ -11,13 +11,13 @@ Pick an identifier that already exists before the first attempt.
 | Form submission      | ID generated when the form opens                             |
 | Queue delivery       | Original message ID                                          |
 
-Generate the key in application code and keep it across network retries and process restarts. A new model-generated value or random ID on each attempt defeats deduplication.
+Generate keys in application code and retain them across restarts. A fresh key bypasses deduplication.
 
 ## In a swarm
 
-`task.act()` derives its key from the run, task and step. Replaying that step preserves the key.
+`task.act()` derives its key from the run, task and step. Replay preserves it.
 
-Two tasks that refund the same payment have different keys. So do two steps in a loop or two runs with different IDs. If a payment permits only one refund, key the provider request by payment ID.
+Separate tasks, loop iterations and runs generate distinct keys. To allow only one refund per payment, use the payment ID in the provider key.
 
 ```ts
 const refundPayment = capability({
@@ -29,13 +29,13 @@ const refundPayment = capability({
 });
 ```
 
-Record the mapping between the two keys. [`unknownActions`](/crashes#unknown-actions) lists Parade’s keys, while the provider indexes refunds by payment ID in this example.
+Save both keys together. Use the Parade key in [`unknownActions`](/crashes#unknown-actions) to find the provider key.
 
-Swarm recovery uses the original recorded input. The swarm converts values to [JSON](/write-an-agent#return-plain-data) before validation. The remaining sections describe standalone `parade.execute()` requests.
+Swarms convert input to [JSON](/write-an-agent#return-plain-data) before validation and reuse recorded input during recovery. The remaining sections cover `parade.execute()`.
 
 ## Matching requests
 
-The execution store looks up a tuple of action name, `principalId` and `idempotencyKey`.
+The store identifies requests by action name, `principalId` and `idempotencyKey`.
 
 | Match                                 | Result                                                        |
 | ------------------------------------- | ------------------------------------------------------------- |
@@ -43,15 +43,15 @@ The execution store looks up a tuple of action name, `principalId` and `idempote
 | Same tuple, different validated input | Return `failed`. Leave the original record intact.            |
 | Different name, principal or key      | Process a new request, even for the same payment.             |
 
-Defaults affect the comparison. Adding a default in a deployment or generating timestamps during validation can turn an otherwise identical retry into a conflict.
+New schema defaults or generated timestamps can change validated input and cause a conflict on retry.
 
 ## Key lifetime
 
-A key remains effective until its [record is removed](/database#delete-old-requests). Check the provider’s retention period separately.
+Deduplication ends when you [delete the record](/database#delete-old-requests). Check the provider’s retention period separately.
 
 ## Supported input
 
-Parade compares a stable text representation of the validated input. Object property order and properties whose value is `undefined` do not affect the comparison.
+Parade compares validated input as text, ignoring object property order and properties set to `undefined`.
 
 Supported values include strings, finite numbers, booleans, `null`, arrays, plain objects, dates and `bigint`. Convert unsupported values in the schema. For example, `NaN`, `Infinity`, `Map`, `Set`, `URL`, functions and `undefined` array elements raise `UnfingerprintableValueError`.
 
@@ -62,4 +62,4 @@ const input = z.object({
 });
 ```
 
-Treat `outcome.evidence.inputFingerprint` as input data. It may include customer details. `postgresStore()` hashes the fingerprint before storing it, but that protection does not extend to application logs.
+`outcome.evidence.inputFingerprint` may expose customer data in logs. `postgresStore()` persists only its hash.

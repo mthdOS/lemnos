@@ -2,11 +2,11 @@
 
 Use `postgresStore()` to deduplicate standalone `parade.execute()` requests across processes and restarts.
 
-`memoryStore()` keeps records only in the current process. Swarms store `task.act()` outcomes in their [Postgres](/postgres) or [Ursula](/ursula) streams, so a swarm alone needs no execution table.
+`memoryStore()` loses records on process exit. Swarms record `task.act()` outcomes in [Postgres](/postgres) or [Ursula](/ursula) streams without an execution table.
 
 ## Use Postgres
 
-Add the following migration. The unique constraint lets one caller claim a request even if multiple processes submit it concurrently.
+Add this migration. The unique constraint ensures only one concurrent caller can claim a request.
 
 ```sql
 create table parade_executions (
@@ -25,7 +25,7 @@ create table parade_executions (
 );
 ```
 
-Install [`pg`](https://node-postgres.com) in your application and pass a pool to the store.
+Install [`pg`](https://node-postgres.com) and pass a pool to the store.
 
 ```ts
 import { createParade, postgresStore } from "@mthd/parade";
@@ -37,9 +37,9 @@ pool.on("error", console.error); // Without this, a dropped connection ends the 
 const parade = createParade({ store: postgresStore({ pool }), approve: askManager });
 ```
 
-Parade accepts a compatible `query` implementation. [Rust services](/rust#run-an-action-without-a-swarm) can share the table with TypeScript services.
+Any compatible `query` implementation works. [Rust](/rust#run-an-action-without-a-swarm) and TypeScript can share the table.
 
-Connect to the primary. Use a pool outside your application transaction. Rolling back a claim after the provider commits would allow the next request to repeat the operation.
+Use a primary connection outside application transactions. Rolling back a claim after the provider commits can cause duplicate execution.
 
 ## Saved data
 
@@ -49,11 +49,11 @@ Connect to the primary. Use a pool outside your application transaction. Rolling
 | Result          | JSON text               | The first caller receives the return value. Subsequent callers receive the JSON copy, so a date becomes a string. |
 | Error           | Name and message        | Other properties and the error class are lost.                                                                    |
 
-A result that cannot be encoded, such as a `bigint`, produces `unknown` for both callers. Limit access to the table because results and error messages can contain the original data.
+Unencodable results such as `bigint` produce `unknown` for both callers. Restrict table access. Results and errors may expose input data.
 
 ## Crashed processes
 
-The owner renews `alive_until` every 10 seconds. After 30 seconds without renewal, a duplicate receives `unknown`. An expired claim does not grant permission to run the action again.
+The owner renews `alive_until` every 10 seconds. After 30 seconds without renewal, duplicates return `unknown`. Expiry never authorizes re-execution.
 
 Find recorded uncertainties and expired claims with no outcome.
 
@@ -84,7 +84,7 @@ A successful `value` holds the JSON result. For other statuses, store an error a
 
 ## Delete old requests
 
-The store has no automatic expiry. Retain rows through the longest retry window, including queue redeliveries and manual replays. Deletion ends deduplication for that key.
+Rows never expire automatically. Retain them through the longest retry window, including queue redeliveries and manual replays. Deletion ends deduplication.
 
 ## Use another database
 
@@ -98,7 +98,7 @@ Match on action name, principal and key. Compare `inputFingerprint` only after m
 | `{ status: "existing", outcome }`     | The fingerprint matches. Return a promise for the existing outcome. |
 | `{ status: "conflict", executionId }` | The fingerprint differs. Preserve the original execution.           |
 
-Enforce uniqueness in the database. Separate reads and inserts can let two callers observe an absent record. Wait for outcomes across processes and resolve abandoned claims as `unknown`. Make `record` idempotent and prevent it from overwriting a stored result, including `unknown`.
+Enforce uniqueness atomically. Separate reads and inserts allow competing claims. Wait across processes, resolve abandoned claims as `unknown` and make `record` idempotent. Never overwrite a stored outcome, including `unknown`.
 
 Compare your adapter with the [Postgres implementation](https://github.com/mthdOS/parade/blob/main/packages/ts/src/store/postgres.ts). Run these tests against an isolated database.
 

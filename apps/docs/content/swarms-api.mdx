@@ -4,7 +4,7 @@ Register agents with `createSwarm()`, submit runs with `start()` and execute the
 
 ## agent()
 
-Returns a named [agent definition](/write-an-agent). Workers invoke its `run` function with validated input and a `Task`.
+Returns a named [agent](/write-an-agent). Workers pass validated input and a `Task` to `run`.
 
 ```ts signature
 function agent<Schema extends StandardSchemaV1, Result>(definition: {
@@ -24,7 +24,7 @@ type Agent<Input, Result> = {
 
 ## Task
 
-The second argument to `run` identifies the current task, run and principal. Await each call before starting another on the same task.
+The second argument to `run` identifies the task, run and principal. Await each call before the next.
 
 ```ts
 type Task = {
@@ -121,7 +121,7 @@ The promise rejects with the following errors.
 
 ## run.outcome()
 
-Resolves with the root task’s outcome, total `spent` and the keys of unresolved actions. A successful run can still have entries in `unknownActions`.
+Returns the root outcome, total `spent` and `unknownActions`. Even successful runs can contain unresolved action keys.
 
 ```ts
 type RunOutcome<Result> = TaskOutcome<Result> & {
@@ -134,7 +134,7 @@ An aborted signal or storage failure rejects this wait. The run continues. You c
 
 ## swarm.decide()
 
-Submits a decision for a pending approval. The returned `approved` field reflects the effective decision, which can differ from the one submitted.
+Submits a pending approval decision. The returned `approved` field reflects the effective decision, including any earlier response.
 
 ```ts
 type SwarmDecision = { readonly approvalId: string; readonly approved: boolean };
@@ -156,7 +156,7 @@ type SwarmApprovalDecision =
   | { readonly pending: true; readonly expiresInMs?: number };
 ```
 
-`expiresInMs` defaults to 86,400,000 ms. A pending decision needs a positive finite duration. Store any audit evidence yourself. Parade ignores `evidence`.
+`expiresInMs` must be positive and finite. It defaults to 86,400,000 ms. Persist your own audit records. Parade ignores `evidence`.
 
 ## swarm.work()
 
@@ -184,7 +184,7 @@ type Worker = {
 
 `concurrency` must be a positive integer. Both durations must be greater than zero and at most 2,147,483,647 ms. Invalid options throw `ParadeConfigurationError`.
 
-`worker.stop()` stops new claims and releases current tasks at step boundaries. Await it before shutting down the process.
+Await `worker.stop()` before shutdown. It stops new claims and releases tasks at step boundaries.
 
 ## postgresStreams()
 
@@ -194,7 +194,7 @@ Returns a stream adapter for [the two swarm tables](/postgres) on the primary da
 function postgresStreams(options: PostgresOptions): Streams;
 ```
 
-Accepts the same pool interface as [`postgresStore()`](/actions-api#postgresstore). The adapters use separate tables.
+Uses the [`postgresStore()`](/actions-api#postgresstore) pool interface with separate tables.
 
 ## ursulaStreams()
 
@@ -216,7 +216,7 @@ A bucket outside the pattern `^[a-z0-9_-]{4,64}$` throws `ParadeConfigurationErr
 
 ## memoryStreams()
 
-Returns a process-local stream adapter. Share the same instance across test workers. State disappears on process exit.
+Returns an in-memory adapter for tests. Share one instance across workers. State disappears on process exit.
 
 ```ts signature
 function memoryStreams(): Streams;
@@ -224,7 +224,7 @@ function memoryStreams(): Streams;
 
 ## Streams
 
-Implement `Streams` to connect a swarm to another backend. Claim ownership depends on every reader observing the same event order.
+Implement `Streams` for custom storage. All readers must observe the same event order to agree on task ownership.
 
 ```ts
 type Streams = {

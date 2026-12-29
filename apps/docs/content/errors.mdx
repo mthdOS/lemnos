@@ -1,8 +1,8 @@
 # Errors
 
-Match the message to the operation that failed before deciding whether to retry.
+Identify the failed operation before retrying.
 
-`…` marks a runtime value. If you received an outcome, use its [status](/results) to distinguish a refusal from an uncertain execution.
+`…` marks a runtime value. Check [`outcome.status`](/results) to distinguish refusal from uncertain execution.
 
 ## Actions
 
@@ -10,13 +10,13 @@ Match the message to the operation that failed before deciding whether to retry.
 
 `Invalid capability input.`
 
-Inspect `error.issues` and correct the input. Standalone validation fails before the claim, so you can reuse the key.
+Correct the fields in `error.issues`. Standalone validation precedes the claim, so reuse the key.
 
 ### Missing approve function
 
 `Approval is required but no approve handler was configured.`
 
-Configure [`approve`](/ask-a-person) on the instance executing the action. A handler on `createParade()` does not configure a swarm.
+Configure [`approve`](/ask-a-person) on the executing instance. Swarms and standalone clients use separate handlers.
 
 The standalone store retains the rejection. Submit a new key to request approval again.
 
@@ -24,7 +24,7 @@ The standalone store retains the rejection. Submit a new key to request approval
 
 `Idempotency key "…" was already used for a different request.`
 
-The action name, principal and key match a prior claim with different validated input. [Inspect the original outcome](/results#reused-keys) before starting another operation.
+The same action, principal and key have different validated input. [Check the original outcome](/results#reused-keys) before issuing a new key.
 
 If the raw requests match, check for [variable defaults](/keys#matching-requests) such as generated IDs or timestamps.
 
@@ -32,7 +32,7 @@ If the raw requests match, check for [variable defaults](/keys#matching-requests
 
 `Cannot fingerprint input: …`
 
-[Convert unsupported values](/keys#supported-input) such as `Map`, `URL` or `NaN` in the schema. The store has yet to claim the key, so you can reuse it.
+[Convert unsupported values](/keys#supported-input) such as `Map`, `URL` or `NaN` in the schema. Reuse the unclaimed key.
 
 ### Database error
 
@@ -50,13 +50,13 @@ Inspect `error.cause`. Create [`parade_executions`](/database#use-postgres) if m
 
 Read the final cause. Check the endpoint, available pool connections and database load. For Ursula, check [group capacity](/ursula#storage-limits) as well as connectivity.
 
-Workers continue retrying. Repeat a failed `swarm.start()`, `swarm.decide()` or `run.outcome()` with the original identifiers.
+Workers retry automatically. Retry failed `swarm.start()`, `swarm.decide()` or `run.outcome()` calls with the original identifiers.
 
 ### Parallel steps
 
 `Step "…" began before the one before it finished. Await each step.`
 
-Await each call on a task. Starting two steps with `Promise.all` fails the task. Use [`task.delegate()`](/write-an-agent#delegate-tasks) for independent tasks.
+Await each step. Concurrent steps in `Promise.all` fail the task. Use [`task.delegate()`](/write-an-agent#delegate-tasks) for parallel work.
 
 ### Changed steps
 
@@ -74,4 +74,4 @@ Compare remaining units with the next step’s cost. Check loops and repeated fa
 
 `An earlier attempt started this action and its outcome was lost. Check whether it happened.`
 
-A crash, timeout or storage failure left the result uncertain. Search the provider by key before resubmitting. Configure [`recover`](/crashes#set-recover) for future interruptions.
+A crash, timeout or storage failure obscured the outcome. Check the provider by key before retrying. Set [`recover`](/crashes#set-recover) for future interruptions.

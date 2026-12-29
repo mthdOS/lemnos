@@ -1,8 +1,8 @@
 # Deploy new code
 
-During a rollout, new workers can replay tasks that older workers started.
+New workers can replay tasks started by older versions.
 
-Keep the [sequence of recorded calls](/write-an-agent#repeatable-steps) compatible with the new code. Test with a partially completed task before replacing workers.
+Preserve the [recorded call sequence](/write-an-agent#repeatable-steps). Test replay with a partially completed task before rollout.
 
 | Change                                     | Effect on an open task                                                                                                     |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
@@ -26,12 +26,12 @@ const swarm = createSwarm({ streams, agents: [supportV1, supportV2, clerk] });
 const run = await swarm.start(supportV2, { runId, principalId, budget: 200, input });
 ```
 
-Deploy workers that can run both agents before directing new runs to `supportV2`. Otherwise new tasks wait for a compatible worker.
+Deploy workers supporting both versions before routing new runs to `supportV2`. Otherwise, new tasks wait for compatible workers.
 
-Track run IDs and agent versions in your application. Parade cannot list open runs. Retire the old agent only after all runs that may call it have finished.
+Track run IDs and versions yourself. Parade cannot list open runs. Retire the old agent after its last dependent run ends.
 
 ## Update Parade
 
 Check the [release notes](https://github.com/mthdOS/parade/releases) before upgrading workers, submitters and approval handlers. When upgrading from 0.4.3 to 0.4.4, replace every worker before relying on the updated approval checks.
 
-An older worker that encounters an unsupported record reports `UnreadableStreamError` through `onError` and leaves that run to compatible workers.
+A worker encountering an unsupported record reports `UnreadableStreamError` through `onError` and leaves the run to compatible workers.
