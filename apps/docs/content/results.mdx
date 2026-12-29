@@ -1,6 +1,8 @@
 # Handle the result
 
-Check `outcome.status` before retrying. Only `succeeded` carries `result`. Other statuses carry `error`.
+Check the action status to decide whether to retry or verify the result.
+
+Read it from `outcome.status`. Only `succeeded` carries `outcome.result`. Other statuses carry `outcome.error`.
 
 | Status      | Meaning                                      | Next step                                                 |
 | ----------- | -------------------------------------------- | --------------------------------------------------------- |

@@ -7,8 +7,8 @@ const site: Site = {
   logo: Parade,
   github: "mthdOS/parade",
   share: {
-    title: "Build durable agent swarms",
-    description: "Every step is saved, so agents pick up where they left off.",
+    title: "The agent framework by Method Computer",
+    description: "Run a group of agents that share work across servers.",
   },
   sections: {
     Start: ["index", "quickstart", "how-it-works"],

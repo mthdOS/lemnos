@@ -1,6 +1,8 @@
 # Cancel an action
 
-Abort a standalone request before `execute` starts. After that, cancellation is cooperative.
+Cancel before execution or signal a running action to stop.
+
+Aborting a standalone request stops it only before `execute` starts. After that, cancellation is cooperative.
 
 Pass an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) per request, set `timeoutMs` on `createParade()`, or use both.
 

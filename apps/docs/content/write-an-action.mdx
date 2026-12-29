@@ -1,8 +1,8 @@
 # Write an action
 
-Define an action with `capability()` to share validation and authorization rules across standalone and swarm calls.
+Define validation and authorization rules for an action with `capability()`.
 
-The action below publishes a package. It checks who may publish it, and requires approval for a major version.
+The same rules apply to standalone and swarm calls. The action below publishes a package. It checks who may publish it, and requires approval for a major version.
 
 ```ts
 import { capability } from "@mthd/parade";

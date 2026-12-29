@@ -1,5 +1,7 @@
 # Recover from crashes
 
+Replay saved steps and check whether interrupted actions took effect.
+
 Replacement workers replay saved steps. Interrupted actions default to `unknown`.
 
 A registry can accept a package before the worker saves its reply. A crash, timeout or exception can leave the outcome uncertain. A second upload doesn't settle it either: the registry refuses a version that exists, [whoever published it](https://github.com/lerna/lerna/issues/2259). Look up the result, or repeat the action only if that is safe.
