@@ -186,6 +186,8 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 | `agent({ needs })`                               | `Agent::new(name, run).needs(…)`                                                                                                      |
 | `limits: { model: { calls: 20, perSecond: 5 } }` | `.call_limit("model", 20).calls_per_second("model", 5.0)`                                                                             |
 | `task.step(name, work, { needs })`               | `task.step_with(name, StepOptions { needs, ..StepOptions::default() }, work)`                                                         |
+| `swarm.setLimits({ file: 2 })`                   | `swarm.set_limit("file", 2)`                                                                                                          |
+| `swarm.setLimits({ model: { calls: 5 } })`       | `swarm.set_call_limit("model", Some(5), None)`                                                                                        |
 | Custom `Streams`                                 | Choose memory, Postgres or Ursula.                                                                                                    |
 | `ursulaStreams({ headers })`                     | `Ursula::with_headers(…)`                                                                                                             |
 

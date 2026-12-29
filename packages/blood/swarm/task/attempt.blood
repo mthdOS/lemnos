@@ -44,6 +44,8 @@ pub struct Attempt {
     /// The try of the current step that has places or waits for them.
     placed: Option<str>
     is_waiting: bool
+    /// Only the last of the pauses before a step counts.
+    naps: u64
     tries: u64
     is_repeat: bool
     /// Of the input that the current execution has validated.
@@ -58,7 +60,7 @@ pub fn Attempt.new(run: str, task: str, claim: str) -> Attempt {
     Attempt {
         run: run.clone(), task: task.clone(), claim: claim.clone(), phase: .Claiming, writing: .Nothing, number: 0, ops: 0
         history: parade.history.History.new(), offset: .None, next: 0, call: .None, thrown: .None, failed: .None
-        placed: .None, is_waiting: false, tries: 0, is_repeat: false, input_fingerprint: "", is_executing: false, is_stopping: false, random: 0.0
+        placed: .None, is_waiting: false, naps: 0, tries: 0, is_repeat: false, input_fingerprint: "", is_executing: false, is_stopping: false, random: 0.0
     }
 }
 
@@ -100,7 +102,7 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
             .Release => attempt.leave("The worker lets the task go.", mut asks)
             .ReportFailure => attempt.report_failure(mut asks)
             .RecoverAction => attempt.recover(mut asks)
-            .StartStep => attempt.stop_waiting(run, mut asks)
+            .StartStep(nap) => if nap == attempt.naps { attempt.stop_waiting(run, mut asks) }
         }
         .Called(call) => attempt.called(call, run, mut asks)
         .Returned { result, problem } => attempt.returned(result, problem, run, mut asks)
@@ -109,7 +111,10 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
             let error = parade.run.Failure { name: "TimeoutError", message: "Step ${attempt.next} took longer than ${number(ms)} ms." }
             attempt.fail(error, false, run, mut asks)
         }
-        .Served(wait_ms) => if wait_ms > 0.0 { asks.push(.Sleep { wake: .StartStep, ms: wait_ms }) } else { attempt.stop_waiting(run, mut asks) }
+        .Served(wait_ms) => if attempt.is_waiting {
+            attempt.naps += 1
+            if wait_ms > 0.0 { asks.push(.Sleep { wake: .StartStep(attempt.naps), ms: wait_ms }) } else { attempt.stop_waiting(run, mut asks) }
+        }
         .PassedOver => {
             attempt.placed = .None
             attempt.stop_waiting(run, mut asks)

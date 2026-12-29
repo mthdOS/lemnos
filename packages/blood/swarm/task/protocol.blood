@@ -23,7 +23,7 @@ pub enum Reason { Begin, CaughtError, Result, ActionStart, ActionWait, ActionOut
 
 @derive(std.Json, Copy, std.Eq, std.Show)
 @std.Json(rename_all: "camelCase")
-pub enum Wake { Release, ReportFailure, RecoverAction, StartStep }
+pub enum Wake { Release, ReportFailure, RecoverAction, StartStep { nap: u64 } }
 
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "camelCase")
@@ -63,7 +63,8 @@ pub enum Event {
     Found { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str>, @std.Json(rename: "inputFingerprint") input_fingerprint: str }
     NotFound
 
-    /// The step has its places, and may use them after this time.
+    /// The step has its places, and may use them after this time. Comes again if a limit was
+    /// changed and the time with it.
     Served { wait_ms: f64 }
     /// Others believed this worker dead and gave the step's places away before it had them all.
     PassedOver

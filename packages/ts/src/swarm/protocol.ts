@@ -44,7 +44,7 @@ export type Call =
 export type AttemptEvent =
   | { readonly type: "logged"; reason: string; lines: readonly unknown[]; offset: string }
   | { readonly type: "notLogged"; reason: string; error: SavedError }
-  | { readonly type: "woke"; wake: string }
+  | { readonly type: "woke"; wake: unknown }
   | { readonly type: "called"; call: Call }
   | ({ readonly type: "returned" | "worked" } & Json)
   | { readonly type: "crashed"; error: SavedError; isFinal: boolean }
@@ -66,7 +66,7 @@ export type AttemptEvent =
 /** What packages/blood/swarm/task/protocol.blood asks for. */
 export type AttemptAsk =
   | { readonly do: "log"; reason: string; stream: string; offset?: string; line: unknown }
-  | { readonly do: "sleep"; wake: string; ms: number }
+  | { readonly do: "sleep"; wake: unknown; ms: number }
   | {
       readonly do: "run";
       run: string;

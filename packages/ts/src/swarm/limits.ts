@@ -3,7 +3,7 @@ import { validateInput, type StandardSchemaV1 } from "../schema.ts";
 import type { AgentDefinition } from "./agent.ts";
 import type { Limit } from "./protocol.ts";
 
-type Sizes = Readonly<
+export type Sizes = Readonly<
   Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
 >;
 
@@ -37,6 +37,22 @@ export function limitsOf(sizes: Sizes): readonly Limit[] {
       ...(perSecond !== undefined && { perSecond }),
     };
   });
+}
+
+/** New sizes for some of a swarm's limits. What a limit is for cannot change. */
+export function changedLimits(sizes: Sizes, limits: readonly Limit[]): readonly Limit[] {
+  const changed = limitsOf(sizes);
+  for (const { name, tasks } of changed) {
+    const own = limits.find((limit) => limit.name === name);
+    if (own === undefined) {
+      throw new ParadeConfigurationError(`createSwarm() was given no limit "${name}" to change.`);
+    }
+    if ((own.tasks === undefined) !== (tasks === undefined)) {
+      const use = own.tasks === undefined ? "calls" : "tasks";
+      throw new ParadeConfigurationError(`The limit "${name}" is for ${use}, and must stay so.`);
+    }
+  }
+  return changed;
 }
 
 /** The places that a new task must have before it starts. `input` is the JSON it will get. */

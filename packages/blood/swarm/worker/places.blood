@@ -6,14 +6,14 @@
 namespace parade.worker
 
 /// One try of a step that has places or waits for them.
-struct Call { claim: str, run: str, task: str, places: Vec<str>, is_asked: bool = false, is_served: bool = false }
+struct Call { claim: str, run: str, task: str, places: Vec<str>, is_asked: bool = false, start: Option<f64> = .None }
 
 struct Places {
     limits: parade.limits.Limits
     is_following: bool
     /// Lines were lost on this worker, so what it knows no longer changes.
     is_unreadable: bool
-    has_warned: bool
+    has_compared: bool
     /// What is on its way to the stream of limits, and what waits behind it.
     sending: Vec<parade.limits.Line>
     waiting: Vec<parade.limits.Line>
@@ -22,14 +22,16 @@ struct Places {
     calls: Map<str, Call>
 }
 
-fn Places.new() -> Places { Places { limits: parade.limits.Limits.new(), is_following: false, is_unreadable: false, has_warned: false, sending: [], waiting: [], closing: Map.new(), calls: Map.new() } }
+fn Places.new() -> Places { Places { limits: parade.limits.Limits.new(), is_following: false, is_unreadable: false, has_compared: false, sending: [], waiting: [], closing: Map.new(), calls: Map.new() } }
 
 fn Worker.follow_limits(mut worker: Worker) {
     if worker.places.is_following { return }
     worker.places.is_following = true
     worker.asks.push(.FollowLimits { stream: parade.limits.STREAM })
-    if !worker.setup.limits.is_empty() { worker.places.waiting.push(.Declare(worker.setup.limits.clone())) }
+    if !worker.setup.limits.is_empty() { worker.places.waiting.push(worker.declaration()) }
 }
+
+priv fn Worker.declaration(worker: Worker) -> parade.limits.Line { .Declare { limits: worker.setup.limits.clone(), worker: worker.setup.worker.clone() } }
 
 fn Worker.limited(mut worker: Worker, lines: parade.lines.Lines<parade.limits.Line>) {
     if worker.places.is_unreadable { return }
@@ -37,15 +39,22 @@ fn Worker.limited(mut worker: Worker, lines: parade.lines.Lines<parade.limits.Li
         worker.places.is_unreadable = true
         return worker.asks.push(.Report(parade.lines.unreadable(parade.limits.STREAM)))
     }
-    for line in known { worker.places.limits.apply(line) }
+    for line in known {
+        worker.places.limits.apply(line)
+        if line is .Declare { worker: by, .. } && by == worker.setup.worker && !worker.places.has_compared { worker.compare_limits() }
+    }
     worker.start_calls()
-    if worker.places.has_warned { return }
+}
+
+/// Says which of this worker's limits do not count. This comes when it has read everything that
+/// was written before it started. A later change is no reason to complain.
+priv fn Worker.compare_limits(mut worker: Worker) {
+    worker.places.has_compared = true
     for own in worker.setup.limits {
         let .Some(rank) = worker.places.limits.rank(own.name) else { continue }
         let counts = worker.places.limits.known[rank]
         if counts == own { continue }
-        worker.places.has_warned = true
-        worker.asks.push(.Report(parade.run.Failure { name: "Error", message: "The limit \"${own.name}\" is ${size_of(counts)}. It was set before, so the ${size_of(own)} given to this worker has no effect." }))
+        worker.asks.push(.Report(parade.run.Failure { name: "Error", message: "The limit \"${own.name}\" is ${size_of(counts)}. It was set before, so the ${size_of(own)} given to this worker has no effect until the limit is changed for all workers." }))
     }
 }
 
@@ -66,7 +75,7 @@ fn Worker.has_places(worker: Worker, name: str, run: parade.run.Run, task: parad
     let key = parade.limits.key_of(name, run.start)
     let next = run.find(task.id)
     while next is .Some(at) {
-        if !run.tasks[at].needs.is_empty() && worker.places.limits.wait_of(key, run.tasks[at].id).is_none() { return false }
+        if !run.tasks[at].needs.is_empty() && worker.places.limits.start_of(key, run.tasks[at].id).is_none() { return false }
         next = run.tasks[at].parent
     }
     true
@@ -133,13 +142,14 @@ priv fn Worker.start_calls(mut worker: Worker) {
         let .Some(call) = worker.places.calls.get_cloned(id) else { continue }
         let .Some(run) = worker.runs.get_view(call.run) else { continue }
         let key = parade.limits.key_of(call.run, run.start)
-        if call.is_served || !worker.places.limits.has_asked(key, id) { continue }
-        if worker.places.limits.is_waiting(key, id) { continue }
-        if worker.places.limits.wait_of(key, id) is .Some(wait_ms) {
-            ready.push((call.claim.clone(), .Served(wait_ms)))
-            call.is_served = true
+        if !worker.places.limits.has_asked(key, id) || worker.places.limits.is_waiting(key, id) { continue }
+        let start = worker.places.limits.start_of(key, id)
+        if start is .Some(at) {
+            if start == call.start { continue }
+            ready.push((call.claim.clone(), .Served(std.num.max(0.0, at - worker.places.limits.passed))))
+            call.start = start
             worker.places.calls.insert(id.clone(), call)
-        } else {
+        } else if call.start.is_none() {
             ready.push((call.claim.clone(), .PassedOver))
             let _ = worker.places.calls.remove(id)
         }
@@ -172,9 +182,9 @@ priv fn Worker.ask_for(mut worker: Worker, key: str, task: parade.run.Task) {
 /// Says again whatever the stream does not show, because a write failed or a worker died.
 fn Worker.repeat_missing(mut worker: Worker) {
     // A step would wait here forever. Another worker may be able to read the limits.
-    if worker.places.is_unreadable { for call in worker.places.calls.values() { if !call.is_served { worker.abandon(call.run) } } }
+    if worker.places.is_unreadable { for call in worker.places.calls.values() { if call.start.is_none() { worker.abandon(call.run) } } }
     if !worker.places.is_following || worker.is_stopping || !worker.places.sending.is_empty() { return }
-    if worker.setup.limits.any({ own => worker.places.limits.rank(own.name).is_none() }) { worker.places.waiting.push(.Declare(worker.setup.limits.clone())) }
+    if worker.setup.limits.any({ own => worker.places.limits.rank(own.name).is_none() }) { worker.places.waiting.push(worker.declaration()) }
     for key in worker.places.closing.keys() { worker.places.waiting.push(.Close(key.clone())) }
     // Before anything has been read, everything would look missing.
     if worker.places.limits.known.is_empty() { return }

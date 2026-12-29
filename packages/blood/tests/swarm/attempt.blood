@@ -353,11 +353,22 @@ test "a step is paid for only once it has its places, and gives them back howeve
         let player = join(mut world, "a", .None)
         let .TakePlaces { call, places } = player.tell(mut world, ask_limited_model())[0].clone() else { assert false; return }
         assert places == ["model"] && claim_of(call) == "a" && player.view.spent == 0.0
-        assert player.tell(mut world, .Served(30.0)) == [Ask.Sleep { wake: .StartStep, ms: 30.0 }]
-        assert player.tell(mut world, .Woke(.StartStep)) == [Ask.Work]
+        assert player.tell(mut world, .Served(30.0)) == [Ask.Sleep { wake: .StartStep(1), ms: 30.0 }]
+        assert player.tell(mut world, .Woke(.StartStep(1))) == [Ask.Work]
         assert player.view.spent == 2.0
         assert player.tell(mut world, end).filter({ ask => ask == Ask.GiveBackPlaces(call.clone()) }).len() == 1
     }
+}
+
+test "a step starts at the last time that it was given" {
+    let world = world()
+    let player = join(mut world, "a", .None)
+    let _ = player.tell(mut world, ask_limited_model())
+    let _ = player.tell(mut world, .Served(30.0))
+    assert player.tell(mut world, .Served(90.0)) == [Ask.Sleep { wake: .StartStep(2), ms: 90.0 }]
+    assert player.tell(mut world, .Woke(.StartStep(1))) == []
+    assert player.tell(mut world, .Woke(.StartStep(2))) == [Ask.Work]
+    assert player.tell(mut world, .Served(5.0)) == []
 }
 
 test "a step whose places went to others asks again" {

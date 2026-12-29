@@ -89,6 +89,32 @@ describe("a limit for calls", () => {
     await worker.stop();
   });
 
+  it("can be changed for all workers while calls wait", async () => {
+    let [now, most] = [0, 0];
+    const streams = memoryStreams();
+    const options = { streams, limits: { model: { calls: 1, perSecond: 0.1 } } };
+    const { lead, swarm } = labelers(options, async () => {
+      most = Math.max(most, ++now);
+      await pause(10);
+      now -= 1;
+      return "label";
+    });
+    const errors: unknown[] = [];
+    const work = () => swarm.work({ onError: (error) => errors.push(error) });
+    const workers = [work(), work()];
+    const run = await swarm.start(lead, { ...REQUEST, runId: "r", input: { count: 40 } });
+    // The second call would start ten seconds after the first.
+    while (most === 0) await pause(1);
+    await pause(50);
+    // Another process changes the limit, and must know the swarm's limits for that.
+    await labelers(options, async () => "").swarm.setLimits({ model: { calls: 5 } });
+    expect(await run.outcome()).toMatchObject({ status: "succeeded", result: 40 });
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(5);
+    expect(errors).toEqual([]);
+    await Promise.all(workers.map((worker) => worker.stop()));
+  });
+
   it("does not hold up a worker that stops", async () => {
     const { lead, swarm } = labelers(
       { streams: memoryStreams(), limits: { model: { perSecond: 0.01 } } },

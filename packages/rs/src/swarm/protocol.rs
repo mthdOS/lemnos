@@ -70,7 +70,7 @@ pub(super) enum AttemptEvent {
         error: Failure,
     },
     Woke {
-        wake: String,
+        wake: Value,
     },
     Called {
         call: Call,
@@ -164,7 +164,7 @@ pub(super) enum AttemptAsk {
         line: Value,
     },
     Sleep {
-        wake: String,
+        wake: Value,
         ms: f64,
     },
     Run {
