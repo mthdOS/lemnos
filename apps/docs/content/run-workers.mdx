@@ -67,7 +67,7 @@ If the next call exceeds the balance, its task fails. Other tasks can still use 
 
 ## Set the concurrency
 
-`concurrency` defaults to 10 tasks per worker. Four workers can run 40 tasks concurrently across runs. To limit one kind of task across all workers, [share a limit](/write-an-agent#share-a-limit). Enforce provider rate limits separately. When a provider is too busy, [let the step wait](/write-an-agent#wait-for-a-busy-model).
+`concurrency` defaults to 10 tasks per worker. Four workers can run 40 tasks concurrently across runs. To limit one kind of task across all workers, [share a limit](/write-an-agent#share-a-limit). To stay within a provider's rate limit, [limit calls to the model](/write-an-agent#limit-calls-to-a-model). When a provider is too busy, [let the step wait](/write-an-agent#wait-for-a-busy-model).
 
 CPU-intensive work can block heartbeats. By default, another worker can reclaim the task after roughly 10 to 15 seconds of silence. Use a [worker thread](https://nodejs.org/api/worker_threads.html) or raise `silentAfterMs` on all workers.
 

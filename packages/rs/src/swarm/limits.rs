@@ -1,4 +1,4 @@
-//! The limits that all workers of a swarm share, and the places that a new task needs.
+//! The limits that all workers of a swarm share, and the places that tasks and steps need.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use super::{agent::Agent, protocol::Limit};
 use crate::{ConfigurationError, parade::refused};
 
-/// In the order in which tasks take their places.
+/// In the order in which their places are taken.
 pub(super) type Limits = Arc<Vec<Limit>>;
 
 pub(super) fn checked(limits: Vec<Limit>) -> Result<Limits, ConfigurationError> {
     let mut names = HashSet::new();
-    for Limit { name, places } in &limits {
+    for Limit { name, tasks, calls, per_second } in &limits {
         let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         let starts_well = name.starts_with(|c: char| c.is_ascii_alphabetic());
         if !starts_well || name.len() > 100 || !name.chars().all(is_plain) {
@@ -20,7 +20,8 @@ pub(super) fn checked(limits: Vec<Limit>) -> Result<Limits, ConfigurationError> 
                 "The name of the limit \"{name}\" must be a letter, and then at most 99 letters, digits, - or _."
             )));
         }
-        if *places == 0 {
+        let is_too_slow = per_second.is_some_and(|count| !(count > 0.0 && count.is_finite()));
+        if tasks.or(*calls) == Some(0) || is_too_slow {
             return Err(refused(format!("The limit \"{name}\" must be greater than 0.")));
         }
         if !names.insert(name) {
@@ -36,15 +37,40 @@ pub(super) fn places_for<Input, Output>(
     input: &Input,
     limits: &Limits,
 ) -> Result<Vec<String>, ConfigurationError> {
-    let mut places = agent.needs.as_ref().map(|needs| needs(input)).unwrap_or_default();
+    let places = agent.needs.as_ref().map(|needs| needs(input)).unwrap_or_default();
+    checked_places(&format!("Agent \"{}\"", agent.name), places, limits, Use::Task)
+}
+
+pub(super) enum Use {
+    Task,
+    Step,
+}
+
+/// Refuses places that nobody could ever get, or that are not meant for this.
+pub(super) fn checked_places(
+    who: &str,
+    mut places: Vec<String>,
+    limits: &Limits,
+    by: Use,
+) -> Result<Vec<String>, ConfigurationError> {
     let mut seen = HashSet::new();
     places.retain(|place| seen.insert(place.clone()));
     for place in &places {
         let name = place.split(':').next().unwrap_or_default();
-        if !limits.iter().any(|limit| limit.name == name) {
-            let agent = &agent.name;
+        let Some(limit) = limits.iter().find(|limit| limit.name == name) else {
             return Err(refused(format!(
-                "Agent \"{agent}\" needs \"{place}\", but the swarm was given no limit \"{name}\"."
+                "{who} needs \"{place}\", but the swarm was given no limit \"{name}\"."
+            )));
+        };
+        // A step that waits keeps its worker busy, and a task with the place might need that
+        // worker.
+        let (is_for_it, actual, right) = match by {
+            Use::Task => (limit.tasks.is_some(), "calls", "a step"),
+            Use::Step => (limit.tasks.is_none(), "tasks", "an agent"),
+        };
+        if !is_for_it {
+            return Err(refused(format!(
+                "{who} needs \"{place}\", but the limit \"{name}\" is for {actual}. Only {right} can need it."
             )));
         }
     }

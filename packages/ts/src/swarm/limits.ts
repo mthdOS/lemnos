@@ -3,21 +3,39 @@ import { validateInput, type StandardSchemaV1 } from "../schema.ts";
 import type { AgentDefinition } from "./agent.ts";
 import type { Limit } from "./protocol.ts";
 
-/** Lists the limits of a swarm in the order in which tasks take their places. */
-export function limitsOf(sizes: Readonly<Record<string, number>>): readonly Limit[] {
-  return Object.entries(sizes).map(([name, places]) => {
+type Sizes = Readonly<
+  Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
+>;
+
+/** Lists the limits of a swarm in the order in which their places are taken. */
+export function limitsOf(sizes: Sizes): readonly Limit[] {
+  return Object.entries(sizes).map(([name, size]) => {
     // An object would move a name that is a number to the front.
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(name)) {
       throw new ParadeConfigurationError(
         `The name of the limit "${name}" must be a letter, and then at most 99 letters, digits, - or _.`,
       );
     }
-    if (!(Number.isSafeInteger(places) && places > 0)) {
+    const { calls, perSecond } = typeof size === "number" ? {} : size;
+    const count = typeof size === "number" ? size : calls;
+    if (count === undefined && perSecond === undefined) {
+      throw new ParadeConfigurationError(`The limit "${name}" must have calls or perSecond.`);
+    }
+    if (count !== undefined && !(Number.isSafeInteger(count) && count > 0)) {
       throw new ParadeConfigurationError(
         `The limit "${name}" must be a whole number greater than 0.`,
       );
     }
-    return { name, places };
+    if (perSecond !== undefined && !(Number.isFinite(perSecond) && perSecond > 0)) {
+      throw new ParadeConfigurationError(
+        `The limit "${name}" must have a perSecond greater than 0.`,
+      );
+    }
+    return {
+      name,
+      ...(count !== undefined && { [typeof size === "number" ? "tasks" : "calls"]: count }),
+      ...(perSecond !== undefined && { perSecond }),
+    };
   });
 }
 
@@ -35,12 +53,30 @@ export async function placesFor(
     // The task itself fails with the reason, and holds nobody up.
     return [];
   }
-  const places = [...new Set(agent.needs(valid))];
+  return checkedPlaces(`Agent "${agent.name}"`, agent.needs(valid), limits, "tasks");
+}
+
+/** Refuses places that nobody could ever get, or that are not meant for this. */
+export function checkedPlaces(
+  who: string,
+  needs: readonly string[],
+  limits: readonly Limit[],
+  use: "tasks" | "calls",
+): readonly string[] {
+  const places = [...new Set(needs)];
   for (const place of places) {
     const name = String(place).split(":", 1)[0];
-    if (!limits.some((limit) => limit.name === name)) {
+    const limit = limits.find((one) => one.name === name);
+    if (limit === undefined) {
       throw new ParadeConfigurationError(
-        `Agent "${agent.name}" needs "${place}", but createSwarm() was given no limit "${name}".`,
+        `${who} needs "${place}", but createSwarm() was given no limit "${name}".`,
+      );
+    }
+    // A step that waits keeps its worker busy, and a task with the place might need that worker.
+    if ((limit.tasks === undefined) === (use === "tasks")) {
+      const [actual, right] = use === "tasks" ? ["calls", "a step"] : ["tasks", "an agent"];
+      throw new ParadeConfigurationError(
+        `${who} needs "${place}", but the limit "${name}" is for ${actual}. Only ${right} can need it.`,
       );
     }
   }

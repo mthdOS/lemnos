@@ -368,7 +368,7 @@ export type Task = {
   step<Result>(
     name: string,
     work: () => Result | Promise<Result>,
-    options?: { readonly cost?: number },
+    options?: { readonly cost?: number; readonly needs?: readonly string[] },
   ): Promise<Result>;
   act<Input, Result>(
     capability: Capability<Input, Result>,
@@ -445,7 +445,9 @@ export function createSwarm(options: {
   readonly streams: Streams;
   readonly agents: readonly Agent<unknown, unknown>[];
   readonly approve?: SwarmApproveHandler;
-  readonly limits?: Readonly<Record<string, number>>;
+  readonly limits?: Readonly<
+    Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
+  >;
 }): Swarm;
 
 export type Swarm = {
@@ -515,7 +517,27 @@ A place is the name of a limit, such as `checks`, or that name and a key, such a
 - `needs` is called once, where the task is created: in `start()` or `delegate()`. That swarm must have the limits that it names, or the call fails with `ParadeConfigurationError`.
 - The size that is used first counts for every worker. A worker that was given another one reports that to `onError`.
 
-The name of a limit is a letter, and then at most 99 letters, digits, `-` or `_`. Its size is a whole number above 0.
+The name of a limit is a letter, and then at most 99 letters, digits, `-` or `_`. A number of tasks or calls is a whole number above 0, and `perSecond` any number above 0.
+
+A limit with `calls`, `perSecond` or both is for single steps:
+
+```ts
+const swarm = createSwarm({
+  streams,
+  agents: [coder],
+  limits: { file: 1, model: { calls: 20, perSecond: 5 } },
+});
+
+// In the agent's run():
+const plan = await task.step("plan", () => askModel(change), { needs: ["model"] });
+```
+
+- `calls` is how many of these steps may run at once, and `perSecond` how many may start in a second, spread evenly. Both count over all runs and workers.
+- A step has its place only while its work runs. It gives it back when the work returns, throws, or calls `tryLater()`.
+- A step that waits for a place has not cost anything yet, and `stepTimeoutMs` does not run. It does take up one of its worker's `concurrency`.
+- A step that is already saved returns its result without a place.
+- Set `perSecond` a little below what the provider allows. A process that pauses can start calls late and closer together.
+- A limit is for tasks or for steps, not both. An agent that needs a limit for calls, or a step that needs one for tasks, gets a `ParadeConfigurationError`. `act()` cannot need a limit.
 
 A place says who may work, and does not stop work that has begun. A worker that was frozen can still be in the middle of a step when another one has taken over its task. Parade does not check what a task really touches.
 
@@ -725,4 +747,5 @@ let outcome = run.outcome().await?;
 - `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
 - A step returns `TryLater::new(cause, after)` as its error in place of throwing `tryLater()`. `.for_at_most(limit)` sets the limit.
 - `Swarm::builder(streams).limit(name, places)` adds one shared limit, and `Agent::new(name, run).needs(|input| …)` says what its tasks take.
+- `.call_limit(name, calls)` and `.calls_per_second(name, calls)` add a limit for steps, and `task.step_with(name, StepOptions { needs, ..StepOptions::default() }, work)` needs one.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

@@ -7,7 +7,7 @@ import type { ExecutionStore, StoredExecution } from "../store/store.ts";
 import { writerOf, type Streams, type StreamWriter } from "../streams/streams.ts";
 import { DAY_MS, isPending, type SwarmApproveHandler } from "./approval.ts";
 import { agentDefinition, type AgentDefinition, type Task } from "./agent.ts";
-import { placesFor } from "./limits.ts";
+import { checkedPlaces, placesFor } from "./limits.ts";
 import { toJson, type AttemptAsk, type AttemptEvent, type Call, type Limit } from "./protocol.ts";
 
 type AttemptOptions = {
@@ -26,6 +26,7 @@ type Settle<Value> = {
   readonly reject: (error: unknown) => void;
 };
 
+type Step = Extract<Call, { type: "step" }>;
 type Reply = Extract<AttemptAsk, { do: "claimed" | "recorded" | "askPerson" | "decided" }>;
 type Claimed = Extract<Reply, { do: "claimed" }>;
 type ActionAsk = Extract<AttemptAsk, { do: "execute" | "recover" }>;
@@ -240,17 +241,26 @@ export class Attempt {
       principalId: this.#principalId,
       signal: this.#aborter.signal,
 
-      step: (name, work, { cost = 1 } = {}) => {
+      step: (name, work, { cost = 1, needs = [] } = {}) => {
         if (!(cost >= 0 && Number.isFinite(cost))) {
           return mayFloat(
             Promise.reject(new Error("task.step() cost must be a number of at least 0.")),
           );
         }
+        const call: { -readonly [Key in keyof Step]: Step[Key] } = {
+          type: "step",
+          name: name.toWellFormed(),
+          cost,
+        };
+        try {
+          if (needs.length > 0) {
+            call.needs = checkedPlaces(`Step "${name}"`, needs, this.#options.limits, "calls");
+          }
+        } catch (error) {
+          return mayFloat(Promise.reject(error));
+        }
         const start = () => (this.#work = work);
-        return this.#ask(
-          { type: "step", name: name.toWellFormed(), cost },
-          start,
-        ) as Promise<never>;
+        return this.#ask(call, start) as Promise<never>;
       },
 
       act: (capability, input) => {

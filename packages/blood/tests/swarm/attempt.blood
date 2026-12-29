@@ -344,3 +344,34 @@ test "a step that cannot be done yet frees its worker, and fails only once it wa
     assert third.tell(mut world, busy(1100.0)).any { ask => ask is .Rethrow }
     assert !third.attempt.is_over()
 }
+
+priv fn ask_limited_model() -> Event { .Called(.Step { name: "ask", cost: 2.0, needs: ["model"] }) }
+
+test "a step is paid for only once it has its places, and gives them back however it ends" {
+    for end in [Event.Worked { result: "1", problem: .None }, .Threw(plain("no")), .TimedOut(5.0), busy(0.0), .Lost] {
+        let world = world()
+        let player = join(mut world, "a", .None)
+        let .TakePlaces { call, places } = player.tell(mut world, ask_limited_model())[0].clone() else { assert false; return }
+        assert places == ["model"] && claim_of(call) == "a" && player.view.spent == 0.0
+        assert player.tell(mut world, .Served(30.0)) == [Ask.Sleep { wake: .StartStep, ms: 30.0 }]
+        assert player.tell(mut world, .Woke(.StartStep)) == [Ask.Work]
+        assert player.view.spent == 2.0
+        assert player.tell(mut world, end).filter({ ask => ask == Ask.GiveBackPlaces(call.clone()) }).len() == 1
+    }
+}
+
+test "a step whose places went to others asks again" {
+    let world = world()
+    let player = join(mut world, "a", .None)
+    let first = player.tell(mut world, ask_limited_model())
+    let again = player.tell(mut world, .PassedOver)
+    assert again.len() == 1 && again[0] is .TakePlaces { .. } && again != first
+}
+
+test "a worker that stops does not wait for places" {
+    let world = world()
+    let player = join(mut world, "a", .None)
+    let _ = player.tell(mut world, ask_limited_model())
+    let asks = player.attempt.step(.Stopping, player.view, true, 0.5)
+    assert asks.len() == 1 && asks[0] is .Write(.HandBack { .. })
+}

@@ -1,4 +1,5 @@
-/// How many tasks may do the same thing at once, worked out only from the `limits` stream.
+/// How many tasks or calls may do the same thing at once, and how often, worked out only from the
+/// `limits` stream.
 ///
 /// All runs share that stream. Every worker applies the same lines in the same order, so they
 /// all agree on who has which place, and on who is next.
@@ -10,42 +11,58 @@ namespace parade.limits
 
 pub const STREAM: str = "limits"
 
-/// `places` is how many tasks may have a place of this limit at once.
+/// How many `tasks` or `calls` may have a place of this limit at the same time, or how many calls
+/// may start `per_second`. All are per key.
+///
+/// A limit is for tasks or for calls, and never for both. A call keeps its worker busy while it
+/// waits, so it must not wait for a task that needs a worker to go on. Calls only wait for calls
+/// that are being made, and those end by themselves.
 @derive(std.Json, std.Eq, std.Show)
-pub struct Limit { pub name: str, pub places: u64 }
+@std.Json(rename_all: "camelCase")
+pub struct Limit { pub name: str, @std.Json(omit_empty: true) pub tasks: Option<u64>, @std.Json(omit_empty: true) pub calls: Option<u64>, @std.Json(omit_empty: true) pub per_second: Option<f64> }
 
 /// `run` is what [[key_of]] returns. A place is the name of a limit, or that name and a key, as
 /// in `file:src/a.ts`. Each key has places of its own.
+///
+/// `call` is empty when the task itself needs the places. Otherwise one try of one of its steps
+/// does, and `call` is the id of that try: the claim that makes it, a dot, and a number.
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "kebab-case")
 pub enum Line {
     /// The first line that names a limit decides its size and its rank.
     Declare { limits: Vec<Limit> }
-    Ask { run: str, task: str, places: Vec<str> }
-    /// The task has settled.
-    GiveBack { run: str, task: str }
+    Ask { run: str, task: str, @std.Json(omit_empty: true) call: str = "", places: Vec<str> }
+    /// The task has settled, or the try is over.
+    GiveBack { run: str, task: str, @std.Json(omit_empty: true) call: str = "" }
     /// The run has ended. Its tasks give back all their places, and can never ask again.
     Close { run: str }
+    /// When a worker wrote the lines after this one, in milliseconds by its own clock.
+    Time { worker: str, at: f64 }
 }
 
-/// A task that has places or waits for some.
+/// A task or a call that has places or waits for some.
+@derive(std.Eq, std.Show)
+pub struct Asker { pub task: str, pub call: str }
+
 struct Holder {
     run: str
-    task: str
+    asker: Asker
+    /// How long it must wait before it uses its places.
+    wait_ms: f64
     has: Vec<str>
     /// The places of one limit that it waits for, and those of later limits.
     next: Vec<str>
     later: Vec<Vec<str>>
 }
 
-/// The tickets of the tasks that wait for a place, the first in line first.
+/// The tickets of those that wait for a place, the first in line first.
 struct Place { taken: u64, line: Vec<u64> }
 
 struct OpenRun {
-    /// The tasks that have places or wait for some.
+    /// Those that have places or wait for some, each by the id of its task or call.
     tickets: Map<str, u64>
-    /// Those that have all of their places.
-    served: Set<str>
+    /// Those that have all of their places, and how long they must wait from then on.
+    served: Map<str, f64>
     /// A worker that is behind may still ask for these.
     done: Set<str>
 }
@@ -57,9 +74,15 @@ pub struct Limits {
     places: Map<str, Place>
     holders: Map<u64, Holder>
     tickets: u64
+    /// How much time has passed for sure, and what to add to each worker's clock to get there.
+    /// So the clocks need not agree, and a worker that is new only makes the others wait longer.
+    passed: f64
+    clocks: Map<str, f64>
+    /// When the next one may use a place whose limit is per second, in terms of `passed`.
+    paces: Map<str, f64>
 }
 
-pub fn Limits.new() -> Limits { Limits { known: [], runs: Map.new(), closed: Set.new(), places: Map.new(), holders: Map.new(), tickets: 0 } }
+pub fn Limits.new() -> Limits { Limits { known: [], runs: Map.new(), closed: Set.new(), places: Map.new(), holders: Map.new(), tickets: 0, passed: 0.0, clocks: Map.new(), paces: Map.new() } }
 
 /// Names a run. Its id can be used again after its streams were deleted, but `start`, the `op` of
 /// its first line, cannot.
@@ -71,28 +94,41 @@ pub fn Limits.rank(limits: Limits, place: str) -> Option<u64> {
     limits.known.find_index { limit => limit.name == name }
 }
 
-/// The tasks of a run that have all of their places.
-pub fn Limits.served(limits: Limits, run: str) -> Vec<str> { if limits.runs.get_view(run) is .Some(open) { open.served.items() } else { [] } }
+/// The tasks and calls of a run that have all of their places.
+pub fn Limits.served(limits: Limits, run: str) -> Vec<str> { if limits.runs.get_view(run) is .Some(open) { open.served.keys() } else { [] } }
 
-pub fn Limits.is_served(limits: Limits, run: str, task: str) -> bool { if limits.runs.get_view(run) is .Some(open) { open.served.contains(task) } else { false } }
+/// How long a task or call that has all of its places must wait, from the moment it had them.
+pub fn Limits.wait_of(limits: Limits, run: str, id: str) -> Option<f64> { if limits.runs.get_view(run) is .Some(open) { open.served.get_cloned(id) } else { .None } }
 
-/// The tasks of a run that have places or wait for some.
-pub fn Limits.unsettled(limits: Limits, run: str) -> Vec<str> { if limits.runs.get_view(run) is .Some(open) { open.tickets.keys() } else { [] } }
+pub fn Limits.has_rate(limits: Limits) -> bool { limits.known.any({ limit => limit.per_second.is_some() }) }
 
-/// Whether another line that asks for the task would change nothing.
-pub fn Limits.has_asked(limits: Limits, run: str, task: str) -> bool {
+/// The tasks and calls of a run that have places or wait for some.
+pub fn Limits.unsettled(limits: Limits, run: str) -> Vec<Asker> {
+    let askers: Vec<Asker> = []
+    if limits.runs.get_view(run) is .Some(open) {
+        for ticket in open.tickets.values_view() { if limits.holders.get_view(ticket) is .Some(holder) { askers.push(holder.asker.clone()) } }
+    }
+    askers
+}
+
+pub fn Limits.is_waiting(limits: Limits, run: str, id: str) -> bool { if limits.runs.get_view(run) is .Some(open) { open.tickets.contains(id) && !open.served.contains(id) } else { false } }
+
+/// Whether another line that asks for the same would change nothing.
+pub fn Limits.has_asked(limits: Limits, run: str, id: str) -> bool {
     if limits.closed.contains(run) { return true }
-    if limits.runs.get_view(run) is .Some(open) { open.tickets.contains(task) || open.done.contains(task) } else { false }
+    if limits.runs.get_view(run) is .Some(open) { open.tickets.contains(id) || open.done.contains(id) } else { false }
 }
 
 pub fn Limits.apply(mut limits: Limits, line: Line) {
     match line {
         .Declare(declared) => for limit in declared { if limits.rank(limit.name).is_none() { limits.known.push(limit.clone()) } }
-        .Ask { run, task, places } => limits.ask(run, task, places)
-        .GiveBack { run, task } => if limits.runs.remove(run) is .Some(open) {
-            let ticket = open.tickets.remove(task)
-            let _ = open.served.remove(task)
-            let _ = open.done.insert(task.clone())
+        .Ask { run, task, call, places } => limits.ask(run, Asker { task: task.clone(), call: call.clone() }, places)
+        .Time { worker, at } => if limits.clocks.get_cloned(worker) is .Some(ahead) { limits.passed = std.num.max(limits.passed, at + ahead) } else { limits.clocks.insert(worker.clone(), limits.passed - at) }
+        .GiveBack { run, task, call } => if limits.runs.remove(run) is .Some(open) {
+            let id = Asker { task: task.clone(), call: call.clone() }.id()
+            let ticket = open.tickets.remove(id)
+            let _ = open.served.remove(id)
+            let _ = open.done.insert(id)
             limits.runs.insert(run.clone(), move open)
             if ticket is .Some(number) { limits.serve(limits.release(number)) }
         }
@@ -106,8 +142,10 @@ pub fn Limits.apply(mut limits: Limits, line: Line) {
     }
 }
 
-priv fn Limits.ask(mut limits: Limits, run: str, task: str, places: Vec<str>) {
-    if limits.has_asked(run, task) { return }
+fn Asker.id(asker: Asker) -> str { if asker.call.is_empty() { asker.task.clone() } else { asker.call.clone() } }
+
+priv fn Limits.ask(mut limits: Limits, run: str, asker: Asker, places: Vec<str>) {
+    if limits.has_asked(run, asker.id()) { return }
     let groups: Vec<Vec<str>> = []
     for _ in limits.known { groups.push([]) }
     for place in places {
@@ -117,14 +155,14 @@ priv fn Limits.ask(mut limits: Limits, run: str, task: str, places: Vec<str>) {
     }
     limits.tickets += 1
     let ticket = limits.tickets
-    let open = limits.runs.remove(run) ?? OpenRun { tickets: Map.new(), served: Set.new(), done: Set.new() }
-    open.tickets.insert(task.clone(), ticket)
+    let open = limits.runs.remove(run) ?? OpenRun { tickets: Map.new(), served: Map.new(), done: Set.new() }
+    open.tickets.insert(asker.id(), ticket)
     limits.runs.insert(run.clone(), move open)
-    limits.holders.insert(ticket, Holder { run: run.clone(), task: task.clone(), has: [], next: [], later: groups.filter { group => !group.is_empty() } })
+    limits.holders.insert(ticket, Holder { run: run.clone(), asker: asker.clone(), wait_ms: 0.0, has: [], next: [], later: groups.filter { group => !group.is_empty() } })
     limits.queue(ticket)
 }
 
-/// Lines up for the places of the next limit, or notes that the task has them all.
+/// Lines up for the places of the next limit, or notes that it has them all.
 priv fn Limits.queue(mut limits: Limits, ticket: u64) {
     let .Some(holder) = limits.holders.remove(ticket) else { return }
     holder.has.append_cloned(holder.next)
@@ -136,14 +174,14 @@ priv fn Limits.queue(mut limits: Limits, ticket: u64) {
     }
     let is_served = holder.next.is_empty()
     if is_served && limits.runs.remove(holder.run) is .Some(open) {
-        let _ = open.served.insert(holder.task.clone())
+        open.served.insert(holder.asker.id(), holder.wait_ms)
         limits.runs.insert(holder.run.clone(), move open)
     }
     limits.holders.insert(ticket, move holder)
     if !is_served { limits.take(ticket) }
 }
 
-/// Takes the places that a task waits for if it is its turn at every one of them.
+/// Takes the places that a ticket waits for if it is its turn at every one of them.
 ///
 /// Nobody else's turn changes by that: a place is taken, but the line is one shorter.
 priv fn Limits.take(mut limits: Limits, ticket: u64) {
@@ -155,20 +193,37 @@ priv fn Limits.take(mut limits: Limits, ticket: u64) {
         leave(mut place.line, ticket)
         place.taken += 1
         limits.places.insert(name.clone(), move place)
+        let wait_ms = limits.pace(name)
+        if limits.holders.remove(ticket) is .Some(waiting) {
+            waiting.wait_ms = std.num.max(waiting.wait_ms, wait_ms)
+            limits.holders.insert(ticket, move waiting)
+        }
     }
     limits.queue(ticket)
+}
+
+/// Books the next moment at which a place may be used, and returns how long that is from now.
+///
+/// It is a time to wait and not a time of day, because the clock of whoever waits may differ
+/// from those that the lines come from.
+priv fn Limits.pace(mut limits: Limits, name: str) -> f64 {
+    let .Some(rank) = limits.rank(name) else { return 0.0 }
+    let .Some(per_second) = limits.known[rank].per_second else { return 0.0 }
+    let start = std.num.max(limits.passed, limits.paces.get_cloned(name) ?? 0.0)
+    limits.paces.insert(name.clone(), start + 1000.0 / per_second)
+    start - limits.passed
 }
 
 /// The tickets that there is room for. One of them can still wait for another place.
 priv fn Limits.first_in_line(limits: Limits, name: str) -> Vec<u64> {
     let .Some(place) = limits.places.get_view(name) else { return [] }
     let .Some(rank) = limits.rank(name) else { return [] }
-    let size = limits.known[rank].places
+    let size = limits.known[rank].tasks ?? limits.known[rank].calls ?? place.taken + place.line.len()
     if place.taken >= size { return [] }
     place.line.slice(0, std.num.min(size - place.taken, place.line.len()))
 }
 
-/// Forgets a task, and returns the places where that may let others in.
+/// Forgets a ticket, and returns the places where that may let others in.
 priv fn Limits.release(mut limits: Limits, ticket: u64) -> Vec<str> {
     let .Some(holder) = limits.holders.remove(ticket) else { return [] }
     let names = holder.has.clone()

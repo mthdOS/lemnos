@@ -31,16 +31,22 @@ pub(super) enum Recovers {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(super) enum Call {
-    Step { name: String, cost: f64 },
+    Step { name: String, cost: f64, needs: Vec<String> },
     Act { name: String, recovery: Recovers, input: Value, problem: Option<String> },
     Delegate { agent: String, children: Vec<Child>, problem: Option<String> },
 }
 
-/// How many tasks may have a place of this limit at once.
-#[derive(Clone, Serialize)]
+/// For `tasks`, or for calls: how many at once, and how many may start in a second.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Limit {
     pub name: String,
-    pub places: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per_second: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -238,10 +244,15 @@ pub(super) enum WorkerAsk {
         stream: String,
         line: Value,
     },
-    #[serde(alias = "writeLimits")]
     Write {
         stream: String,
         lines: Vec<Value>,
+    },
+    #[serde(rename_all = "camelCase")]
+    WriteLimits {
+        stream: String,
+        lines: Vec<Value>,
+        is_timed: bool,
     },
     Follow {
         run: String,

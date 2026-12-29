@@ -1,8 +1,9 @@
 /// Whole swarms in one thread that share limits, while workers die and replies get lost.
 namespace parade.places
 
-const RUNS: u64 = 3
-/// Each lead has a file, and lets two helpers run checks. One file is wanted by two runs.
+const RUNS: u64 = 4
+/// Each lead has a file, and lets two helpers run checks. One file is wanted by two runs. The last
+/// run was started by a swarm without limits. Every step needs the only place for a call.
 const FILES: [str; 3] = ["file:x", "file:x", "file:y"]
 
 struct Member { name: str, rules: parade.worker.Worker, jobs: Vec<Job>, seen: Map<str, u64>, calls: Map<str, u64> }
@@ -27,19 +28,23 @@ struct Swarm {
     /// The same streams as they really are, for the checks.
     real: Map<str, parade.run.Run>
     places: parade.limits.Limits
+    /// The last try of a step that each claim asked for, as its run and id.
+    asked: Map<str, (str, str)>
 }
 
-priv fn limits() -> Vec<parade.limits.Limit> { [parade.limits.Limit { name: "file", places: 1 }, parade.limits.Limit { name: "checks", places: 2 }] }
+priv fn limits() -> Vec<parade.limits.Limit> { [parade.limits.Limit { name: "file", tasks: .Some(1), calls: .None, per_second: .None }, parade.limits.Limit { name: "checks", tasks: .Some(2), calls: .None, per_second: .None }, parade.limits.Limit { name: "model", tasks: .None, calls: .Some(1), per_second: .Some(20.0) }] }
 
 priv fn Swarm.new(seed: u64) -> Swarm {
     let swarm = Swarm {
         random: std.rand.seeded(seed), now: 0.0, list: [], runs: Map.new(), limits: [], tasks: Map.new(), signs: Map.new(), members: [], joined: 0, is_calm: false
-        real: Map.new(), places: parade.limits.Limits.new()
+        real: Map.new(), places: parade.limits.Limits.new(), asked: Map.new()
     }
     for i in 0..RUNS {
-        let lead = parade.run.Child { agent: "lead", needs: [FILES[i].clone()] }
+        let needs: Vec<str> = if i < 3 { [FILES[i].clone()] } else { [] }
+        let lead = parade.run.Child { agent: "lead", needs }
         swarm.list.push(parade.worker.Listed { change: .Started, run: "r$i" })
-        swarm.write("r$i", [.UsesLimits("m$i"), .Start { op: "s$i", principal_id: "ana", budget: 1000.0, task: lead }])
+        if i < 3 { swarm.write("r$i", [.UsesLimits("m$i")]) }
+        swarm.write("r$i", [.Start { op: "s$i", principal_id: "ana", budget: 1000.0, task: lead }])
     }
     swarm
 }
@@ -60,7 +65,7 @@ priv fn Member.tell(mut member: Member, event: parade.worker.Event) { for ask in
 priv fn Swarm.join(mut swarm: Swarm) {
     swarm.joined += 1
     let member = Member { name: "w${swarm.joined}", rules: parade.worker.Worker.new(), jobs: [], seen: Map.new(), calls: Map.new() }
-    member.tell(.Begin(parade.worker.Setup { worker: member.name.clone(), agents: ["lead", "check"], limits: limits(), concurrency: 2, silent_after_ms: 1000.0, seed: swarm.random.next() }))
+    member.tell(.Begin(parade.worker.Setup { worker: member.name.clone(), agents: ["lead", "check"], limits: limits(), concurrency: 1 + swarm.random.below(2), silent_after_ms: 1000.0, seed: swarm.random.next() }))
     swarm.members.push(member)
 }
 
@@ -113,9 +118,18 @@ priv fn Swarm.perform(mut swarm: Swarm, mut member: Member, job: Job) {
             if arrives { swarm.write(stream[4..stream.len()].clone(), lines) }
             member.tell(.Wrote { stream: stream.clone(), error })
         }
-        .Do(.WriteLimits { stream, lines }) => {
+        .Do(.WriteLimits { stream, lines, is_timed }) => {
             if arrives {
-                for line in lines { swarm.places.apply(line) }
+                // The clocks of the workers are far apart.
+                let time = parade.limits.Line.Time { worker: member.name.clone(), at: swarm.now - 1e6 * member.name.len().to_f64() }
+                if is_timed {
+                    swarm.places.apply(time)
+                    swarm.limits.push(time)
+                }
+                for line in lines {
+                    swarm.places.apply(line)
+                    if line is .Ask { run, call, .. } && !call.is_empty() { swarm.asked.insert(call[0..call.rfind(".") ?? 0].clone(), (run.clone(), call.clone())) }
+                }
                 swarm.limits.append_cloned(lines)
             }
             member.tell(.Wrote { stream: stream.clone(), error })
@@ -143,7 +157,11 @@ priv fn Swarm.play(mut swarm: Swarm, mut member: Member, claim: str, ask: parade
             swarm.call(mut member, claim)
         }
         .Answer { .. } => swarm.call(mut member, claim)
-        .Work => member.jobs.push(.Tell { claim: claim.clone(), event: if swarm.chance(20) { .Crashed { error: failure(), is_final: swarm.random.below(4) == 0 } } else { .Worked { result: "1", problem: .None } } })
+        .Work => {
+            let .Some(asked) = swarm.asked.get_cloned(claim) else { assert false; return }
+            assert swarm.places.has_asked(asked.0, asked.1) && !swarm.places.is_waiting(asked.0, asked.1)
+            member.jobs.push(.Tell { claim: claim.clone(), event: if swarm.chance(20) { .Crashed { error: failure(), is_final: swarm.random.below(4) == 0 } } else { .Worked { result: "1", problem: .None } } })
+        }
         _ => {}
     }
 }
@@ -153,7 +171,7 @@ priv fn Swarm.call(mut swarm: Swarm, mut member: Member, claim: str) {
     member.calls.insert(claim.clone(), count + 1)
     let check = parade.run.Child { agent: "check", needs: ["checks"] }
     let event: parade.attempt.Event = match count {
-        0 | 2 | 10 => .Called(.Step { name: "work", cost: 1.0 })
+        0 | 2 | 10 => .Called(.Step { name: "work", cost: 1.0, needs: ["model"] })
         1 => .Called(.Delegate { agent: "check", children: [check.clone(), check], problem: .None })
         _ => .Returned { problem: .None }
     }
@@ -177,7 +195,7 @@ test "no accident lets too many tasks in, blocks one forever, or keeps a place t
         while swarm.places.closed.len() < RUNS || swarm.list.filter({ line => line.change == .Ended }).is_empty() {
             swarm.advance()
             steps += 1
-            if steps == 4000 { swarm.is_calm = true }
+            if steps == 5000 { swarm.is_calm = true }
             assert steps < 40000
             assert swarm.users("file:x") <= 1 && swarm.users("file:y") <= 1
             let checks = swarm.users("checks")
@@ -212,7 +230,7 @@ priv fn ask(task: str, place: str) -> parade.limits.Line { .Ask { run: "r/s", ta
 test "a task is claimed only once the stream of limits shows that it has its places" {
     let worker = follower()
     let asks = worker.step(.Followed { run: "r", lines: .Read([.UsesLimits("m"), start(["file:x"])]) })
-    assert asks == [parade.worker.Ask.WriteLimits { stream: "limits", lines: [ask("0", "file:x")] }]
+    assert asks == [parade.worker.Ask.WriteLimits { stream: "limits", lines: [ask("0", "file:x")], is_timed: true }]
     assert worker.step(.Limited(.Read([.Ask { run: "other/s", task: "0", places: ["file:x"] }, ask("0", "file:x")]))) == []
     let claims = worker.step(.Limited(.Read([.GiveBack { run: "other/s", task: "0" }])))
     assert claims.any { ask => ask is .Write { lines, .. } && lines[0] is .Claim { .. } }
@@ -255,9 +273,26 @@ test "after limits that a worker cannot read, it starts no task that needs one" 
 
 test "a worker says so when its size of a limit does not count" {
     let later = parade.worker.Worker.new()
-    let _ = later.step(.Begin(parade.worker.Setup { worker: "v", agents: [], limits: [parade.limits.Limit { name: "checks", places: 9 }], concurrency: 1, silent_after_ms: 1000.0, seed: 1 }))
+    let _ = later.step(.Begin(parade.worker.Setup { worker: "v", agents: [], limits: [parade.limits.Limit { name: "checks", tasks: .Some(9), calls: .None, per_second: .None }], concurrency: 1, silent_after_ms: 1000.0, seed: 1 }))
     let reports: Vec<str> = []
     for ask in later.step(.Limited(.Read([.Declare(limits())]))) { if ask is .Report(error) { reports.push(error.message.clone()) } }
-    assert reports.len() == 1 && reports[0].contains("\"checks\" is 2")
+    assert reports.len() == 1 && reports[0].contains("\"checks\" is 2 tasks at once")
     assert later.step(.Limited(.Read([.Declare(limits())]))) == []
+}
+
+test "a worker that can no longer read who has places leaves the run to others" {
+    let worker = follower()
+    let begun = worker.step(.Followed { run: "r", lines: .Read([start([])]) })
+    let .Write { lines, .. } = begun[0].clone() else { assert false; return }
+    let claim = parade.run.op_of(lines[0])
+    let _ = worker.step(.Wrote { stream: "run-r", error: .None })
+    let _ = worker.step(.Followed { run: "r", lines: .Read(lines) })
+    let _ = worker.step(.Attempt { claim: claim.clone(), event: .Logged { reason: .Begin, lines: .Read([.Attempt(1)]), offset: "1" } })
+    let asks = worker.step(.Attempt { claim, event: .Called(.Step { name: "ask", cost: 1.0, needs: ["model"] }) })
+    // The run was started without limits, so an older version might still work on it.
+    assert asks.any { ask => ask is .Write { lines, .. } && lines[0] is .UsesLimits(_) }
+    let _ = worker.step(.Wrote { stream: "run-r", error: .Some(failure()) })
+    assert worker.step(.Tick(1.0)).any { ask => ask is .Write { lines, .. } && lines[0] is .UsesLimits(_) }
+    let _ = worker.step(.Limited(.Unreadable))
+    assert worker.step(.Tick(1.0)).any { ask => ask == parade.worker.Ask.Leave("r") }
 }

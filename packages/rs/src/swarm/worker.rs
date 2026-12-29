@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     sync::{mpsc, oneshot},
     task::AbortHandle,
@@ -94,6 +94,7 @@ pub(super) enum Message {
 /// Works on tasks from every open run. The rules decide which tasks to claim and what each
 /// attempt does next; this reads and writes streams for them.
 struct Host {
+    name: String,
     rules: Machine,
     shared: Shared,
     started: Instant,
@@ -122,6 +123,7 @@ pub(super) fn start_worker(
     };
     let worker = Worker(shared.tell.clone());
     let mut host = Host {
+        name: setup.worker.clone(),
         rules: Machine::new(Kind::Worker)?,
         shared,
         started: Instant::now(),
@@ -230,6 +232,13 @@ impl Host {
                     let error = streams.append(&stream, lines).await.err().map(Failure::of);
                     let _ = tell.send(Message::Worker(WorkerEvent::Wrote { stream, error }));
                 });
+            }
+            WorkerAsk::WriteLimits { stream, mut lines, is_timed } => {
+                if is_timed {
+                    let at = self.started.elapsed().as_secs_f64() * 1000.0;
+                    lines.insert(0, json!({ "type": "time", "worker": self.name, "at": at }));
+                }
+                self.perform(WorkerAsk::Write { stream, lines });
             }
             WorkerAsk::Follow { run, stream } => {
                 let name = run.clone();

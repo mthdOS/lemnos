@@ -112,6 +112,7 @@ What happens when something goes wrong:
 | Another server of an Ursula cluster takes over a stream | Ursula does not end the old connection. A process that writes to the run notices within about 2 seconds. Any other can take up to 30 seconds to see something new there, such as a task, an answer to an approval, or the result in `run.outcome()`. |
 | An action waits for a person | The task waits without a worker. The answer, or its expiry, makes it ready again. |
 | A task has places of shared limits, and its worker dies | The task keeps them, and the next worker continues with them. |
+| A step has a place for a call, and its worker dies | The others give the place back once the worker has been silent for too long. |
 | A worker dies before it has asked for places or given them back | The other workers notice at their next sign of life, and do it. |
 | A worker is stopped with `stop()` | It hands its tasks back at their next step. |
 
@@ -146,7 +147,7 @@ The rules, in `packages/blood/`:
 | `swarm/task/history.blood` | A task's saved steps and actions |
 | `swarm/worker/worker.blood` | What a worker is told and asks for, and the runs it follows |
 | `swarm/worker/tasks.blood` | Which tasks a worker claims |
-| `swarm/worker/places.blood` | When a worker asks for places of shared limits, and gives them back |
+| `swarm/worker/places.blood` | When a worker asks for places of shared limits for tasks and steps, and gives them back |
 | `swarm/worker/writes.blood` | Which lines a worker writes together |
 | `swarm/worker/watch.blood` | A worker's signs of life, and when it takes over from others |
 | `exports.blood` | The functions that hosts call |
@@ -166,7 +167,7 @@ The hosts, in `packages/ts/src/` and `packages/rs/src/`:
 | `postgres.ts` | `postgres.rs` | Runs one query for the store and the streams, with a time limit |
 | `swarm/swarm.ts`, `swarm/approval.ts` | `swarm/mod.rs` | Starts runs, and answers approvals |
 | `swarm/agent.ts` | `swarm/agent.rs` | An agent, and the `Task` it works through |
-| `swarm/limits.ts` | `swarm/limits.rs` | Checks the limits of a swarm, and what a new task needs |
+| `swarm/limits.ts` | `swarm/limits.rs` | Checks the limits of a swarm, and what a new task or a step needs |
 | `swarm/worker.ts` | `swarm/worker.rs` | Does what the worker's rules ask |
 | `swarm/attempt.ts` | `swarm/attempt.rs`, `swarm/action.rs` | Does what an attempt's rules ask |
 | `swarm/protocol.ts` | `swarm/protocol.rs` | The events and requests that pass between rules and host |

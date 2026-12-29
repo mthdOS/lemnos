@@ -58,7 +58,8 @@ pub enum Ask {
     /// Writes lines whose place in the stream decides whether they count. There is one at a time
     /// per stream.
     Write { stream: str, lines: Vec<parade.run.Line> }
-    WriteLimits { stream: str, lines: Vec<parade.limits.Line> }
+    /// If it is timed, a `time` line by a clock that never jumps comes first.
+    WriteLimits { stream: str, lines: Vec<parade.limits.Line>, @std.Json(rename: "isTimed") is_timed: bool }
     Follow { run: str, stream: str }
     FollowLimits { stream: str }
     Leave { run: str }
@@ -120,7 +121,10 @@ pub fn Worker.step(mut worker: Worker, event: Event) -> Vec<Ask> {
         }
         .Seen { worker: other, offset, now } => worker.seen(other, offset, now)
         .Attempt { claim, event: inner } => if worker.refusal(claim, inner) is .Some(error) { worker.tell(claim, .Crashed { error, is_final: true }) } else { worker.tell(claim, inner) }
-        .Stop => worker.is_stopping = true
+        .Stop => {
+            worker.is_stopping = true
+            for call in worker.places.calls.values() { worker.tell(call.claim, .Stopping) }
+        }
     }
     worker.claim_ready_tasks()
     worker.send_places()
@@ -152,7 +156,8 @@ priv fn Worker.followed(mut worker: Worker, name: str, lines: Vec<parade.run.Lin
         if counted && run.uses_limits { worker.announce(name, run, line, writer.is_some()) }
         if writer is .Some(claim) { answers.push((claim, counted)) }
     }
-    if run.uses_limits { worker.follow_limits() }
+    let uses_limits = run.uses_limits
+    if uses_limits { worker.follow_limits() }
     let has_ended = run.outcome().is_some()
     let lost: Vec<str> = []
     for claim in worker.attempts.keys_view() {
@@ -160,6 +165,7 @@ priv fn Worker.followed(mut worker: Worker, name: str, lines: Vec<parade.run.Lin
         if attempt.run == name && (has_ended || attempt.is_lost(run)) { lost.push(claim.clone()) }
     }
     worker.runs.insert(name.clone(), move run)
+    if uses_limits { worker.ask_for_calls(name) }
     for answer in answers { worker.tell(answer.0, .Written(answer.1)) }
     for claim in lost { worker.tell(claim, .Lost) }
     if has_ended {
@@ -174,7 +180,7 @@ fn Worker.end(mut worker: Worker, run: str) {
 }
 
 /// Leaves a run to workers that can read it. They only get its tasks if this one lets go of them.
-priv fn Worker.abandon(mut worker: Worker, name: str) {
+fn Worker.abandon(mut worker: Worker, name: str) {
     if worker.runs.remove(name).is_none() { return }
     worker.asks.push(.Leave(name.clone()))
     worker.asks.push(.Report(parade.lines.unreadable("run-$name")))
@@ -199,6 +205,8 @@ fn Worker.tell(mut worker: Worker, claim: str, event: parade.attempt.Event) {
                 worker.writing.insert(parade.run.op_of(line), claim.clone())
                 worker.write(attempt.run, line)
             }
+            .TakePlaces { call, places } => worker.take_places(call, Call { claim: claim.clone(), run: attempt.run.clone(), task: attempt.task.clone(), places: places.clone() })
+            .GiveBackPlaces(call) => worker.give_back_places(call)
             .Release => { let _ = worker.busy.remove(name_of(attempt.run, attempt.task)) }
             _ => worker.asks.push(.Attempt { claim: claim.clone(), ask: ask.clone() })
         }

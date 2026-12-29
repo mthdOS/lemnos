@@ -40,7 +40,7 @@ type Task = {
   step<Result>(
     name: string,
     work: () => Result | Promise<Result>,
-    options?: { readonly cost?: number },
+    options?: { readonly cost?: number; readonly needs?: readonly string[] },
   ): Promise<Result>;
   act<Input, Result>(
     capability: Capability<Input, Result>,
@@ -57,12 +57,12 @@ type TaskOutcome<Result> =
   | { readonly status: "failed"; readonly error: Error };
 ```
 
-| Member       | Contract                                                                                                         |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `step()`     | Records a return value or propagates an exception. The default cost is 1. Zero and fractional costs are allowed. |
-| `act()`      | Validates the input at runtime and resolves to an [action outcome](/results).                                    |
-| `delegate()` | Returns one outcome per input in input order after all children finish. Empty input costs zero.                  |
-| `signal`     | Aborts when the worker must stop this attempt. Forward it to cancellable clients.                                |
+| Member       | Contract                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `step()`     | Records a return value or propagates an exception. The default cost is 1. Zero and fractional costs are allowed. `needs` names [limits for calls](/write-an-agent#limit-calls-to-a-model). |
+| `act()`      | Validates the input at runtime and resolves to an [action outcome](/results).                                                                                                              |
+| `delegate()` | Returns one outcome per input in input order after all children finish. Empty input costs zero.                                                                                            |
+| `signal`     | Aborts when the worker must stop this attempt. Forward it to cancellable clients.                                                                                                          |
 
 ## tryLater()
 
@@ -93,7 +93,9 @@ type SwarmOptions = {
   readonly streams: Streams;
   readonly agents: readonly Agent<unknown, unknown>[];
   readonly approve?: SwarmApproveHandler;
-  readonly limits?: Readonly<Record<string, number>>;
+  readonly limits?: Readonly<
+    Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
+  >;
 };
 
 type Swarm = {
@@ -108,12 +110,12 @@ type Swarm = {
 };
 ```
 
-| Option    | Contract                                                                                                                            |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                          |
-| `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                     |
-| `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected. |
-| `limits`  | How many tasks may have a place of each [shared limit](/write-an-agent#share-a-limit) at once. It's in versions later than 0.4.4.   |
+| Option    | Contract                                                                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                                                                          |
+| `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                                                                     |
+| `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected.                                                 |
+| `limits`  | How many tasks or steps may have a place of each [shared limit](/write-an-agent#share-a-limit) at once, and how many steps may start per second. It's in versions later than 0.4.4. |
 
 ## swarm.start()
 

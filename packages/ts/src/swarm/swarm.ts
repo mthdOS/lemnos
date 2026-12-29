@@ -20,11 +20,17 @@ export type SwarmOptions = {
   /** Decides on every action that needs approval, now or later. Without it, they are rejected. */
   readonly approve?: SwarmApproveHandler;
   /**
-   * How many tasks may do the same thing at once, over all runs and workers.
-   * An agent's `needs` says what its tasks take. They take the limits in this
-   * order. The number that is used first counts for every worker.
+   * Limits over all runs and workers. A number is how many tasks may do the
+   * same thing at once, and an agent's `needs` says what its tasks take. For a
+   * step's `needs`, `calls` is how many may run at once, and `perSecond` how
+   * many may start in a second.
+   *
+   * Tasks take the limits in this order. What is used first counts for every
+   * worker.
    */
-  readonly limits?: Readonly<Record<string, number>>;
+  readonly limits?: Readonly<
+    Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
+  >;
 };
 
 export type RunRequest<Input> = {

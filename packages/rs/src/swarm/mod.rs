@@ -71,8 +71,31 @@ impl SwarmBuilder {
     /// [`Agent::needs`] says what a task takes. Tasks take the limits in the order in which they
     /// are given here. The number that is used first counts for every worker.
     pub fn limit(mut self, name: impl Into<String>, places: u64) -> Self {
-        self.limits.push(Limit { name: name.into(), places });
+        self.limits.push(Limit { name: name.into(), tasks: Some(places), ..Limit::default() });
         self
+    }
+
+    /// Lets at most this many steps that need the limit run at once, over all runs and workers.
+    /// [`StepOptions`](agent::StepOptions) says what a step needs.
+    pub fn call_limit(mut self, name: impl Into<String>, calls: u64) -> Self {
+        self.limit_for_calls(name.into()).calls = Some(calls);
+        self
+    }
+
+    /// Lets at most this many steps that need the limit start in a second, spread evenly. The
+    /// same limit can have a [`call_limit`](Self::call_limit) too.
+    pub fn calls_per_second(mut self, name: impl Into<String>, calls: f64) -> Self {
+        self.limit_for_calls(name.into()).per_second = Some(calls);
+        self
+    }
+
+    fn limit_for_calls(&mut self, name: String) -> &mut Limit {
+        let is_same = |limit: &Limit| limit.name == name && limit.tasks.is_none();
+        let at = self.limits.iter().position(is_same).unwrap_or_else(|| {
+            self.limits.push(Limit { name, ..Limit::default() });
+            self.limits.len() - 1
+        });
+        &mut self.limits[at]
     }
 
     /// Decides on every action that needs approval, now or later. An error counts as a

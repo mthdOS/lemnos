@@ -28,12 +28,13 @@ export type Task = {
    * worker dies halfway, so put side effects in `act`. `cost` is taken from the
    * run's budget before each attempt, and is 1 unless given.
    *
-   * Work that cannot be done yet can throw `tryLater()`.
+   * The work starts once it has a place at each of the swarm's `limits` that it
+   * `needs`. Work that cannot be done yet can throw `tryLater()`.
    */
   step<Result>(
     name: string,
     work: () => Result | Promise<Result>,
-    options?: { readonly cost?: number },
+    options?: { readonly cost?: number; readonly needs?: readonly string[] },
   ): Promise<Result>;
 
   /**

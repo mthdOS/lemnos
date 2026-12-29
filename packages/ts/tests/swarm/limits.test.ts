@@ -199,7 +199,7 @@ describe("the size of a limit", () => {
     const later = createSwarm({ streams, agents: [], limits: { file: 5 } });
     const worker = later.work({ ...FAST, onError: (error) => errors.push(error) });
     while (errors.length === 0) await pause(1);
-    expect(String(errors[0])).toContain('The limit "file" is 1.');
+    expect(String(errors[0])).toContain('The limit "file" is 1 tasks at once.');
     await Promise.all([first.stop(), worker.stop()]);
   });
 

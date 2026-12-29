@@ -10,7 +10,8 @@ pub enum Recovery { None, Repeat, Ask }
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "camelCase")
 pub enum Call {
-    Step { name: str, cost: f64 }
+    /// `needs` are the places of shared limits that the work must have before it starts.
+    Step { name: str, cost: f64, needs: Vec<str> = [] }
     Act { name: str, recovery: Recovery, @std.Json(raw: true, omit_empty: true) input: str = "", problem: Option<str> }
     Delegate { agent: str, children: Vec<parade.run.Child>, problem: Option<str> }
 }
@@ -22,7 +23,7 @@ pub enum Reason { Begin, CaughtError, Result, ActionStart, ActionWait, ActionOut
 
 @derive(std.Json, Copy, std.Eq, std.Show)
 @std.Json(rename_all: "camelCase")
-pub enum Wake { Release, ReportFailure, RecoverAction }
+pub enum Wake { Release, ReportFailure, RecoverAction, StartStep }
 
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "camelCase")
@@ -62,6 +63,12 @@ pub enum Event {
     Found { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str>, @std.Json(rename: "inputFingerprint") input_fingerprint: str }
     NotFound
 
+    /// The step has its places, and may use them after this time.
+    Served { wait_ms: f64 }
+    /// Others believed this worker dead and gave the step's places away before it had them all.
+    PassedOver
+    /// The worker is shutting down. A step that still waits for places need not start.
+    Stopping
     /// Another worker has the task, or the run has ended.
     Lost
 }
@@ -70,6 +77,9 @@ pub enum Event {
 @std.Json(tag: "do", rename_all: "camelCase", rename_all_fields: "camelCase")
 pub enum Ask {
     Write { line: parade.run.Line }
+    /// Asks for places of shared limits. `call` is the id of this try.
+    TakePlaces { call: str, places: Vec<str> }
+    GiveBackPlaces { call: str }
     Log { reason: Reason, stream: str, @std.Json(omit_empty: true) offset: Option<str>, line: parade.history.Line }
     Sleep { wake: Wake, ms: f64 }
     /// Validates the input and calls the agent.

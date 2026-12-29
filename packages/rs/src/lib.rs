@@ -20,7 +20,7 @@ pub use store::Store;
 pub use streams::{Streams, ursula::Ursula};
 pub use swarm::{
     Approved, Run, RunOutcome, RunRequest, Swarm, SwarmBuilder,
-    agent::{Agent, Failure, Task, TryLater},
+    agent::{Agent, Failure, StepOptions, Task, TryLater},
     worker::{Worker, WorkerOptions},
 };
 
