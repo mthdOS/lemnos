@@ -1,20 +1,20 @@
 # Recover from crashes
 
-When a server dies, another worker continues its tasks from their last saved step.
+A replacement worker replays recorded steps. An interrupted action needs a separate recovery decision.
 
-You only have to decide what happens to an action that was running at that moment. It may have gone through. Parade can't tell, because the process that would have saved the result is gone. Parade has the same problem when `execute` runs out of time, or throws anything but a [`knownFailure()`](/results#known-failures).
+Suppose the provider accepts a refund and the worker dies before saving the receipt. A second refund could duplicate the first. A timeout or an exception from `execute` leaves the same uncertainty unless you can establish a [known failure](/results#known-failures).
 
 ## Set `recover`
 
-For each action that a swarm uses, choose what Parade does when it can't tell whether the action happened:
+Set `recover` on each action used with `task.act()`. Choose according to the guarantees of the external service.
 
-| `recover`  | What Parade does                                  | Use it when                                                                       |
-| ---------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Left out   | Doesn't call again. The result is `unknown`.      | You can't check, and a repeat would do harm.                                      |
-| `"repeat"` | Runs `execute` again with the same input and key. | The provider does nothing when a key comes back, or a repeat makes no difference. |
-| A function | Asks your function whether it happened.           | You can look the action up.                                                       |
+| `recover`  | Behaviour                                                   | Requirement                                            |
+| ---------- | ----------------------------------------------------------- | ------------------------------------------------------ |
+| Omitted    | Return `unknown`                                            | Resolve the request outside the swarm                  |
+| `"repeat"` | Call the action again with the original input and key       | Provider deduplicates concurrent and repeated requests |
+| Function   | Look up the original result without calling `execute` again | Provider can search by key                             |
 
-With `"repeat"`, pass the key on, and check how long your provider remembers it. After that time, it treats a repeat as a new request:
+With `"repeat"`, forward `idempotencyKey` on the first call and every retry. The provider must retain the key throughout the recovery window.
 
 ```ts
 const refundPayment = capability({
@@ -26,9 +26,9 @@ const refundPayment = capability({
 });
 ```
 
-An earlier call can still be on its way when Parade makes the next one. Only the key stops the provider from carrying out both.
+The original request can still be in flight when the retry arrives. Verify that the provider handles overlapping calls with the same key.
 
-With a function, return `{ result }` if you find the action, and `undefined` if you don't:
+For lookup, return `{ result }` when the provider confirms the operation. Return `undefined` if you cannot yet determine the outcome.
 
 ```ts
 const sendInvoice = capability({
@@ -44,21 +44,21 @@ const sendInvoice = capability({
 });
 ```
 
-If your function returns `undefined`, the action may still have happened, because the mail can show up a moment later. Parade therefore asks up to five times in about six seconds, and then gives you `unknown`. It never runs `execute` a second time.
+A missing record can mean the provider has yet to index the request. Parade retries the lookup up to five times over roughly six seconds, then returns `unknown` if no lookup resolves it.
 
-`"repeat"` also gives you `unknown` after five tries.
+The same five-attempt limit applies to `"repeat"`. An unsuccessful repeat cannot rule out success on the first attempt.
 
-Only swarms use `recover`. After `parade.execute()`, your own code is still there to handle the `unknown`.
+Standalone `parade.execute()` calls ignore `recover`. [Reconcile those outcomes](/results) in the caller.
 
 ## Approved actions
 
-If a person has approved an action, `"repeat"` runs it again without asking them again. The same goes for a yes that `approve` returned at once, without [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
+A repeat reuses an approval whether it arrived immediately through `approve` or later through [`swarm.decide()`](/ask-a-person#ask-from-a-swarm).
 
-The yes only covers the input that was approved. If your schema returns something else after the crash, for example because you deployed a change, Parade doesn't repeat the action and the result is `unknown`. The same happens to an action that needed no approval on the first try, but needs it now.
+The approval covers the validated input. If an updated schema changes that input, or an action now requires approval that it never received, Parade leaves the original outcome `unknown`.
 
 ## Unknown actions
 
-An agent sees `unknown` as the result of `task.act()`, and can tell someone or go on. When the run ends, its outcome lists all of them:
+`task.act()` returns `unknown` to the agent. The agent can continue, so check `unknownActions` even when the run succeeds.
 
 ```ts
 const { unknownActions } = await run.outcome();
@@ -67,4 +67,4 @@ for (const key of unknownActions) {
 }
 ```
 
-Each entry is the key that `execute` got. If you passed it on, search for it at the provider. Don't start the whole run again under a new `runId`, because that has new keys, and actions that already happened would run again.
+Search the provider’s records with each key or your mapping to a provider-specific key. Starting a new run creates new action keys and can repeat work that already succeeded.

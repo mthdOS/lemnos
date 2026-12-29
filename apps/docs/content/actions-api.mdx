@@ -1,10 +1,10 @@
 # Actions API
 
-What `@mthd/parade` exports for actions, with the types and the errors of each function.
+Define an action with `capability()` and call it through `parade.execute()` or [`task.act()`](/swarms-api#task).
 
 ## capability()
 
-Creates an action. [Write an action](/write-an-action) shows how to use it.
+Returns an [action definition](/write-an-action) without executing it.
 
 ```ts signature
 function capability<Schema extends StandardSchemaV1, Result>(definition: {
@@ -26,18 +26,18 @@ function capability<Schema extends StandardSchemaV1, Result>(definition: {
 }): Capability<SchemaOutput<Schema>, Result>;
 ```
 
-`StandardSchemaV1` is the interface of [Standard Schema](https://standardschema.dev), and `SchemaOutput` is what your schema returns. TypeScript works both out for you, and Parade doesn't export them.
+`StandardSchemaV1` denotes a [Standard Schema](https://standardschema.dev) validator. `SchemaOutput` denotes its inferred output after validation. These types describe the signature and are private to the package.
 
-| Field       | What it's for                                                                        |
+| Field       | Contract                                                                             |
 | ----------- | ------------------------------------------------------------------------------------ |
-| `name`      | The name that requests are saved under                                               |
-| `input`     | The schema for the input                                                             |
-| `authorize` | Only `true` lets the request continue                                                |
-| `approval`  | Only `false` lets it continue without a person                                       |
-| `execute`   | Does the work                                                                        |
-| `recover`   | What a swarm does when the outcome is unknown. See [Recover from crashes](/crashes). |
+| `name`      | Stable action identity used in stored requests and replay.                           |
+| `input`     | Validates and transforms the caller’s input.                                         |
+| `authorize` | Must return or resolve to `true` to proceed.                                         |
+| `approval`  | Optional synchronous policy. When present, only `false` skips review.                |
+| `execute`   | Receives validated input and execution context. Its return value becomes the result. |
+| `recover`   | Optional [swarm recovery](/crashes) by lookup or repeat.                             |
 
-It throws an `Error` if `name` is empty, `authorize` is missing, `input` isn't a Standard Schema, `approval` isn't a function, or `recover` is neither `"repeat"` nor a function. It doesn't check `execute`. Without one, every request that gets that far ends as `unknown`.
+Construction throws `Error` for an empty name, missing authorization function, invalid schema, nonfunction approval policy or unsupported recovery option. A missing `execute` escapes construction checks and produces `unknown` if execution reaches it.
 
 ```ts
 type Capability<Output, Result> = {
@@ -63,7 +63,7 @@ type Recovery<Input, Result> =
 
 ## createParade()
 
-Creates the object that runs actions in your own code.
+Returns a client for standalone requests. Reuse it across calls that share storage and approval policy.
 
 ```ts signature
 function createParade(options: {
@@ -85,17 +85,17 @@ function createParade(options: {
 };
 ```
 
-| Option      | If you leave it out                       | What it's for                                                                                                                       |
-| ----------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `store`     | It's required                             | Remembers requests. See [Save requests](/database).                                                                                 |
-| `approve`   | Actions that need approval are `rejected` | Asks a person. Parade ignores the `evidence` that it returns.                                                                       |
-| `timeoutMs` | There's no limit                          | Aborts the signal after this many milliseconds, from more than 0 to 2,147,483,647. An action that hasn't started is then cancelled. |
+| Option      | Default    | Contract                                                                                                             |
+| ----------- | ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| `store`     | Required   | [Claims requests and records outcomes](/database).                                                                   |
+| `approve`   | Absent     | Missing review handlers produce `rejected` when required. Parade ignores a decision’s `evidence` field.              |
+| `timeoutMs` | No timeout | Abort the request signal after this many milliseconds. [Cancellation](/cancel) is cooperative once execution begins. |
 
-It throws a `ParadeConfigurationError` if `timeoutMs` is outside that range.
+`timeoutMs` must be greater than zero and at most 2,147,483,647. Other values throw `ParadeConfigurationError`.
 
 ## parade.execute()
 
-Runs one request, or returns the result of an earlier one that was the same.
+Claims a request or waits for a matching execution. Returns an [outcome](/results) with a status and evidence.
 
 ```ts
 type ExecutionRequest = {
@@ -106,9 +106,9 @@ type ExecutionRequest = {
 };
 ```
 
-TypeScript doesn't check `input` here. Your schema does, when the request runs.
+The request accepts `unknown` input. The action schema validates it at runtime before the store claims the key.
 
-It throws, without running anything, if the [request can't start](/results#thrown-errors). It can also throw your database's error while it waits for an earlier request.
+[Validation and claim errors](/results#thrown-errors) reject the promise before this caller executes the action. A database error while waiting for another execution can also reject the promise.
 
 ```ts
 type ExecutionResult<Result> =
@@ -137,11 +137,11 @@ type ExecutionEvidence = {
 };
 ```
 
-[Handle the result](/results) explains each status. `executionId` is empty if the request was cancelled before Parade looked up its key, if it stopped waiting for an identical request, or if a swarm refused its input. `inputFingerprint` [holds the input as text](/keys#supported-input). It is empty if the request was cancelled before Parade looked up its key, or if a swarm refused the input or lost the action's outcome.
+`executionId` is empty for cancellation before lookup, an interrupted wait for a duplicate, or invalid swarm input. [`inputFingerprint`](/keys#supported-input) can contain the input in plain text. It is empty for cancellation before lookup, invalid swarm input or a lost swarm action outcome.
 
 ## knownFailure()
 
-Wraps an error that [proves that nothing happened](/results#known-failures). Throw it from `execute`.
+Throw the returned wrapper from `execute` to report a [confirmed failure](/results#known-failures). A timeout alone does not establish that the operation had no effect.
 
 ```ts signature
 function knownFailure(cause: unknown): Error;
@@ -149,7 +149,7 @@ function knownFailure(cause: unknown): Error;
 
 ## ExecutionStore
 
-What `createParade()` needs to remember requests. [Use another database](/database#use-another-database) has the rules for writing one.
+Implement this interface to [use another database](/database#use-another-database). Claims must be atomic across callers and recorded outcomes must remain stable.
 
 ```ts
 type ExecutionStore = {
@@ -174,7 +174,7 @@ type StoredExecution = ExecutionResult<unknown>;
 
 ## postgresStore()
 
-Keeps requests in a Postgres table that all of your servers share. [Save requests](/database#use-postgres) has the SQL for the table.
+Stores standalone executions in [`parade_executions`](/database#use-postgres) so processes sharing the table can deduplicate requests.
 
 ```ts signature
 function postgresStore(options: PostgresOptions): ExecutionStore;
@@ -191,11 +191,11 @@ type PostgresOptions = {
 };
 ```
 
-What a call to `query` writes must be saved when the call returns, so don't pass a client that is inside a transaction.
+Each `query` must commit its writes before resolving. A transaction controlled by the caller can roll back a claim after the external effect.
 
 ## memoryStore()
 
-Keeps requests in this process until it ends, for development and tests.
+Returns a process-local store for tests. Each instance has independent records and loses them on restart.
 
 ```ts signature
 function memoryStore(): ExecutionStore;

@@ -1,17 +1,15 @@
 # Handle the result
 
-`parade.execute()` returns an outcome. Its `status` is one of six, and it has either the `result` that `execute` returned or an `error`.
+Inspect `outcome.status` before retrying. Only `succeeded` carries a `result`. Every other status carries an `error`.
 
-The status that needs your attention is `unknown`.
-
-| Status      | Did it happen?                           | What to do                                                |
-| ----------- | ---------------------------------------- | --------------------------------------------------------- |
-| `succeeded` | Yes                                      | Use `outcome.result`.                                     |
-| `denied`    | No, `authorize` stopped it               | Tell the caller.                                          |
-| `rejected`  | No, it needed approval and didn't get it | Tell the caller.                                          |
-| `cancelled` | Not by this request                      | [Send it again](/cancel#results) with the same key first. |
-| `failed`    | Not by this request                      | Read `outcome.error`.                                     |
-| `unknown`   | Maybe                                    | Check before anyone tries again.                          |
+| Status      | Meaning                                      | Next step                                                 |
+| ----------- | -------------------------------------------- | --------------------------------------------------------- |
+| `succeeded` | `execute` returned                           | Read `outcome.result`.                                    |
+| `denied`    | Authorization failed                         | Check principal and resource permissions.                 |
+| `rejected`  | Required approval was unavailable or refused | Check the decision and approval handler.                  |
+| `cancelled` | This call stopped before execution           | [Retry with the same key](/cancel#results).               |
+| `failed`    | Known failure or conflicting input           | Inspect `outcome.error` and any prior request.            |
+| `unknown`   | The effect is uncertain                      | Reconcile with the provider before issuing a new request. |
 
 ```ts
 const outcome = await parade.execute(refundPayment, request);
@@ -19,41 +17,41 @@ const outcome = await parade.execute(refundPayment, request);
 if (outcome.status === "succeeded") {
   showReceipt(outcome.result);
 } else if (outcome.status === "unknown") {
-  await askSupport("Check this refund by hand", outcome.evidence);
+  await askSupport("Check this refund by hand", outcome.evidence.idempotencyKey);
 } else {
   showError(outcome.error);
 }
 ```
 
-Parade saves the result under the key, so the same request gets the same result again. To try again after a no or a [`knownFailure()`](#known-failures), send a new key, such as `refund-order-123-2`.
+Retrying a stored denial, rejection or [known failure](#known-failures) returns the original outcome. Use a new key only when you intend a new attempt.
 
-`outcome.evidence` has the name of the action, the user, the key, an ID for the request, and [the input as text](/keys#supported-input).
+`outcome.evidence` identifies the action, principal, request key and execution ID. Its [input fingerprint](/keys#supported-input) can contain sensitive values.
 
 ## Unknown results
 
-If `execute` throws an error, you get `unknown`. The provider may have done the work and lost the connection before it could answer. A request with a new key would do the work a second time, so find out first:
+If `execute` loses its connection after a refund commits, Parade cannot infer the result from the error. Resolve the original operation first.
 
-1. **Look it up at the provider.** If you passed the key on, search for it there.
-2. **If it went through,** you're done.
-3. **If there's no trace of it,** the call may still be on its way. Wait longer than your provider needs for a slow request, and look again. Then send a new request with a new key.
+1. Search the provider by the key sent with the original request.
+2. If the provider confirms success, record the receipt and stop.
+3. If no record appears, allow for in-flight requests and delayed indexing. Issue a new key only after confirming that the original request cannot take effect.
 
-Sending the same request again doesn't run it. You get the saved `unknown` back.
+Once the store records `unknown`, an identical retry returns that status without invoking `execute` again.
 
-In a swarm, [`recover`](/crashes) can look the action up or repeat it before you get an `unknown`.
+In swarms, [`recover`](/crashes) can resolve uncertainty before the agent receives the outcome.
 
 ### Stopped waiting
 
-A request that waits for an earlier copy of itself also returns `unknown` if your signal aborts or the time limit ends the wait. `outcome.error` then says `Stopped waiting for an identical request`. Send the same request again later, with the same key, to get the result.
+`Stopped waiting for an identical request` means this caller aborted or timed out while another caller owned the execution. Query again with the same key to retrieve its eventual result.
 
 ### Unsaved results
 
-If your database fails while Parade saves a result, you get `unknown`, even if the result was `denied`. `outcome.error` is then the database's error. Send the same request again, because the result may have been saved after all. If you get `unknown` again, [find out what happened](#unknown-results).
+A write failure can produce `unknown` even for a denial. Inspect the database error and repeat the original request with the same key. The write may have committed despite a lost response.
 
-If the process died before it could save a result, a repeat says `The outcome of this action was not saved`. [Save requests](/database#crashed-processes) shows how to find these and settle them.
+`The outcome of this action was not saved` indicates a claim with no final record. [Inspect the claim](/database#crashed-processes) before attempting another execution.
 
 ## Known failures
 
-Some errors prove that nothing happened. A card that was declined wasn't charged. Wrap such an error in `knownFailure()` and the status is `failed`:
+Throw `knownFailure(error)` when the provider explicitly confirms that no change occurred, such as a declined charge. The caller receives `failed`.
 
 ```ts
 import { capability, knownFailure } from "@mthd/parade";
@@ -74,24 +72,24 @@ const chargeCard = capability({
 });
 ```
 
-`outcome.error` is the error that you wrapped. In a swarm, or when a repeated request gets its result from Postgres, the error has only its `name` and `message` left, so don't check its class.
+`outcome.error` contains the wrapped cause. Swarm replay and Postgres restore only `name` and `message`, so avoid branching on the error class.
 
-Only use this for an answer from the provider. A timeout or a `500` doesn't prove anything. If you wrap one, the caller sees `failed`, tries again, and may charge the card twice.
+A timeout or HTTP 500 alone cannot establish failure. Treating either as a decline could cause a second charge.
 
-In a swarm, [`recover: "repeat"`](/crashes) can run `execute` again after a try that may have gone through. If that repeat throws a `knownFailure()`, the result stays `unknown`, because the error says nothing about the first try.
+During [`recover: "repeat"`](/crashes), a known failure describes only the repeat. The original attempt can still have succeeded, so the outcome remains `unknown`.
 
 ## Reused keys
 
-You also get `failed` if the key belongs to an earlier request with different input. The new request did nothing, but the earlier one may have run. Look at the earlier one before you choose a new key.
+Changing validated input under an existing key returns `failed` without executing the new input. Inspect the [original request](/keys#matching-requests) before assigning another key.
 
 ## Thrown errors
 
-`parade.execute()` throws if the request can't start. Nothing runs, and no result is saved:
+`parade.execute()` can throw before `execute` starts. Handle these exceptions separately from returned outcomes.
 
-| `error.name`                  | Cause                                                                      |
-| ----------------------------- | -------------------------------------------------------------------------- |
-| `InvalidInputError`           | The input doesn't fit the schema. `error.issues` lists the problems.       |
-| `UnfingerprintableValueError` | The input holds something that [can't be compared](/keys#supported-input). |
-| `ParadeConfigurationError`    | The user or the key is empty, or your database couldn't be reached.        |
+| `error.name`                  | Check                                                               |
+| ----------------------------- | ------------------------------------------------------------------- |
+| `InvalidInputError`           | Read `error.issues` for schema violations.                          |
+| `UnfingerprintableValueError` | Convert [unsupported input](/keys#supported-input).                 |
+| `ParadeConfigurationError`    | Check for a blank principal or key and inspect store configuration. |
 
-If your schema itself throws, you get that error. If your database fails while a request waits for an earlier one, you get the database's error, and the earlier request may have run.
+Schema exceptions propagate. If the store fails while this call waits for a duplicate, the original execution may still finish. Retry with the same key.

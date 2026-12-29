@@ -1,6 +1,6 @@
 # Write an agent
 
-An agent is a function that does one task. It gets its input and a `task`, and does its work through the functions of `task`.
+Define an agent with a stable name, an input schema and a `run` function that a worker can replay.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -19,23 +19,23 @@ export const clerk = agent({
 });
 ```
 
-`chooseAmount` is your own call to a model, and `refundPayment` is an [action](/write-an-action).
+The clerk records its decision before requesting a refund. `chooseAmount` is your model call. `refundPayment` is an [action](/write-an-action) that can change the payment record.
 
-There are three of them:
+Choose the call by what should happen if the worker stops.
 
-| Call                           | Use it for                                                               |
-| ------------------------------ | ------------------------------------------------------------------------ |
-| `task.step(name, work)`        | Work that changes nothing outside the agent, such as a call to the model |
-| `task.act(action, input)`      | Work that changes data outside the agent, such as a refund               |
-| `task.delegate(agent, inputs)` | Work that other agents can do at the same time                           |
+| Call                           | Work                         | On replay                                                   |
+| ------------------------------ | ---------------------------- | ----------------------------------------------------------- |
+| `task.step(name, work)`        | Read data or call a model    | Reuse the saved value. Unfinished work may run again.       |
+| `task.act(action, input)`      | Change external state        | Reuse the outcome or apply the [recovery policy](/crashes). |
+| `task.delegate(agent, inputs)` | Distribute independent tasks | Collect the original child outcomes in input order.         |
 
-Each call is a step. When a step is done, Parade saves its result. After a crash, `run` starts again from the top, and every step that is done returns its saved result at once. `run` also starts again after `task.delegate()`, after a person has answered, and when a worker stops. Code outside a step can therefore run many times.
+A worker calls `run` from the beginning after a takeover, delegation or deferred approval. Code between steps runs again. In the clerk above, the comparison with zero runs again even if `chooseAmount` returned a saved value.
 
 ## Call the model in a step
 
-The function that you give to `task.step()` can run more than once, for example if the server dies while the model is answering. If it sent an email, that email could go out twice. Use an action for anything that sends, pays or changes something.
+If a worker loses the task after receiving a model response but before recording it, another worker can issue the same request. Account for that extra call when estimating model usage.
 
-Give `task.signal` to the model's client, so that the call stops when the step runs out of time or the worker loses the task:
+Pass `task.signal` to clients that support cancellation so they can stop work on timeout or loss of ownership.
 
 ```ts
 const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.signal));
@@ -43,11 +43,11 @@ const answer = await task.step("ask", () => askModel(["Is this a bug?"], task.si
 
 ## Run an action
 
-`task.act()` runs an [action](/write-an-action) for the user that the run belongs to, and makes the key for you. It returns the same [statuses](/results) as `parade.execute()`, except `cancelled`. If an action is denied, the agent gets the status `denied`. If its input is wrong, the agent gets `failed`. It can go on in both cases.
+`task.act()` takes the principal from the run and derives a [key](/keys#in-a-swarm) from the step. Inspect the returned [status](/results) before continuing. For example, an unauthorized request returns `denied` and invalid action input returns `failed`. Neither ends the task automatically. Swarm actions never return `cancelled` to the agent.
 
 ## Let the model call actions
 
-A model can ask you to call a function. Ask the model in a step, run the function that it asks for as an action, and repeat until the model has its answer:
+Record each reply in a step. If the reply requests a refund, call the action and feed its outcome into the next model request.
 
 ```ts
 const support = agent({
@@ -67,15 +67,15 @@ const support = agent({
 });
 ```
 
-`askModel` is your own function. It sends the messages and a description of the refund to your model, and returns the model's text, along with the refund if the model asked for one. The payment ID comes from the ticket and not from the model, so a customer's message can't make the model choose another customer's payment.
+Implement `askModel` to return the reply text and an optional refund amount. Bind `paymentId` to the original ticket so the model cannot redirect a refund to another payment.
 
-Each round makes a new key. If the model asks for the same refund twice, both run, unless you [give your provider a key of your own](/keys#in-a-swarm).
+Each iteration creates a distinct action key. To allow only one refund per payment across iterations or tasks, [deduplicate by payment at the provider](/keys#in-a-swarm).
 
-The run's [budget](/run-workers#set-a-budget) ends a loop that never stops.
+Each model step and action spends part of the [run budget](/run-workers#set-a-budget).
 
 ## Delegate tasks
 
-`task.delegate()` gives each input to an agent as a task of its own, and returns when all of them have ended. The answers are in the order of the inputs:
+`task.delegate()` creates one child per input and releases the parent’s worker while the children run. The call returns after every child finishes. Result order follows input order, regardless of completion time.
 
 ```ts
 const lead = agent({
@@ -92,29 +92,31 @@ const lead = agent({
 });
 ```
 
-Each answer has the status `succeeded` and what the agent returned, or `failed` and an `error`. A failed agent doesn't throw here, so the lead agent can go on without it.
+Inspect each child’s `status` before reading `result` or `error`. A child failure appears in the array. The parent decides whether to fail, return partial results or delegate more work.
 
 ## Repeatable steps
 
-When a task starts again, Parade matches your calls to the saved steps by position and name. That only works if `run` makes the same calls in the same order every time:
+Replay matches the name and position of each call. Preserve both across retries and deployments.
 
-- **Put anything that can change inside a step.** Calls to the model can change, and so can the time, random numbers, and data that you load.
-- **Wait for each step before you start the next one.** If two steps run at once, as in `Promise.all`, the task fails. To work in parallel, use `task.delegate()`, or make several calls inside one step. If one of those calls fails, all of them run again.
-- **Put the item in the step's name** when you loop over a list whose order can change, as in `task.step("read " + file, …)`. Parade compares only the names, so two steps with the same name that swap places get each other's results.
+- Record variable inputs such as timestamps, random values, query results and model replies inside `task.step()`.
+- Await each call. Concurrent `task` calls in `Promise.all` fail the task. Delegate independent work, or group repeatable operations in one step if retrying them together is acceptable.
+- Include a stable item ID in the step name when iterating. For example, `task.step("read " + file, () => readFile(file))` makes a change in file order detectable.
 
-If a saved step has another name than the one you call, the task fails with a message that names both.
+For a code review, delegate one task per file and include the commit ID in each input. A replacement worker can then read the same revision. Recording a step result does not preserve a worker’s local files.
+
+A name mismatch fails the task and reports both names. If two calls share a name and swap positions, replay can silently return the wrong value.
 
 ## Return plain data
 
-Inputs and results are saved as JSON. A date becomes text, so an agent's schema should accept text, for example with `z.coerce.date()`. `Map` and `Set` become empty objects and `NaN` becomes `null`, without an error. A `bigint` fails the task, except with `task.act()`. There you get a status instead: `failed` for a `bigint` in the input, and `unknown` for one in the result.
+Inputs and results cross a JSON boundary. Dates become strings, so use a schema such as `z.coerce.date()` to restore them. `Map` and `Set` become empty objects and `NaN` becomes `null`. A `bigint` normally fails the task. For `task.act()`, a `bigint` in the input returns `failed` and one in the result returns `unknown`.
 
-Saved errors keep only their `name` and `message`, so check those. A check of the error's class can work on the first try and fail after a restart.
+Branch on an error’s `name` or `message`. Replay restores only those fields, so `instanceof` can give a different answer after a restart.
 
 ## Failed steps
 
-If a step throws and you don't catch it, the task waits a moment and starts again from its last saved step. After three failures at the same step, the task fails with the last error. It also fails if ten workers in a row die at the same step.
+An uncaught step error causes a retry. Three failures at the same step fail the task with the last error. Ten consecutive worker losses at one step also fail the task.
 
-If you catch the error and go on, Parade saves it as the result of that step. The step then throws the same error on every later try:
+If you catch the error and continue, replay throws the recorded error at the same call. This keeps the fallback path stable.
 
 ```ts
 let summary: string;
@@ -125,4 +127,4 @@ try {
 }
 ```
 
-You can't catch a step that runs longer than [`stepTimeoutMs`](/run-workers#set-a-time-limit), or one that the budget can't pay for. To use another model when the first one is slow, set a shorter time limit in your model's client.
+Budget exhaustion and a [worker timeout](/run-workers#set-a-time-limit) bypass this catch block. Give the model client a shorter timeout if the agent needs to switch models.

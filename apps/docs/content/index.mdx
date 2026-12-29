@@ -1,10 +1,10 @@
 # Introduction
 
-Parade is a TypeScript framework for running agent swarms.
+Parade is a framework for running agent swarms across one or more servers.
 
-It runs your agents on your own compute, saves the result of every step, and checks your rules before every action. If a server crashes, another continues from the saved state.
+You write each agent as a function and run workers on your own infrastructure. Agents can delegate tasks to one another. Workers claim tasks and save completed steps. All tasks in a run share one budget.
 
-Here is an agent that answers one support ticket:
+If a worker stops, another can replay the task from durable storage. In this example, once the worker has recorded the refund amount, replay uses that amount without calling the model again.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -15,34 +15,31 @@ const clerk = agent({
   input: z.object({ paymentId: z.string(), message: z.string() }),
   run: async ({ paymentId, message }, task) => {
     const amount = await task.step("decide", () => chooseAmount(message));
+    if (amount === 0) return "no refund";
     const outcome = await task.act(refundPayment, { paymentId, amount });
     return outcome.status;
   },
 });
 ```
 
-`chooseAmount` is your call to a model, and `task.step()` saves the answer. `refundPayment` is an [action](/write-an-action), which is one of your functions plus the rules for calling it. `task.act()` runs it.
+`chooseAmount` calls your model. The step callback can run again if the worker stops before saving the result. Use `task.act()` for an [action](/write-an-action) such as `refundPayment`. Parade checks authorization and any required approval before calling the provider. If the provider accepted a request but the worker lost the response, the default outcome is [`unknown`](/crashes).
 
 ## Requirements
 
-To use Parade, you need:
+Install `@mthd/parade` for Node.js 22 or later, or build the [Rust crate](/rust) from source. Both use the same execution rules. Your application supplies any model client it needs.
 
-- **Node.js 22 or newer.**
-- **A language model.** You choose it and call it yourself, with any client.
-- **A Postgres database.** Swarms keep their state [in two tables](/postgres), and actions outside a swarm [in a third](/database). You don't need it to try Parade. For swarms, you can use an [Ursula](/ursula) server instead.
-
-Parade has no hosted service. It contacts only your database, and your Ursula server if you have one.
+| Workload                                | Storage                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| Local examples and tests                | In memory, for the lifetime of the process                                 |
+| Swarm with multiple workers or restarts | [Postgres streams](/postgres) or [Ursula](/ursula) with persistent storage |
+| Standalone actions across restarts      | [Postgres execution store](/database)                                      |
 
 ## Alternatives
 
-Parade is for agents that work in several steps or change data. Use another tool in these cases:
-
-- **If your agent answers one question and changes nothing,** call the model directly.
-- **If work has to start on a schedule or after a delay,** use a workflow engine such as [Temporal](https://temporal.io). A Parade agent can wait for other agents or for a person, but it can't wait for a date.
-- **If your app is written in Python or Go,** use a framework for that language. Parade only has a TypeScript and a [Rust version](/rust).
+A single model call needs only a model client. Use Parade when tasks delegate work, wait for approval or need to survive a restart. For scheduled starts or timers, use an external scheduler or a workflow engine such as [Temporal](https://temporal.io).
 
 ## Next steps
 
-- [Run your first agents](/quickstart) in one file.
-- [See how it works](/how-it-works): the path of one action, and how workers share tasks.
-- [Go through the checklist](/checklist) before real users depend on it.
+- [Run two agents locally](/quickstart) without a database or model account.
+- [Trace a run](/how-it-works) through delegation, failure and replay.
+- [Prepare a deployment](/checklist) with durable storage and multiple workers.

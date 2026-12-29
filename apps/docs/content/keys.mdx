@@ -1,23 +1,23 @@
 # Choose a key
 
-The `idempotencyKey` tells Parade which requests are the same one. If you send a request again with the same key, you get the first result back.
+Assign one `idempotencyKey` to each logical operation. Reuse it when retrying an identical request.
 
-With a new key, the action runs again, so build the key from what is being done:
+Pick an identifier that already exists before the first attempt.
 
-| Situation                           | Key                                 |
-| ----------------------------------- | ----------------------------------- |
-| Someone refunds an order            | `refund-order-123`                  |
-| A customer gets one invoice a month | `invoice-cus_9-2027-01`             |
-| A user clicks a button              | An ID made when the form was opened |
-| A queue delivers a message          | The ID of the message               |
+| Operation            | Key source                                                   |
+| -------------------- | ------------------------------------------------------------ |
+| One refund per order | `refund-order-123`                                           |
+| Monthly invoice      | Customer and billing period, such as `invoice-cus_9-2027-01` |
+| Form submission      | ID generated when the form opens                             |
+| Queue delivery       | Original message ID                                          |
 
-Don't let the model make up the key, and don't create a new key for each try. In both cases, a repeat would look like a new request and run again.
+Generate the key in application code and keep it across network retries and process restarts. A new model-generated value or random ID on each attempt defeats deduplication.
 
 ## In a swarm
 
-`task.act()` makes the key for you, from the run, the task and the step. It stays the same when a task starts again after a crash.
+`task.act()` derives its key from the run, task and step. Replaying that step preserves the key.
 
-Two tasks in a run never share a key, even if they refund the same payment. A run with a new `runId` gets new keys too. If a payment may only be refunded once, give your provider a key of your own instead of the one from Parade:
+Two tasks that refund the same payment have different keys. So do two steps in a loop or two runs with different IDs. If a payment permits only one refund, key the provider request by payment ID.
 
 ```ts
 const refundPayment = capability({
@@ -29,27 +29,31 @@ const refundPayment = capability({
 });
 ```
 
-The provider then refuses the second refund, or answers with the first one. Save Parade's key next to yours, because a run [lists its `unknown` actions](/crashes#unknown-actions) by Parade's key, and your provider only knows yours.
+Record the mapping between the two keys. [`unknownActions`](/crashes#unknown-actions) lists Parade’s keys, while the provider indexes refunds by payment ID in this example.
 
-The rest of this page is about `parade.execute()`. In a swarm, a repeated action uses the input that was saved first, and every input is [turned into JSON](/write-an-agent#return-plain-data) before your schema sees it.
+Swarm recovery uses the original recorded input. The swarm converts values to [JSON](/write-an-agent#return-plain-data) before validation. The remaining sections describe standalone `parade.execute()` requests.
 
 ## Matching requests
 
-Parade compares three things: the name of the action, the `principalId` and the key. If all three match, it's the same request.
+The execution store looks up a tuple of action name, `principalId` and `idempotencyKey`.
 
-So two people who use the same key make two requests. If Ana and Bob both refund order 123, both refunds run, unless your provider sees the same key and stops the second one.
+| Match                                 | Result                                                        |
+| ------------------------------------- | ------------------------------------------------------------- |
+| Same tuple and validated input        | Wait for the original execution or return its stored outcome. |
+| Same tuple, different validated input | Return `failed`. Leave the original record intact.            |
+| Different name, principal or key      | Process a new request, even for the same payment.             |
 
-If the three match but the input is different, the result is `failed` and nothing runs. Parade compares what your schema returns, so a schema that fills in the current time or a random ID makes every repeat look different. If you deploy a schema with a new default value, a repeat of an older request is `failed` too.
+Defaults affect the comparison. Adding a default in a deployment or generating timestamps during validation can turn an otherwise identical retry into a conflict.
 
 ## Key lifetime
 
-Parade recognises a key for as long as its request is in your database. [Delete old requests](/database#delete-old-requests) says how long to keep each request.
+A key remains effective until its [record is removed](/database#delete-old-requests). Check the provider’s retention period separately.
 
 ## Supported input
 
-Parade writes the input as text to compare it. The order of an object's properties makes no difference, and neither does a property that is `undefined`.
+Parade compares a stable text representation of the validated input. Object property order and properties whose value is `undefined` do not affect the comparison.
 
-Text, numbers, booleans, `null`, arrays, objects, dates and `bigint` work. `NaN`, `Infinity`, `Map`, `Set`, `URL`, functions, most other built-in objects, and `undefined` inside an array throw an `UnfingerprintableValueError`. Convert them in your schema:
+Supported values include strings, finite numbers, booleans, `null`, arrays, plain objects, dates and `bigint`. Convert unsupported values in the schema. For example, `NaN`, `Infinity`, `Map`, `Set`, `URL`, functions and `undefined` array elements raise `UnfingerprintableValueError`.
 
 ```ts
 const input = z.object({
@@ -58,4 +62,4 @@ const input = z.object({
 });
 ```
 
-You get this text back in `outcome.evidence`, as `inputFingerprint`. If the input holds a customer's address, the text does too, so don't write it to a log that isn't allowed to hold personal data. `postgresStore()` saves only a hash of it.
+Treat `outcome.evidence.inputFingerprint` as input data. It may include customer details. `postgresStore()` hashes the fingerprint before storing it, but that protection does not extend to application logs.

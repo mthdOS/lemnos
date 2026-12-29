@@ -1,6 +1,6 @@
 # Quickstart
 
-Write a refund action with its rules, run it, and let a swarm use it. Everything fits in one file, and no money moves.
+Run a swarm that delegates two support tickets and issues one simulated refund.
 
 ## Install
 
@@ -12,7 +12,7 @@ bun add @mthd/parade zod
 
 ## Write an action
 
-An action is one of your functions, plus the rules for calling it. Save this one as `refund.mjs`:
+Save the following code as `refund.mjs`. The action prints the amount instead of contacting a payment service. The first four calls exercise its rules before you use it in a swarm.
 
 ```js
 import { capability, createParade, memoryStore } from "@mthd/parade";
@@ -68,16 +68,13 @@ request-2: rejected
 request-3: denied
 ```
 
-Ana sent `request-1` twice, and the money went back once. The second time, she got the saved result. `request-2` needed approval, and this `approve` always says no. `request-3` came from Bob, who isn't in support.
+Four calls return four outcomes, but `execute` prints once. Both `request-1` calls have the same action name, principal, key and input. The second returns the stored result. `request-2` exceeds 100 and the approval handler rejects it. Bob fails authorization before approval.
 
-Each request says who it is for, and has a key:
-
-- `principalId` is the user that the request is for. Take it from your own login. An agent that could set it could act as any user.
-- `idempotencyKey` tells Parade that two requests are the same one. [Choose a key](/keys) has examples.
+In an application, derive `principalId` from the authenticated session and [assign a key](/keys) to each operation. Keep the key across retries.
 
 ## Run a swarm
 
-Now a lead agent gives each support ticket to a clerk of its own, and the clerks use the refund you just wrote. Add this to the end of `refund.mjs`:
+Append the following code to `refund.mjs`. The lead delegates one task per ticket. The worker can run both clerk tasks concurrently. Here a string comparison stands in for the model call.
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
@@ -109,12 +106,10 @@ const lead = agent({
 });
 
 const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, clerk] });
-const worker = swarm.work({ concurrency: 20 }); // up to 20 tasks at once
-
 const run = await swarm.start(lead, {
   runId: "tickets-monday",
   principalId: "support_bot",
-  budget: 100, // step(), act() and each ticket cost 1, so a run can't go on forever
+  budget: 100,
   input: {
     tickets: [
       { paymentId: "pay_8", message: "It arrived broken" },
@@ -123,22 +118,35 @@ const run = await swarm.start(lead, {
   },
 });
 
-const { result } = await run.outcome();
-console.log(result.map((ticket) => ticket.result));
-await worker.stop();
+const worker = swarm.work({ concurrency: 2 });
+try {
+  const outcome = await run.outcome();
+  if (outcome.status === "failed") throw outcome.error;
+  console.log(
+    outcome.result.map((ticket) =>
+      ticket.status === "succeeded" ? ticket.result : ticket.error.message,
+    ),
+  );
+  console.log("Budget spent:", outcome.spent);
+} finally {
+  await worker.stop();
+}
 ```
 
-Run the file again. The swarm adds two lines:
+Run `node refund.mjs` again. The swarm appends the following output.
 
 ```text
   (sending back $20)
 [ 'succeeded', 'no refund' ]
+Budget spent: 5
 ```
+
+The array follows ticket order. Delegating two tickets costs two units. Each clerk spends one unit on `decide`. Only the first calls `task.act()`, bringing the total to five. The standalone requests run outside this budget.
 
 ## Next steps
 
-`memoryStore()` and `memoryStreams()` forget everything when the process ends, so a repeated refund would run again after a restart. Before you use Parade with your own users:
+Restarting the process clears both in-memory adapters. To preserve results across restarts, choose storage by call site.
 
-- [Save requests](/database) in your database.
-- [Keep swarms in Postgres](/postgres) to run them on several servers.
-- [Handle each result](/results), above all `unknown`.
+- For `swarm.start()`, [persist run and task streams](/postgres), including actions called with `task.act()`.
+- For `parade.execute()`, [persist standalone requests](/database).
+- For either path, [handle each outcome](/results) before retrying.

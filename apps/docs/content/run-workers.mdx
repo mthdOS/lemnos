@@ -1,6 +1,6 @@
 # Run workers
 
-A worker takes tasks and does them. Start one in each process that should share the work, and start runs from anywhere.
+Start a worker in each process that should claim tasks. All processes in the swarm must use the same streams.
 
 ```ts
 // swarm.ts
@@ -12,7 +12,7 @@ export const swarm = createSwarm({
 });
 ```
 
-`pool` is a connection pool for the database that has [the swarm's tables](/postgres). A swarm can also keep its state [on Ursula](/ursula).
+Connect `pool` to the database containing the [swarm tables](/postgres), or configure [Ursula](/ursula). Call `work()` in the processes that will execute agents.
 
 ```ts
 // worker.ts
@@ -24,11 +24,11 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-A worker only takes tasks for the agents in its own list. If no worker knows an agent, its tasks wait.
+Workers claim tasks only for agents they register. You can run separate pools for different agents. If no worker registers `clerk`, every task delegated to `clerk` waits indefinitely.
 
 ## Start a run
 
-A run is one job, from its first task to its last:
+Submit the root task from any process connected to the swarm. At least one worker must be running to make progress.
 
 ```ts
 const run = await swarm.start(lead, {
@@ -41,17 +41,15 @@ const run = await swarm.start(lead, {
 const outcome = await run.outcome();
 ```
 
-Starting the same `runId` again with the same agent, input, user and budget doesn't start a second run. You get the first run back, so another process can wait for a run by calling `swarm.start()` with the same values. If `swarm.start()` throws because Ursula doesn't answer, call it again with the same values.
+Persist `runId` in your application. Parade has no API to list runs. To reconnect from another process or retry after losing the reply, call `start` with the same ID, agent, input, principal and budget. You get a handle to the existing run.
 
-`principalId` is the user that every action in the run is checked against.
+Set `principalId` from trusted application state. All child tasks inherit it for authorization.
 
-Parade can't list your runs, so save each `runId` in your own database.
-
-`outcome` has the `status`, the `result` or the `error`, and two more fields. `spent` is how much of the budget is gone. `unknownActions` lists the keys of actions that [someone has to check](/crashes#unknown-actions). This list can have entries even if the run succeeded.
+`run.outcome()` resolves with the root task’s `status` and `result` or `error`. Check `spent` for total budget use and [`unknownActions`](/crashes#unknown-actions) for unresolved requests, even on success.
 
 ## Set a budget
 
-The budget stops a run that would otherwise go on forever, or cost too much. Parade takes the cost of a step before it starts:
+`budget` limits the total cost of work across the root task and all its descendants. Parade charges before starting a call. Units are application-defined and do not track tokens or currency automatically.
 
 | Call              | Cost                          |
 | ----------------- | ----------------------------- |
@@ -63,33 +61,33 @@ The budget stops a run that would otherwise go on forever, or cost too much. Par
 await task.step("write the report", () => askLargeModel(outline), { cost: 20 });
 ```
 
-When a task starts again, its saved steps cost nothing, but a step that is tried again costs the same again. Leave room for these retries.
+Reading a saved result costs nothing. Retrying an unfinished step charges its cost again.
 
-If a step costs more than what's left of the budget, its task fails. Other tasks go on while they can pay.
+If the next call exceeds the balance, its task fails. Other tasks can still use the remaining units.
 
 ## Set the concurrency
 
-`concurrency` is how many tasks a worker does at the same time. It's 10 unless you set it. An agent that waits for a model uses little of your server, so you can often raise it a lot. Watch your model provider's rate limit.
+`concurrency` limits active tasks per worker and defaults to 10. Four workers at the default can run up to 40 tasks across their runs. Increasing the worker count does not enforce a shared limit on provider requests.
 
-Be careful with work that keeps the processor busy. A worker has to show every few seconds that it's alive, and it can't do that while your code blocks the process. After 10 to 15 seconds without a sign, other workers take its tasks. Move such work to a [worker thread](https://nodejs.org/api/worker_threads.html), or raise `silentAfterMs` on every worker.
+CPU-intensive work can block the event loop long enough to miss heartbeats. At the default silence threshold another worker can reclaim the task after roughly 10 to 15 seconds. Use a [worker thread](https://nodejs.org/api/worker_threads.html) or increase `silentAfterMs` consistently across workers.
 
 ## Set a time limit
 
-A step that takes longer than `stepTimeoutMs` counts as a failure, and the task starts again from its last saved step. The limit is 10 minutes unless you set it. It should be longer than the slowest answer from your model.
+`stepTimeoutMs` defaults to 600,000 ms. Set it above the expected duration of a single step. An ordinary step timeout counts toward the three failures allowed at that position.
 
-For an action, the limit covers `authorize`, `approve` and `execute` together. If `approve` doesn't return until the person has answered, the limit ends the wait. Return [`pending`](/ask-a-person#ask-from-a-swarm) instead, which has no such limit.
+For actions, authorization, approval and execution share a timeout. If a person needs longer, return [`pending`](/ask-a-person#ask-from-a-swarm) to release the worker and apply the approval deadline instead.
 
-An action that ran out of time may still finish, so [`recover`](/crashes#set-recover) decides what Parade does next.
+The provider may complete an action after the timeout. Choose a [recovery policy](/crashes#set-recover) for that case.
 
 ## Stop a worker
 
-`worker.stop()` takes no new tasks and gives the current ones back at their next step, so that others can continue at once. If a process is killed without it, no saved step is lost, but its tasks wait 10 to 15 seconds until another worker takes them. That worker repeats the step that was running. If an action was running, [`recover`](/crashes) decides what happens to it.
+On shutdown, call `worker.stop()` to stop claiming tasks and release active tasks at their next step boundary. After a hard kill, another worker must first detect the silence. It can retry unfinished work and apply [action recovery](/crashes).
 
-`stop()` returns when the current steps have ended, so it can take as long as your slowest step. Give the process that much time before it's killed. It doesn't wait for an action that had already run out of time.
+Allow enough termination grace time for the slowest current step. `stop()` waits for current steps but can return while an action that already timed out is still running.
 
 ## Log errors
 
-Parade calls `onError` when it has a problem with Postgres or Ursula, or when it finds a run that this version of Parade [can't read](/deploy#update-parade). It doesn't call it for errors that your agents throw. A failed task has only the last of those errors in its outcome, so log inside the step to see every try:
+Use `onError` for storage failures and [incompatible run records](/deploy#update-parade). It does not receive errors thrown by agent code. Only the last error survives in a failed task’s outcome. To capture each attempt, log and rethrow inside the step.
 
 ```ts
 const answer = await task.step("ask", async () => {
