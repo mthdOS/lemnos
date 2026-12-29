@@ -4,6 +4,8 @@ namespace parade.crash
 
 /// The agent makes these calls in this order. `pay` needs a person's approval.
 const ACTIONS: [str; 2] = ["mail", "pay"]
+/// Then it asks a model, which is often too busy.
+const MODEL: str = "ask"
 
 enum Job {
     Deliver { ask: parade.worker.Ask }
@@ -27,6 +29,7 @@ struct Swarm {
     /// What really happened, by idempotency key.
     effects: Map<str, u64>
     asked: Vec<str>
+    postponed: u64
     /// The approvals that were given at once.
     approved: Set<str>
     /// Set once accidents stop, so that the run can end.
@@ -39,7 +42,7 @@ priv fn Swarm.new(seed: u64, recovery: parade.attempt.Recovery) -> Swarm {
     let start = parade.run.Line.Start { op: "start", principal_id: "ana", budget: 1000.0, task: parade.run.Child { agent: "agent" } }
     Swarm {
         random: std.rand.seeded(seed), now: 0.0, list: [parade.worker.Listed { change: .Started, run: "r" }], run: [start], tasks: Map.new()
-        signs: Map.new(), members: [], joined: 0, ops: 0, effects: Map.new(), asked: [], approved: Set.new(), is_calm: false, recovery
+        signs: Map.new(), members: [], joined: 0, ops: 0, effects: Map.new(), asked: [], postponed: 0, approved: Set.new(), is_calm: false, recovery
     }
 }
 
@@ -140,8 +143,14 @@ priv fn Swarm.play(mut swarm: Swarm, mut member: Member, claim: str, ask: parade
             member.step.insert(claim.clone(), step + 1)
             let event: parade.attempt.Event = if step < ACTIONS.len() {
                 .Called(.Act { name: ACTIONS[step].clone(), recovery: if step == 1 { swarm.recovery } else { .None }, problem: .None })
-            } else { .Returned { problem: .None } }
+            } else if step == ACTIONS.len() { .Called(.Step { name: MODEL, cost: 1.0 }) } else { .Returned { problem: .None } }
             member.tell_attempt(claim, event)
+        }
+        .Work => {
+            let is_busy = swarm.chance(50)
+            if is_busy { swarm.postponed += 1 }
+            let event: parade.attempt.Event = if is_busy { .Postponed { after_ms: 100.0, for_at_most_ms: 1000000.0, now: swarm.now, error: failure() } } else { .Worked { result: "1", problem: .None } }
+            member.jobs.push(.Tell { claim: claim.clone(), event })
         }
         .Execute { .. } => {
             let _ = member.approved.remove(claim)
@@ -194,7 +203,7 @@ priv fn Swarm.believed(swarm: Swarm, step: u64) -> Option<parade.history.Action>
 }
 
 test "no accident makes an action happen twice, without approval, or without anyone knowing" {
-    let (finished, approved, unknown, repeated) = (0u64, 0u64, 0u64, 0u64)
+    let (finished, approved, unknown, repeated, postponed) = (0u64, 0u64, 0u64, 0u64, 0u64)
     for seed in 1u64..=400 {
         let can_repeat = seed % 2 == 0
         let swarm = Swarm.new(seed, if can_repeat { .Repeat } else { .None })
@@ -206,6 +215,7 @@ test "no accident makes an action happen twice, without approval, or without any
         }
         let .Some(ended) = swarm.ended() else { assert false; return }
         if ended.outcome.status == .Succeeded { finished += 1 }
+        postponed += swarm.postponed
         for step in 0..ACTIONS.len() {
             let key = "r/0/$step"
             let happened = swarm.effects.get_cloned(key) ?? 0
@@ -230,5 +240,5 @@ test "no accident makes an action happen twice, without approval, or without any
         }
     }
     // The accidents must not be so many that nothing else is tested.
-    assert finished > 200 && approved > 100 && unknown > 20 && repeated > 5
+    assert finished > 200 && approved > 100 && unknown > 20 && repeated > 5 && postponed > 200
 }

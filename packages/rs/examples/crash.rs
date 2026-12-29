@@ -3,7 +3,8 @@
 use std::time::{Duration, SystemTime};
 
 use parade::{
-    ActionError, Agent, Capability, Context, Decision, Streams, Swarm, Task, Ursula, WorkerOptions,
+    ActionError, Agent, Capability, Context, Decision, Streams, Swarm, Task, TryLater, Ursula,
+    WorkerOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,6 +83,9 @@ async fn main() -> Result<(), Error> {
                     // Never the same twice, like a model's answer.
                     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
                     sleep(Duration::from_millis(50 + u64::from(now.subsec_micros() % 150))).await;
+                    if now.subsec_micros() % 100 < 15 {
+                        return Err(TryLater::new("busy", Duration::from_millis(100)).into());
+                    }
                     Ok(format!("{text}>{:x}", now.subsec_nanos()))
                 });
                 text = think.await?;

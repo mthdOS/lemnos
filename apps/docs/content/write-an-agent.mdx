@@ -134,3 +134,24 @@ try {
 ```
 
 Budget exhaustion and a [worker timeout](/run-workers#set-a-time-limit) bypass this catch block. Give the model client a shorter timeout if the agent needs to switch models.
+
+## Wait for a busy model
+
+Throw `tryLater()` when a model is too busy to answer. The task waits without a worker, and then the step runs again. This requires a version later than 0.4.4 [on every worker](/deploy#update-parade).
+
+```ts
+import { tryLater } from "@mthd/parade";
+
+const answer = await task.step("ask", async () => {
+  try {
+    return await askModel(messages, task.signal);
+  } catch (error) {
+    if (isTooBusy(error)) throw tryLater(error, { afterMs: 30_000 });
+    throw error;
+  }
+});
+```
+
+Write `isTooBusy` for the errors of your model client. Waiting doesn't count as a failure and takes nothing from the budget.
+
+A step can wait for one hour in total, unless you set `forAtMostMs`. After that, it throws the error that you passed to `tryLater()`. Catch it to use another model.

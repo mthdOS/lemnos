@@ -1,5 +1,5 @@
 import { capabilityDefinition, type Capability } from "../capability.ts";
-import { loadError, saveError, type SavedError } from "../errors.ts";
+import { loadError, saveError, TryLater, type SavedError } from "../errors.ts";
 import { executeCapability, type ApproveHandler } from "../execution/execute.ts";
 import { InvalidInputError, validateInput, type StandardSchemaV1 } from "../schema.ts";
 import { fingerprintInput, UnfingerprintableValueError } from "../store/fingerprint.ts";
@@ -140,6 +140,13 @@ export class Attempt {
     try {
       this.#finish({ type: "worked", ...toJson(await this.#work()) });
     } catch (error) {
+      if (error instanceof TryLater) {
+        const { afterMs, forAtMostMs, cause } = error;
+        const now = Date.now();
+        const postponed = { type: "postponed", afterMs, forAtMostMs, now } as const;
+        this.#finish({ ...postponed, error: saveError(cause) }, cause);
+        return;
+      }
       this.#finish({ type: "threw", error: saveError(error) }, error);
     }
   }

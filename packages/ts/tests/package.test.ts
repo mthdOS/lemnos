@@ -12,6 +12,7 @@ describe("package entry", () => {
       "memoryStreams",
       "postgresStore",
       "postgresStreams",
+      "tryLater",
       "ursulaStreams",
     ]);
   });

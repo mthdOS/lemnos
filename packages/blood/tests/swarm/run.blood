@@ -4,6 +4,7 @@ priv fn start(budget: f64) -> Line { .Start { op: "start", principal_id: "ana", 
 priv fn claim(op: str, task: str, replaces: Option<str>) -> Line { .Claim { op: op.clone(), task: task.clone(), worker: "worker of $op", replaces: replaces.clone() } }
 priv fn spend(op: str, by: str, step: u64, amount: f64) -> Line { .Spend { op: op.clone(), task: ROOT, claim: by.clone(), step, amount } }
 priv fn fail_of(op: str, by: str) -> Line { .Fail { op: op.clone(), task: ROOT, claim: by.clone(), error: Failure { name: "Error", message: "boom" }, is_final: false, unknown_actions: [] } }
+priv fn postpone(op: str, by: str, at: f64, until: f64) -> Line { .Postpone { op: op.clone(), task: ROOT, claim: by.clone(), at, until, refund: 1.0 } }
 priv fn finish(op: str, by: str, task: str) -> Line { .Finish { op: op.clone(), task: task.clone(), claim: by.clone(), result: "1", unknown_actions: [] } }
 
 priv fn counted(mut run: Run, lines: Vec<Line>) -> Vec<bool> { lines.map { line => run.apply(line) } }
@@ -56,6 +57,24 @@ test "a task counts the workers it has lost at one step" {
     assert run.tasks[0].lost_workers == 0 && run.tasks[0].attempts == 3
 }
 
+test "a postponed task is claimed in place of the line that postponed it, and only once" {
+    let run = after([start(5.0), claim("a", ROOT, .None), spend("s", "a", 0, 1.0), postpone("p", "a", 10.0, 20.0)])
+    assert run.spent == 0.0 && run.ready.is_empty() && run.claimed.is_empty()
+    assert run.due(19.0) { _ => true } is .None && run.due(20.0) { _ => false } is .None
+    assert run.due(20.0) { _ => true } is .Some(_)
+    assert counted(mut run, [claim("b", ROOT, .None), claim("c", ROOT, .Some("a")), claim("d", ROOT, .Some("p")), claim("e", ROOT, .Some("p"))]) == [false, false, true, false]
+    assert run.held(ROOT, "d").is_some() && run.due(20.0) { _ => true } is .None
+    assert run.tasks[0].failures == 0 && run.tasks[0].lost_workers == 0
+}
+
+test "a task remembers when its step was first postponed, until it gets further" {
+    let run = after([start(5.0), claim("a", ROOT, .None), spend("1", "a", 0, 1.0), postpone("p", "a", 10.0, 20.0), claim("b", ROOT, .Some("p")), spend("2", "b", 0, 1.0), postpone("q", "b", 30.0, 40.0)])
+    assert run.tasks[0].postponed_since == .Some(10.0)
+    let _ = run.apply(claim("c", ROOT, .Some("q")))
+    let _ = run.apply(spend("3", "c", 1, 1.0))
+    assert run.tasks[0].postponed_since.is_none()
+}
+
 test "a parent is ready again when its last child settles" {
     let children: Vec<Child> = [Child { agent: "reader", input: "1" }, Child { agent: "reader", input: "2" }]
     let run = after([
@@ -73,6 +92,7 @@ test "lines keep the form that streams already hold" {
         "{\"type\":\"claim\",\"op\":\"2\",\"task\":\"0\",\"worker\":\"w\"}"
         "{\"type\":\"claim\",\"op\":\"2\",\"task\":\"0\",\"worker\":\"w\",\"replaces\":\"1\"}"
         "{\"type\":\"hand-back\",\"op\":\"3\",\"task\":\"0\",\"claim\":\"2\"}"
+        "{\"type\":\"postpone\",\"op\":\"4\",\"task\":\"0\",\"claim\":\"2\",\"at\":1.5,\"until\":2.5,\"refund\":0.5}"
         "{\"type\":\"fail\",\"op\":\"4\",\"task\":\"0\",\"claim\":\"2\",\"error\":{\"name\":\"E\",\"message\":\"m\"},\"final\":true,\"unknownActions\":[\"k\"]}"
         "{\"type\":\"finish\",\"op\":\"5\",\"task\":\"0\",\"claim\":\"2\",\"unknownActions\":[]}"
     ] {

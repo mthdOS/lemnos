@@ -2,6 +2,7 @@
 namespace parade.worker
 
 fn Worker.tick(mut worker: Worker, now: f64) {
+    worker.now = now
     // Nobody looks at a worker that holds no task.
     if !worker.busy.is_empty() { worker.asks.push(.Append { stream: "worker-${worker.setup.worker}", line: "{\"type\":\"alive\"}" }) }
     let holders: Set<str> = Set.new()

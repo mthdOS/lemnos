@@ -34,6 +34,13 @@ export type AttemptEvent =
   | { readonly type: "crashed"; error: SavedError; isFinal: boolean }
   | { readonly type: "timedOut"; ms: number }
   | { readonly type: "threw" | "refused"; error: SavedError }
+  | {
+      readonly type: "postponed";
+      afterMs: number;
+      forAtMostMs: number;
+      now: number;
+      error: SavedError;
+    }
   | { readonly type: "approving" | "approved" | "executed" | "notFound" }
   | { readonly type: "claiming"; inputFingerprint: string }
   | { readonly type: "pending"; expiresAt: number }

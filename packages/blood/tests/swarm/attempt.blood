@@ -320,3 +320,27 @@ test "an agent that fails beside a step it did not wait for uses up its tries" {
     for line in world.run { let _ = run.apply(line) }
     assert run.outcome().map { move outcome => outcome.status } == .Some(.Failed)
 }
+
+priv fn busy(now: f64) -> Event { .Postponed { after_ms: 60.0, for_at_most_ms: 100.0, now, error: plain("busy") } }
+priv fn ask_model() -> Event { .Called(.Step { name: "ask", cost: 2.0 }) }
+
+test "a step that cannot be done yet frees its worker, and fails only once it was put off for too long" {
+    let world = world()
+    let first = join(mut world, "a", .None)
+    assert first.tell(mut world, ask_model()) [0] is .Work
+    assert !first.tell(mut world, busy(1000.0)).any { ask => ask is .Rethrow }
+    assert first.attempt.is_over() && first.view.spent == 0.0 && first.view.tasks[0].failures == 0
+
+    let postponed = first.view.tasks[0].claim.clone()
+    let second = join(mut world, "b", .Some(postponed))
+    let _ = second.tell(mut world, ask_model())
+    let _ = second.tell(mut world, busy(1060.0))
+    // The second pause ends with the time that is left, and not 60 ms later.
+    let last = world.run[world.run.len() - 1].clone()
+    assert last is .Postpone { until, .. } && until == 1100.0
+
+    let third = join(mut world, "c", .Some(parade.run.op_of(last)))
+    let _ = third.tell(mut world, ask_model())
+    assert third.tell(mut world, busy(1100.0)).any { ask => ask is .Rethrow }
+    assert !third.attempt.is_over()
+}

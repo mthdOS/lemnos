@@ -11,7 +11,7 @@ use std::{
 
 use parade::{
     ActionError, Agent, Approved, Capability, Context, Decision, Failure, Request, RunOutcome,
-    RunRequest, Status, Streams, Swarm, Task, WorkerOptions,
+    RunRequest, Status, Streams, Swarm, Task, TryLater, WorkerOptions,
 };
 use tokio::time::{sleep, timeout};
 
@@ -90,6 +90,35 @@ async fn an_agent_gathers_what_others_did() {
     assert_eq!(outcome.result.unwrap(), "ONE TWO THREE");
     assert_eq!(outcome.spent, 6.0);
     worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_step_that_cannot_be_done_yet_runs_again_later() {
+    // After the fifth call the model answers. If the limit is 0, the first one is the last.
+    for (limit, expected, spent) in [(3600, "answer", 1.0), (0, "busy", 1.0)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let only = Agent::new("only", move |(): (), task: Task| {
+            let calls = counted.clone();
+            async move {
+                let answer = task.step("ask", || async {
+                    if calls.fetch_add(1, SeqCst) < 5 {
+                        let later = TryLater::new("busy", Duration::from_millis(5));
+                        return Err(later.for_at_most(Duration::from_secs(limit)).into());
+                    }
+                    Ok("answer".to_string())
+                });
+                Ok(answer.await.unwrap_or_else(|error| error.message))
+            }
+        });
+        let swarm = Swarm::builder(Streams::memory()).agent(&only).build().unwrap();
+        let worker = swarm.work(quick()).unwrap();
+        let outcome = run_to_end(&swarm, &only, ()).await;
+        assert_eq!(outcome.result.unwrap(), expected);
+        assert_eq!(outcome.spent, spent);
+        assert_eq!(calls.load(SeqCst), if limit == 0 { 1 } else { 6 });
+        worker.stop().await;
+    }
 }
 
 #[tokio::test]

@@ -43,6 +43,9 @@ pub enum Event {
 
     Worked { @std.Json(raw: true, omit_empty: true) result: str = "", problem: Option<str> }
     Threw { error: parade.run.Failure }
+    /// The work cannot be done yet, for the reason in `error`. Times are in milliseconds, and
+    /// `now` is since 1970.
+    Postponed { @std.Json(rename: "afterMs") after_ms: f64, @std.Json(rename: "forAtMostMs") for_at_most_ms: f64, now: f64, error: parade.run.Failure }
 
     /// The execution wants to claim its key, or to record its outcome.
     Claiming { @std.Json(rename: "inputFingerprint") input_fingerprint: str }

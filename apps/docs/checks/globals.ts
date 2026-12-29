@@ -41,6 +41,7 @@ declare global {
   type WebResponse = { status(code: number): WebResponse; end(): void; json(body: unknown): void };
   const user: { id: string };
   const pool: import("pg").Pool;
+  function isTooBusy(error: unknown): boolean;
   function createAgents(services: {
     runTests(name: string): Promise<string | null>;
     publish(input: PublishInput, options: Options): Promise<Published>;

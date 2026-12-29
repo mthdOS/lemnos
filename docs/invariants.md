@@ -172,7 +172,7 @@ A worker dies after sending an email. The next one finds no outcome and sends it
 ## Only the stream decides who holds a task
 
 Rule:
-A worker's line about a task counts only while the claim it names holds the task. Run state must depend on nothing but the stream's lines and their order. It must not depend on the reader's clock, randomness, or a worker's settings. The expiry of an approval compares two times that are written in the lines.
+A worker's line about a task counts only while the claim it names holds the task. Run state must depend on nothing but the stream's lines and their order. It must not depend on the reader's clock, randomness, or a worker's settings. The expiry of an approval compares two times that are written in the lines. When a postponed task's time has come is up to the worker that claims it, and the claim counts whatever the time.
 
 Why:
 A frozen worker can wake up long after another took its task. All workers must reject it in the same way.

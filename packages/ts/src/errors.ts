@@ -51,6 +51,41 @@ export function knownFailure(cause: unknown): KnownFailure {
   return new KnownFailure(cause);
 }
 
+/** What `tryLater()` makes. The time is in milliseconds. */
+export class TryLater extends Error {
+  readonly afterMs: number;
+  readonly forAtMostMs: number;
+
+  constructor(cause: unknown, afterMs: number, forAtMostMs: number) {
+    super("The step cannot be done yet.", { cause });
+    this.name = "TryLater";
+    this.afterMs = afterMs;
+    this.forAtMostMs = forAtMostMs;
+  }
+}
+
+/**
+ * Wraps `cause` so the work of a `task.step()` can throw it when it cannot be
+ * done yet, for example because a model is too busy. The task then waits
+ * without a worker for at least `afterMs`, and the step runs again. That is not
+ * a failure, and costs nothing.
+ *
+ * Once the step has been put off for `forAtMostMs`, one hour unless given, it
+ * throws `cause` as if the work had thrown that itself.
+ */
+export function tryLater(
+  cause: unknown,
+  options: { readonly afterMs: number; readonly forAtMostMs?: number },
+): Error {
+  const { afterMs, forAtMostMs = 3_600_000 } = options;
+  for (const [name, value] of Object.entries({ afterMs, forAtMostMs })) {
+    if (!(value >= 0 && Number.isFinite(value))) {
+      throw new ParadeConfigurationError(`tryLater() ${name} must be a number of at least 0.`);
+    }
+  }
+  return new TryLater(cause, afterMs, forAtMostMs);
+}
+
 /** An error in the form that can be stored. */
 export type SavedError = { readonly name: string; readonly message: string };
 
