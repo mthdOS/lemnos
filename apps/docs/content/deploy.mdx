@@ -34,4 +34,6 @@ Track run IDs and versions yourself. Parade cannot list open runs. Retire the ol
 
 Check the [release notes](https://github.com/mthdOS/parade/releases) before upgrading workers, submitters and approval handlers. When upgrading from 0.4.3 to 0.4.4, replace every worker before relying on the updated approval checks.
 
+Workers on 0.4.4 and 0.5.0 can share runs, so you can upgrade one process at a time. Upgrade every process before you use [`tryLater()`](/write-an-agent#wait-for-a-busy-model) or [shared limits](/write-an-agent#share-a-limit). A 0.4.4 worker leaves runs that use them to the others.
+
 A worker encountering an unsupported record reports `UnreadableStreamError` through `onError` and leaves the run to compatible workers.

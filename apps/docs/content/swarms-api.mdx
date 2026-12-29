@@ -17,7 +17,7 @@ function agent<Schema extends StandardSchemaV1, Result>(definition: {
 }): Agent<SchemaInput<Schema>, Result>;
 ```
 
-`needs` names the places of [shared limits](/write-an-agent#share-a-limit) that a task must have before it starts. It's in versions later than 0.4.4.
+`needs` names the places of [shared limits](/write-an-agent#share-a-limit) that a task must have before it starts. New in 0.5.0.
 
 An empty name, missing `run` function or invalid [Standard Schema](https://standardschema.dev) throws `Error`.
 
@@ -66,7 +66,7 @@ type TaskOutcome<Result> =
 
 ## tryLater()
 
-Makes the error that a step throws when its work [can't be done yet](/write-an-agent#wait-for-a-busy-model). It's in versions later than 0.4.4.
+Makes the error that a step throws when its work [can't be done yet](/write-an-agent#wait-for-a-busy-model). New in 0.5.0.
 
 ```ts signature
 function tryLater(
@@ -115,12 +115,12 @@ type Swarm = {
 };
 ```
 
-| Option    | Contract                                                                                                                                                                            |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                                                                          |
-| `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                                                                     |
-| `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected.                                                 |
-| `limits`  | How many tasks or steps may have a place of each [shared limit](/write-an-agent#share-a-limit) at once, and how many steps may start per second. It's in versions later than 0.4.4. |
+| Option    | Contract                                                                                                                                                       |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                                                     |
+| `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                                                |
+| `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected.                            |
+| `limits`  | How many tasks or steps may have a place of each [shared limit](/write-an-agent#share-a-limit) at once, and how many steps may start per second. New in 0.5.0. |
 
 ## swarm.start()
 
@@ -190,7 +190,7 @@ type SwarmApprovalDecision =
 
 ## swarm.setLimits()
 
-Changes [shared limits](/write-an-agent#change-a-limit) for all workers while they run. It's in versions later than 0.4.4.
+Changes [shared limits](/write-an-agent#change-a-limit) for all workers while they run. New in 0.5.0.
 
 Each named limit is replaced as a whole. Others stay the same. The change lasts until the next one, even if every worker restarts.
 
