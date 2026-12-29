@@ -137,7 +137,7 @@ Budget exhaustion and a [worker timeout](/run-workers#set-a-time-limit) bypass t
 
 ## Wait for a busy model
 
-Throw `tryLater()` when a model is too busy to answer. The task waits without a worker, and then the step runs again. This requires a version later than 0.4.4 [on every worker](/deploy#update-parade).
+Throw `tryLater()` when a model is too busy to answer. The task waits without a worker, and then the step runs again. This requires version 0.5.0 [on every worker](/deploy#update-parade).
 
 ```ts
 import { tryLater } from "@mthd/parade";
@@ -158,7 +158,7 @@ A step can wait for one hour in total, unless you set `forAtMostMs`. After that,
 
 ## Share a limit
 
-Give a swarm `limits` when too many tasks could do the same thing at once. Let `needs` return the places that a task takes. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+Give a swarm `limits` when too many tasks could do the same thing at once. Let `needs` return the places that a task takes. This requires version 0.5.0 [in every process](/deploy#update-parade).
 
 ```ts
 import { agent, createSwarm } from "@mthd/parade";
@@ -194,7 +194,7 @@ A place doesn't stop work that has begun. A frozen worker can finish its step af
 
 ## Limit calls to a model
 
-A limit with `calls` or `perSecond` is for single steps, so that all workers together stay within what a provider accepts. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+A limit with `calls` or `perSecond` is for single steps, so that all workers together stay within what a provider accepts. This requires version 0.5.0 [in every process](/deploy#update-parade).
 
 ```ts
 import { agent, createSwarm } from "@mthd/parade";
@@ -228,7 +228,7 @@ A limit is either for tasks or for steps. Actions in `act()` can't need one.
 
 ## Change a limit
 
-Call `setLimits()` once to change a limit for all workers while they run. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+Call `setLimits()` once to change a limit for all workers while they run. This requires version 0.5.0 [in every process](/deploy#update-parade).
 
 ```ts
 await swarm.setLimits({ model: { calls: 5, perSecond: 1 } });
