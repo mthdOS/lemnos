@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { agent, capability, createSwarm, memoryStreams, type Task } from "../../src/index.ts";
+import {
+  agent,
+  capability,
+  createSwarm,
+  knownFailure,
+  memoryStreams,
+  type Task,
+} from "../../src/index.ts";
 import { anyObject, machineOn, pause } from "./fixtures.ts";
 
 const FAST = { silentAfterMs: 120, onError: () => {} };
@@ -60,6 +67,41 @@ describe("swarm recovery", () => {
     const worker = survivor.work(FAST);
     expect(await run.outcome()).toMatchObject({ status: "succeeded", spent: 3 });
     expect(calls).toEqual(["plan", "write", "write"]);
+    await worker.stop();
+  });
+
+  it.each([
+    ["nobody knows whether it ran", new Error("reply lost"), "unknown", ["release/0/1"]],
+    ["it certainly did not run", knownFailure(new Error("refused")), "failed", []],
+  ])("tells the agent when undoing fails and %s", async (_, problem, status, unknownActions) => {
+    const shares: number[] = [];
+    const shift = capability({
+      name: "traffic.shift",
+      input: anyObject<{ percent: number }>(),
+      authorize: () => true,
+      execute: ({ percent }) => {
+        shares.push(percent);
+        if (percent === 0) throw problem;
+      },
+    });
+    const deployer = agent({
+      name: "deployer",
+      input: anyObject(),
+      run: async (_, task) => {
+        await task.act(shift, { percent: 10 });
+        return (await task.act(shift, { percent: 0 })).status;
+      },
+    });
+    const swarm = createSwarm({ streams: memoryStreams(), agents: [deployer] });
+    const worker = swarm.work(FAST);
+    const run = await swarm.start(deployer, {
+      runId: "release",
+      input: {},
+      principalId: "u",
+      budget: 10,
+    });
+    expect(await run.outcome()).toMatchObject({ result: status, unknownActions });
+    expect(shares).toEqual([10, 0]);
     await worker.stop();
   });
 

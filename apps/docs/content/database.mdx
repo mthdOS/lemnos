@@ -1,8 +1,8 @@
 # Save requests
 
-Use `postgresStore()` to deduplicate standalone `parade.execute()` requests across processes and restarts.
+Deduplicate standalone requests across restarts with `postgresStore()`.
 
-`memoryStore()` loses records on process exit. Swarms record `task.act()` outcomes in [Postgres](/postgres) or [Ursula](/ursula) streams without an execution table.
+The store covers `parade.execute()` calls from every process that shares the database. `memoryStore()` loses records on process exit. Swarms record `task.act()` outcomes in [Postgres](/postgres) or [Ursula](/ursula) streams without an execution table.
 
 ## Use Postgres
 
@@ -62,11 +62,11 @@ select * from parade_executions
 where status = 'unknown' or (status is null and alive_until < now());
 ```
 
-[Verify the result with the provider](/results#unknown-results) and ensure the original execution has stopped. For a confirmed refund, substitute its execution ID and receipt below. Check that exactly one row changed.
+[Verify the result with the provider](/results#unknown-results) and ensure the original execution has stopped. For a confirmed publish, substitute its execution ID and URL below. Check that exactly one row changed.
 
 ```sql
 update parade_executions
-set status = 'succeeded', value = '{"refundId": "re_123"}'
+set status = 'succeeded', value = '{"url": "https://registry.example.com/dates/2.0.1"}'
 where execution_id = '00000000-0000-0000-0000-000000000000'
   and (status = 'unknown' or (status is null and alive_until < now()))
 returning execution_id;
@@ -109,10 +109,10 @@ import { test } from "node:test";
 const store = databaseStore();
 
 const newClaim = () => ({
-  capability: "payments.refund",
+  capability: "packages.publish",
   principalId: "user_ana",
   idempotencyKey: crypto.randomUUID(),
-  inputFingerprint: "50",
+  inputFingerprint: "dates 2.0.1",
 });
 
 test("lets one caller in, and gives the others its result", async () => {

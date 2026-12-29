@@ -4,27 +4,34 @@ Parade is a framework for running agent swarms on your compute.
 
 Write each agent as a function. Agents can delegate tasks to one another. Workers claim tasks and save step results. All tasks in a run share one budget.
 
-With durable storage, another worker can replay an interrupted task. Here, replay reuses the saved refund amount without calling the model again.
+With durable storage, another worker can replay an interrupted task. Here, a lead checks every package that uses a library before it publishes a new version of the library. If its server stops halfway, the finished checks are reused.
 
 ```ts
 import { agent } from "@mthd/parade";
 import { z } from "zod";
 
-const clerk = agent({
-  name: "clerk",
-  input: z.object({ paymentId: z.string(), message: z.string() }),
-  run: async ({ paymentId, message }, task) => {
-    const amount = await task.step("decide", () => chooseAmount(message));
-    if (amount === 0) return "no refund";
-    const outcome = await task.act(refundPayment, { paymentId, amount });
+const lead = agent({
+  name: "lead",
+  input: z.object({ version: z.string(), packages: z.array(z.string()) }),
+  run: async ({ version, packages }, task) => {
+    const checks = await task.delegate(
+      checker,
+      packages.map((name) => ({ name })),
+    );
+    const passed = checks.every(
+      (check) => check.status === "succeeded" && check.result === null,
+    );
+    if (!passed) return "blocked";
+
+    const outcome = await task.act(publishPackage, { name: "dates", version });
     return outcome.status;
   },
 });
 ```
 
-`chooseAmount` calls your model. If the worker stops before saving the result, the call can repeat.
+The `checker` agent runs the tests of one package and returns the problem, or `null`. A check that fails for good counts as a missing answer, and blocks the release too.
 
-Use `task.act()` for [actions](/write-an-action) such as refunds. Parade checks authorization and any required approval before execution. A lost provider response can leave the outcome [`unknown`](/crashes).
+Use `task.act()` for [actions](/write-an-action) such as publishing. Parade checks authorization and any required approval before execution. A lost response can leave the outcome [`unknown`](/crashes).
 
 ## Requirements
 
@@ -42,6 +49,7 @@ For a single model call, use your model client directly. Use Parade for delegati
 
 ## Next steps
 
-- [Run two agents locally](/quickstart) without a database or model account.
+- [Change code in several packages](/quickstart) with two agents, without a database or model account.
+- [Kill a worker](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) in the examples, and count what repeats.
 - [Trace a run](/how-it-works) through delegation, failure and replay.
 - [Prepare a deployment](/checklist) with durable storage and multiple workers.

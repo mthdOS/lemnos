@@ -13,7 +13,7 @@ Save this single-node configuration as `ursula.toml`.
 ```toml
 [server]
 listen = "0.0.0.0:4437"
-cluster_id = "support"
+cluster_id = "releases"
 
 [runtime]
 core_count = 1
@@ -54,8 +54,8 @@ The port binds to localhost. For remote workers, bind to a private interface suc
 import { createSwarm, ursulaStreams } from "@mthd/parade";
 
 const swarm = createSwarm({
-  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "support" }),
-  agents: [lead, clerk],
+  streams: ursulaStreams({ url: "http://127.0.0.1:4437", bucket: "releases" }),
+  agents: [lead, checker],
 });
 ```
 
@@ -68,7 +68,7 @@ Ursula has no authentication. Any connected client can read results, start runs 
 ```ts
 const streams = ursulaStreams({
   url: "https://ursula.internal.example.com",
-  bucket: "support",
+  bucket: "releases",
   headers: { authorization: `Bearer ${process.env.URSULA_TOKEN}` },
 });
 ```
@@ -99,9 +99,9 @@ Ursula limits `bucket/stream` to 122 bytes. Parade shortens longer names with a 
 For a completed run, read its `claim` events to identify every task. Ursula cannot list the streams for you. Delete each task stream before deleting the run stream. The following example assumes the only task is `0`.
 
 ```bash
-curl http://127.0.0.1:4437/support/run-tickets-2027-01-04
-curl -X DELETE http://127.0.0.1:4437/support/task-tickets-2027-01-04-0
-curl -X DELETE http://127.0.0.1:4437/support/run-tickets-2027-01-04
+curl http://127.0.0.1:4437/releases/run-upgrade-2027-01-04
+curl -X DELETE http://127.0.0.1:4437/releases/task-upgrade-2027-01-04-0
+curl -X DELETE http://127.0.0.1:4437/releases/run-upgrade-2027-01-04
 ```
 
 Keep `runs`. Leftover task streams can return stale results. Even after complete cleanup, providers may retain action keys. Give new jobs fresh IDs.

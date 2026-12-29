@@ -1,5 +1,7 @@
 # Ask for approval
 
+Set the review policy and handle immediate or deferred approvals.
+
 `approval` determines when review is required. `approve` obtains the decision.
 
 ## Ask from your own code
@@ -27,7 +29,7 @@ For deferred review, send the question and return `pending`. Identify it by `app
 ```ts
 const swarm = createSwarm({
   streams,
-  agents: [clerk],
+  agents: [lead, checker],
   approve: async ({ capability, input, approvalId }) => {
     await postInChat({ text: `Allow ${capability}?`, input, approvalId });
     return { pending: true, expiresInMs: 3 * 24 * 60 * 60 * 1000 };
@@ -47,13 +49,13 @@ app.post("/approvals", async (request, response) => {
 });
 ```
 
-Verify the reviewer’s identity and authority over this request. Anyone with access to `decide` can submit a decision.
+Verify the person’s identity and authority over this request. Anyone with access to `decide` can submit a decision.
 
 Configure `approve` on every worker. Without it, the worker rejects protected actions even after approval.
 
 | Event                                       | Result                                                                                              |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Two reviewers respond                       | The first decision wins. Later calls return that decision.                                          |
+| Two people respond                          | The first decision wins. Later calls return that decision.                                          |
 | The saved wait expires                      | The action is `rejected` and `decide` returns `{ approved: false }`. The default is one day.        |
 | The answer arrives before the wait is saved | It counts even if `expiresInMs` has elapsed.                                                        |
 | Permission changes during review            | Parade checks authorization again. A revoked permission produces `denied`.                          |

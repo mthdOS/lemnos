@@ -4,12 +4,12 @@ Assign each operation an `idempotencyKey`. Reuse it across retries.
 
 Choose a stable identifier before the first attempt.
 
-| Operation            | Key source                                                   |
-| -------------------- | ------------------------------------------------------------ |
-| One refund per order | `refund-order-123`                                           |
-| Monthly invoice      | Customer and billing period, such as `invoice-cus_9-2027-01` |
-| Form submission      | ID generated when the form opens                             |
-| Queue delivery       | Original message ID                                          |
+| Operation               | Key source                                  |
+| ----------------------- | ------------------------------------------- |
+| One release per version | `publish-dates-2.0.1`                       |
+| Nightly backfill        | Table and date, such as `orders-2027-01-04` |
+| Form submission         | ID generated when the form opens            |
+| Queue delivery          | Original message ID                         |
 
 Generate keys in application code and retain them across restarts. A fresh key bypasses deduplication.
 
@@ -17,15 +17,18 @@ Generate keys in application code and retain them across restarts. A fresh key b
 
 `task.act()` derives its key from the run, task and step. Replay preserves it.
 
-Separate tasks, loop iterations and runs generate distinct keys. To allow only one refund per payment, use the payment ID in the provider key.
+Separate tasks, loop iterations and runs generate distinct keys. To publish a version only once, whichever run does it, use the version in the provider key.
 
 ```ts
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
+const publishPackage = capability({
+  name: "packages.publish",
+  input: z.object({ name: z.string(), version: z.string() }),
+  authorize: ({ principalId, input }) => mayPublish(principalId, input.name),
   execute: (input, { signal }) =>
-    payments.refund(input, { idempotencyKey: `refund-${input.paymentId}`, signal }),
+    registry.publish(input, {
+      idempotencyKey: `publish-${input.name}-${input.version}`,
+      signal,
+    }),
 });
 ```
 
@@ -41,7 +44,7 @@ The store identifies requests by action name, `principalId` and `idempotencyKey`
 | ------------------------------------- | ------------------------------------------------------------- |
 | Same tuple and validated input        | Wait for the original execution or return its stored outcome. |
 | Same tuple, different validated input | Return `failed`. Leave the original record intact.            |
-| Different name, principal or key      | Process a new request, even for the same payment.             |
+| Different name, principal or key      | Process a new request, even for the same version.             |
 
 New schema defaults or generated timestamps can change validated input and cause a conflict on retry.
 

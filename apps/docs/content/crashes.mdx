@@ -1,45 +1,46 @@
 # Recover from crashes
 
+Replay saved steps and check whether interrupted actions took effect.
+
 Replacement workers replay saved steps. Interrupted actions default to `unknown`.
 
-A provider can accept a refund before the worker saves its receipt. A crash, timeout or exception can leave the outcome uncertain. Retrying risks a duplicate unless you can establish a [known failure](/results#known-failures) or the provider deduplicates requests.
+A registry can accept a package before the worker saves its reply. A crash, timeout or exception can leave the outcome uncertain. A second upload doesn't settle it either: the registry refuses a version that exists, [whoever published it](https://github.com/lerna/lerna/issues/2259). Look up the result, or repeat the action only if that is safe.
 
 ## Set `recover`
 
 Choose `recover` for each swarm action according to the provider’s guarantees.
 
-| `recover`  | Behaviour                                                   | Requirement                                            |
-| ---------- | ----------------------------------------------------------- | ------------------------------------------------------ |
-| Omitted    | Return `unknown`                                            | Resolve the request outside the swarm                  |
-| `"repeat"` | Call the action again with the original input and key       | Provider deduplicates concurrent and repeated requests |
-| Function   | Look up the original result without calling `execute` again | Provider can search by key                             |
+| `recover`  | Behaviour                                                   | Requirement                                                   |
+| ---------- | ----------------------------------------------------------- | ------------------------------------------------------------- |
+| Omitted    | Return `unknown`                                            | Resolve the request outside the swarm                         |
+| `"repeat"` | Call the action again with the original input and key       | A repeat changes nothing, or the provider ignores a known key |
+| Function   | Look up the original result without calling `execute` again | Provider can search by key                                    |
 
-With `"repeat"`, forward `idempotencyKey` on every attempt. The provider must retain it throughout recovery.
+Use `"repeat"` if doing the action again changes nothing, or if the provider ignores a key that it has seen. In the second case, forward `idempotencyKey` on every attempt. The provider must retain it throughout recovery.
 
 ```ts
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
-  execute: (input, { idempotencyKey }) => payments.refund(input, { idempotencyKey }),
+const shiftTraffic = capability({
+  name: "traffic.shift",
+  input: z.object({ version: z.string(), percent: z.number().min(0).max(100) }),
+  authorize: ({ principalId }) => mayDeploy(principalId),
+  execute: (input, { idempotencyKey }) => loadBalancer.shift(input, { idempotencyKey }),
   recover: "repeat",
 });
 ```
 
-Retries can overlap the original request. Verify that the provider deduplicates concurrent calls.
+Retries can overlap the original request, and an old one can arrive after a newer one. Verify that the provider deduplicates concurrent calls.
 
 Return `{ result }` for a confirmed operation or `undefined` for an inconclusive lookup.
 
 ```ts
-const sendInvoice = capability({
-  name: "invoices.send",
-  input: z.object({ invoiceId: z.string() }),
-  authorize: ({ principalId }) => maySendInvoices(principalId),
-  execute: ({ invoiceId }, { idempotencyKey }) =>
-    mail.send({ template: "invoice", invoiceId, reference: idempotencyKey }),
+const publishPackage = capability({
+  name: "packages.publish",
+  input: z.object({ name: z.string(), version: z.string() }),
+  authorize: ({ principalId, input }) => mayPublish(principalId, input.name),
+  execute: (input, { idempotencyKey }) => registry.publish(input, { idempotencyKey }),
   recover: async (_input, { idempotencyKey }) => {
-    const message = await mail.findByReference(idempotencyKey);
-    return message && { result: message };
+    const published = await registry.find(idempotencyKey);
+    return published && { result: published };
   },
 });
 ```
@@ -63,7 +64,7 @@ Agents can continue after `task.act()` returns `unknown`. Inspect `unknownAction
 ```ts
 const { unknownActions } = await run.outcome();
 for (const key of unknownActions) {
-  await askSupport("Check whether this happened", key);
+  await tellTeam("Check whether this happened", key);
 }
 ```
 

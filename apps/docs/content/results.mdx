@@ -1,6 +1,8 @@
 # Handle the result
 
-Check `outcome.status` before retrying. Only `succeeded` carries `result`. Other statuses carry `error`.
+Check the action status to decide whether to retry or verify the result.
+
+Read it from `outcome.status`. Only `succeeded` carries `outcome.result`. Other statuses carry `outcome.error`.
 
 | Status      | Meaning                                      | Next step                                                 |
 | ----------- | -------------------------------------------- | --------------------------------------------------------- |
@@ -12,12 +14,15 @@ Check `outcome.status` before retrying. Only `succeeded` carries `result`. Other
 | `unknown`   | The effect is uncertain                      | Reconcile with the provider before issuing a new request. |
 
 ```ts
-const outcome = await parade.execute(refundPayment, request);
+const outcome = await parade.execute(publishPackage, request);
 
 if (outcome.status === "succeeded") {
-  showReceipt(outcome.result);
+  showRelease(outcome.result);
 } else if (outcome.status === "unknown") {
-  await askSupport("Check this refund by hand", outcome.evidence.idempotencyKey);
+  await tellTeam(
+    "Check the registry for this version",
+    outcome.evidence.idempotencyKey,
+  );
 } else {
   showError(outcome.error);
 }
@@ -29,10 +34,10 @@ Stored denials, rejections and [known failures](#known-failures) persist across 
 
 ## Unknown results
 
-A lost connection can hide a completed refund. Reconcile the original request first.
+A lost connection can hide a completed publish. Reconcile the original request first.
 
 1. Search the provider by the original key.
-2. If the provider confirms success, record the receipt and stop.
+2. If the provider confirms success, record the result and stop.
 3. Allow for in-flight requests and indexing delays. Issue a new key only after ruling out a late commit.
 
 A recorded `unknown` persists across retries without another call to `execute`.
@@ -51,22 +56,22 @@ Even a denial can return `unknown` if recording fails. Inspect the database erro
 
 ## Known failures
 
-Throw `knownFailure(error)` only if the provider confirms no change occurred, as with a declined charge. The caller receives `failed`.
+Throw `knownFailure(error)` only if the provider confirms that this request changed nothing. A registry that refuses an existing version does. The caller receives `failed`.
 
 ```ts
 import { capability, knownFailure } from "@mthd/parade";
 import { z } from "zod";
 
-const chargeCard = capability({
-  name: "cards.charge",
-  input: z.object({ cardId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => ownsCard(principalId, input.cardId),
+const publishPackage = capability({
+  name: "packages.publish",
+  input: z.object({ name: z.string(), version: z.string() }),
+  authorize: ({ principalId, input }) => mayPublish(principalId, input.name),
   execute: async (input, { idempotencyKey, signal }) => {
     try {
-      return await payments.charge(input, { idempotencyKey, signal });
+      return await registry.publish(input, { idempotencyKey, signal });
     } catch (error) {
-      if (error instanceof CardDeclined) throw knownFailure(error);
-      throw error; // The card may have been charged.
+      if (error instanceof VersionExists) throw knownFailure(error);
+      throw error; // The registry may have the package.
     }
   },
 });
@@ -74,7 +79,7 @@ const chargeCard = capability({
 
 `outcome.error` contains the wrapped cause. Swarm replay and Postgres restore only `name` and `message`, so avoid branching on the error class.
 
-A timeout or HTTP 500 alone cannot establish failure. Treating either as a decline could cause a second charge.
+A timeout or HTTP 500 alone cannot establish failure. Treating either as a failure could announce that a published version is missing.
 
 A known failure during [`recover: "repeat"`](/crashes) says nothing about the original attempt. Its outcome remains `unknown`.
 
