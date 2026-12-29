@@ -7,8 +7,13 @@ export const RUNS_STREAM = "runs";
 export const LIMITS_STREAM = "limits";
 export const runStream = (run: string): string => `run-${run}`;
 
-/** How many tasks may have a place of this limit at once. */
-export type Limit = { readonly name: string; readonly places: number };
+/** For `tasks`, or for calls: how many at once, and how many may start in a second. */
+export type Limit = {
+  readonly name: string;
+  readonly tasks?: number;
+  readonly calls?: number;
+  readonly perSecond?: number;
+};
 
 export type Child = {
   readonly agent: string;
@@ -20,7 +25,7 @@ export type Child = {
 export type Json = { readonly result?: unknown; readonly problem?: string };
 
 export type Call =
-  | { readonly type: "step"; readonly name: string; readonly cost: number }
+  | { readonly type: "step"; name: string; cost: number; needs?: readonly string[] }
   | {
       readonly type: "act";
       readonly name: string;
@@ -94,7 +99,13 @@ export type WorkerEvent =
 /** What packages/blood/swarm/worker/worker.blood asks for. */
 export type WorkerAsk =
   | { readonly do: "append"; stream: string; line: unknown }
-  | { readonly do: "write" | "writeLimits"; stream: string; lines: readonly unknown[] }
+  | { readonly do: "write"; stream: string; lines: readonly unknown[] }
+  | {
+      readonly do: "writeLimits";
+      stream: string;
+      lines: readonly unknown[];
+      isTimed: boolean;
+    }
   | { readonly do: "follow"; run: string; stream: string }
   | { readonly do: "followLimits"; stream: string }
   | { readonly do: "leave"; run: string }

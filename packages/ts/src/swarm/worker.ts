@@ -68,9 +68,13 @@ export function startWorker(
         streams.append(ask.stream, [ask.line]).catch(onError);
         return;
       case "write":
-      case "writeLimits":
         void write(ask.stream, ask.lines);
         return;
+      case "writeLimits": {
+        const time = { type: "time", worker: setup.worker, at: performance.now() };
+        void write(ask.stream, ask.isTimed ? [time, ...ask.lines] : ask.lines);
+        return;
+      }
       case "follow":
         void followRun(ask.run, ask.stream);
         return;

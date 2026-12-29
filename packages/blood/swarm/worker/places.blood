@@ -5,6 +5,9 @@
 /// dies first, the others notice what is missing at their next tick.
 namespace parade.worker
 
+/// One try of a step that has places or waits for them.
+struct Call { claim: str, run: str, task: str, places: Vec<str>, is_asked: bool = false, is_served: bool = false }
+
 struct Places {
     limits: parade.limits.Limits
     is_following: bool
@@ -16,9 +19,10 @@ struct Places {
     waiting: Vec<parade.limits.Line>
     /// Runs that have ended and still have places, by the name that limits give them.
     closing: Map<str, str>
+    calls: Map<str, Call>
 }
 
-fn Places.new() -> Places { Places { limits: parade.limits.Limits.new(), is_following: false, is_unreadable: false, has_warned: false, sending: [], waiting: [], closing: Map.new() } }
+fn Places.new() -> Places { Places { limits: parade.limits.Limits.new(), is_following: false, is_unreadable: false, has_warned: false, sending: [], waiting: [], closing: Map.new(), calls: Map.new() } }
 
 fn Worker.follow_limits(mut worker: Worker) {
     if worker.places.is_following { return }
@@ -34,14 +38,23 @@ fn Worker.limited(mut worker: Worker, lines: parade.lines.Lines<parade.limits.Li
         return worker.asks.push(.Report(parade.lines.unreadable(parade.limits.STREAM)))
     }
     for line in known { worker.places.limits.apply(line) }
+    worker.start_calls()
     if worker.places.has_warned { return }
     for own in worker.setup.limits {
         let .Some(rank) = worker.places.limits.rank(own.name) else { continue }
-        let places = worker.places.limits.known[rank].places
-        if places == own.places { continue }
+        let counts = worker.places.limits.known[rank]
+        if counts == own { continue }
         worker.places.has_warned = true
-        worker.asks.push(.Report(parade.run.Failure { name: "Error", message: "The limit \"${own.name}\" is $places. It was set before, so the ${own.places} given to this worker has no effect." }))
+        worker.asks.push(.Report(parade.run.Failure { name: "Error", message: "The limit \"${own.name}\" is ${size_of(counts)}. It was set before, so the ${size_of(own)} given to this worker has no effect." }))
     }
+}
+
+priv fn size_of(limit: parade.limits.Limit) -> str {
+    let parts: Vec<str> = []
+    if limit.tasks is .Some(count) { parts.push("$count tasks at once") }
+    if limit.calls is .Some(count) { parts.push("$count calls at once") }
+    if limit.per_second is .Some(count) { parts.push("${parade.attempt.number(count)} calls per second") }
+    std.text.join(parts, " and ")
 }
 
 /// Whether the task, and every task that waits for it, has all of its places.
@@ -53,7 +66,7 @@ fn Worker.has_places(worker: Worker, name: str, run: parade.run.Run, task: parad
     let key = parade.limits.key_of(name, run.start)
     let next = run.find(task.id)
     while next is .Some(at) {
-        if !run.tasks[at].needs.is_empty() && !worker.places.limits.is_served(key, run.tasks[at].id) { return false }
+        if !run.tasks[at].needs.is_empty() && worker.places.limits.wait_of(key, run.tasks[at].id).is_none() { return false }
         next = run.tasks[at].parent
     }
     true
@@ -84,6 +97,56 @@ fn Worker.refusal(worker: Worker, claim: str, event: parade.attempt.Event) -> Op
     .None
 }
 
+/// Asks for the places of one try of a step.
+fn Worker.take_places(mut worker: Worker, id: str, call: Call) {
+    let run = call.run
+    worker.places.calls.insert(id.clone(), call.clone())
+    worker.follow_limits()
+    // Only then do others look for places that this worker leaves behind.
+    let is_known = if worker.runs.get_view(run) is .Some(open) { open.uses_limits } else { true }
+    if is_known { worker.ask_for_calls(run) } else { worker.write(run, .UsesLimits(worker.new_id())) }
+}
+
+fn Worker.ask_for_calls(mut worker: Worker, name: str) {
+    let .Some(run) = worker.runs.get_view(name) else { return }
+    let key = parade.limits.key_of(name, run.start)
+    for id in worker.places.calls.keys() {
+        let .Some(call) = worker.places.calls.get_cloned(id) else { continue }
+        if call.run != name || call.is_asked { continue }
+        call.is_asked = true
+        worker.places.waiting.push(.Ask { run: key.clone(), task: call.task.clone(), call: id.clone(), places: call.places.clone() })
+        worker.places.calls.insert(id.clone(), call)
+    }
+}
+
+fn Worker.give_back_places(mut worker: Worker, call: str) {
+    let .Some(over) = worker.places.calls.remove(call) else { return }
+    if !over.is_asked { return }
+    let .Some(run) = worker.runs.get_view(over.run) else { return }
+    worker.places.waiting.push(.GiveBack { run: parade.limits.key_of(over.run, run.start), task: over.task.clone(), call: call.clone() })
+}
+
+/// Lets the steps start that have all of their places now.
+priv fn Worker.start_calls(mut worker: Worker) {
+    let ready: Vec<(str, parade.attempt.Event)> = []
+    for id in worker.places.calls.keys() {
+        let .Some(call) = worker.places.calls.get_cloned(id) else { continue }
+        let .Some(run) = worker.runs.get_view(call.run) else { continue }
+        let key = parade.limits.key_of(call.run, run.start)
+        if call.is_served || !worker.places.limits.has_asked(key, id) { continue }
+        if worker.places.limits.is_waiting(key, id) { continue }
+        if worker.places.limits.wait_of(key, id) is .Some(wait_ms) {
+            ready.push((call.claim.clone(), .Served(wait_ms)))
+            call.is_served = true
+            worker.places.calls.insert(id.clone(), call)
+        } else {
+            ready.push((call.claim.clone(), .PassedOver))
+            let _ = worker.places.calls.remove(id)
+        }
+    }
+    for one in ready { worker.tell(one.0, one.1) }
+}
+
 /// Asks for the places of new tasks, and gives back those of a task that has settled.
 fn Worker.announce(mut worker: Worker, name: str, run: parade.run.Run, line: parade.run.Line, is_own: bool) {
     let key = parade.limits.key_of(name, run.start)
@@ -108,6 +171,8 @@ priv fn Worker.ask_for(mut worker: Worker, key: str, task: parade.run.Task) {
 
 /// Says again whatever the stream does not show, because a write failed or a worker died.
 fn Worker.repeat_missing(mut worker: Worker) {
+    // A step would wait here forever. Another worker may be able to read the limits.
+    if worker.places.is_unreadable { for call in worker.places.calls.values() { if !call.is_served { worker.abandon(call.run) } } }
     if !worker.places.is_following || worker.is_stopping || !worker.places.sending.is_empty() { return }
     if worker.setup.limits.any({ own => worker.places.limits.rank(own.name).is_none() }) { worker.places.waiting.push(.Declare(worker.setup.limits.clone())) }
     for key in worker.places.closing.keys() { worker.places.waiting.push(.Close(key.clone())) }
@@ -115,7 +180,10 @@ fn Worker.repeat_missing(mut worker: Worker) {
     if worker.places.limits.known.is_empty() { return }
     for name in worker.runs.keys() {
         let .Some(run) = worker.runs.get_view(name) else { continue }
-        if !run.uses_limits { continue }
+        if !run.uses_limits {
+            if worker.places.calls.values_view().any({ call => call.run == name }) { worker.write(name, .UsesLimits(worker.new_id())) }
+            continue
+        }
         let key = parade.limits.key_of(name, run.start)
         let lines: Vec<parade.limits.Line> = []
         for at in run.limited {
@@ -123,11 +191,28 @@ fn Worker.repeat_missing(mut worker: Worker) {
             // Asking for a limit that is not declared yet would change nothing.
             if !worker.places.limits.has_asked(key, task.id) && task.needs.all({ place => worker.places.limits.rank(place).is_some() }) { lines.push(.Ask { run: key.clone(), task: task.id.clone(), places: task.needs.clone() }) }
         }
-        for task in worker.places.limits.unsettled(key) {
-            if run.find(task) is .Some(at) && run.tasks[at].phase == .Settled { lines.push(.GiveBack { run: key.clone(), task: task.clone() }) }
+        for id in worker.places.calls.keys_view() {
+            if worker.places.calls.get_view(id) is .Some(call) && call.run == name && !worker.places.limits.has_asked(key, id) { lines.push(.Ask { run: key.clone(), task: call.task.clone(), call: id.clone(), places: call.places.clone() }) }
+        }
+        for asker in worker.places.limits.unsettled(key) {
+            if worker.is_over(run, asker) { lines.push(.GiveBack { run: key.clone(), task: asker.task.clone(), call: asker.call.clone() }) }
         }
         worker.places.waiting.append_cloned(lines)
     }
+}
+
+priv fn Worker.is_over(worker: Worker, run: parade.run.Run, asker: parade.limits.Asker) -> bool {
+    let .Some(at) = run.find(asker.task) else { return false }
+    if run.tasks[at].phase == .Settled { return true }
+    if asker.call.is_empty() { return false }
+    // The id of a call begins with the claim that makes it.
+    let claim = parade.attempt.claim_of(asker.call)
+    if run.held(asker.task, claim).is_none() { return run.seen.contains(claim) }
+    let holder = run.tasks[at].worker
+    if holder == worker.setup.worker { return !worker.places.calls.contains(asker.call) }
+    // The task may stay with a silent worker for as long as all others are busy, and they may be
+    // waiting for this very place.
+    worker.is_silent(holder)
 }
 
 /// Everything that one step has to say goes together, and so does what comes during a write.
@@ -137,7 +222,7 @@ fn Worker.send_places(mut worker: Worker) {
     let end = batch_end(lines)
     worker.places.sending = lines.slice(0, end)
     worker.places.waiting = lines.slice(end, lines.len())
-    worker.asks.push(.WriteLimits { stream: parade.limits.STREAM, lines: worker.places.sending.clone() })
+    worker.asks.push(.WriteLimits { stream: parade.limits.STREAM, lines: worker.places.sending.clone(), is_timed: worker.places.limits.has_rate() })
 }
 
 fn Worker.wrote_places(mut worker: Worker, error: Option<parade.run.Failure>) {

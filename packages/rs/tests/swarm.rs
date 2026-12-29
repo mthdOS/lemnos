@@ -11,7 +11,7 @@ use std::{
 
 use parade::{
     ActionError, Agent, Approved, Capability, Context, Decision, Failure, Request, RunOutcome,
-    RunRequest, Status, Streams, Swarm, Task, TryLater, WorkerOptions,
+    RunRequest, Status, StepOptions, Streams, Swarm, Task, TryLater, WorkerOptions,
 };
 use tokio::time::{sleep, timeout};
 
@@ -136,7 +136,51 @@ async fn a_limit_lets_one_task_at_a_time_have_a_key() {
 }
 
 #[tokio::test]
+async fn a_limit_for_calls_counts_them_over_all_workers() {
+    let calling = Arc::new(Mutex::new((0, 0)));
+    let seen = calling.clone();
+    let label = Agent::new("label", move |_: u32, task: Task| {
+        let calling = seen.clone();
+        async move {
+            let options = StepOptions { needs: vec!["model".into()], ..StepOptions::default() };
+            let work = task.step_with("label", options, || async {
+                {
+                    let mut calling = calling.lock().unwrap();
+                    calling.0 += 1;
+                    calling.1 = calling.0.max(calling.1);
+                }
+                sleep(Duration::from_millis(5)).await;
+                calling.lock().unwrap().0 -= 1;
+                Ok(())
+            });
+            Ok(work.await?)
+        }
+    });
+    let labels = label.clone();
+    let lead = Agent::new("lead", move |documents: Vec<u32>, task: Task| {
+        let label = labels.clone();
+        async move {
+            Ok(task.delegate(&label, documents).await?.into_iter().filter(Result::is_ok).count())
+        }
+    });
+    let builder = Swarm::builder(Streams::memory()).agent(&lead).agent(&label);
+    let swarm = builder.call_limit("model", 2).calls_per_second("model", 50.0).build().unwrap();
+    let workers = [swarm.work(quick()).unwrap(), swarm.work(quick()).unwrap()];
+    let started = std::time::Instant::now();
+    let outcome = run_to_end(&swarm, &lead, (0..20).collect()).await;
+    assert_eq!(outcome.result.unwrap(), 20);
+    assert!(calling.lock().unwrap().1 <= 2);
+    assert!(started.elapsed() > Duration::from_millis(370));
+    for worker in workers {
+        worker.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn limits_that_cannot_work_are_refused() {
+    let mixed = Swarm::builder(Streams::memory()).limit("model", 1).call_limit("model", 1);
+    assert!(mixed.build().is_err());
+    assert!(Swarm::builder(Streams::memory()).calls_per_second("model", 0.0).build().is_err());
     for (name, places) in [("file", 0), ("a:b", 1), ("", 1)] {
         assert!(Swarm::builder(Streams::memory()).limit(name, places).build().is_err());
     }

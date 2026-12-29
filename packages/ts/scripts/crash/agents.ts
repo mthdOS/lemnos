@@ -13,8 +13,8 @@ const input = <T>() => ({
     types: undefined as unknown as { input: T; output: T },
   },
 });
-/** Two tasks at a time may use a desk. The runs share the desks. */
-export const LIMITS = { desk: 2 };
+/** Two tasks at a time may use a desk, and all of them share the model. */
+export const LIMITS = { desk: 2, model: { calls: 30, perSecond: 300 } };
 const DESKS = 100;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,12 +68,13 @@ export function crashAgents(serviceUrl: string) {
       const sent: SentAction[] = [];
       for (let i = 0; i < 4; i += 1) {
         const before = text;
-        text = await task.step("think", async () => {
+        const think = async () => {
           await pause(50 + Math.random() * 150);
           if (Math.random() < 0.15) throw tryLater(new Error("busy"), { afterMs: 100 });
           // Never the same twice, like a model's answer.
           return `${before}>${Math.random().toString(36).slice(2, 7)}`;
-        });
+        };
+        text = await task.step("think", think, { needs: ["model"] });
         const kind = kinds[(n + i) % 4]!;
         const { status, evidence } = await task.act(actions[kind], { text });
         sent.push({ key: evidence.idempotencyKey, kind, status, text });

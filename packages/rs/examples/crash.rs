@@ -3,8 +3,8 @@
 use std::time::{Duration, SystemTime};
 
 use parade::{
-    ActionError, Agent, Capability, Context, Decision, Streams, Swarm, Task, TryLater, Ursula,
-    WorkerOptions,
+    ActionError, Agent, Capability, Context, Decision, StepOptions, Streams, Swarm, Task, TryLater,
+    Ursula, WorkerOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -85,7 +85,9 @@ async fn main() -> Result<(), Error> {
             let mut text = n.to_string();
             let mut sent = Vec::new();
             for i in 0..4 {
-                let think = task.step("think", || async {
+                let needs = vec!["model".into()];
+                let options = StepOptions { needs, ..StepOptions::default() };
+                let think = task.step_with("think", options, || async {
                     // Never the same twice, like a model's answer.
                     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
                     sleep(Duration::from_millis(50 + u64::from(now.subsec_micros() % 150))).await;
@@ -132,6 +134,8 @@ async fn main() -> Result<(), Error> {
         .agent(&lead)
         .agent(&writer)
         .limit("desk", 2)
+        .call_limit("model", 30)
+        .calls_per_second("model", 300.0)
         .approve(move |request| {
             let service = service.clone();
             async move {

@@ -166,7 +166,7 @@ import { agent, createSwarm } from "@mthd/parade";
 const fixer = agent({
   name: "fixer",
   input: z.object({ name: z.string(), problem: z.string() }),
-  needs: ({ name }) => [`package:${name}`, "models"],
+  needs: ({ name }) => [`package:${name}`, "fixers"],
   run: async ({ name, problem }, task) => {
     const code = await task.step("read", () => readPackage(name));
     return task.step("fix", () => proposeFix(code, problem, task.signal));
@@ -176,7 +176,7 @@ const fixer = agent({
 const swarm = createSwarm({
   streams,
   agents: [fixer],
-  limits: { package: 1, models: 5 },
+  limits: { package: 1, fixers: 5 },
 });
 ```
 
@@ -191,3 +191,37 @@ A place is the name of a limit, or that name with a key after a colon. Each key 
 The first size that a swarm uses counts for all workers. A worker with another size reports it through [`onError`](/run-workers#log-errors).
 
 A place doesn't stop work that has begun. A frozen worker can finish its step after another worker has taken over the task.
+
+## Limit calls to a model
+
+A limit with `calls` or `perSecond` is for single steps, so that all workers together stay within what a provider accepts. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+
+```ts
+import { agent, createSwarm } from "@mthd/parade";
+
+const fixer = agent({
+  name: "fixer",
+  input: z.object({ name: z.string(), problem: z.string() }),
+  run: async ({ name, problem }, task) => {
+    const code = await task.step("read", () => readPackage(name));
+    return task.step("fix", () => proposeFix(code, problem, task.signal), {
+      needs: ["model"],
+    });
+  },
+});
+
+const swarm = createSwarm({
+  streams,
+  agents: [fixer],
+  limits: { model: { calls: 20, perSecond: 5 } },
+});
+```
+
+At most 20 fixes are proposed at once, and at most five start per second. Starts are spread evenly.
+
+- A step has its place only while its work runs. Reading the package doesn't take one.
+- A waiting step costs nothing yet, and its [time limit](/run-workers#set-a-time-limit) hasn't started. It does use one of its worker's `concurrency` slots.
+- Set `perSecond` slightly below the provider's limit. A process that pauses can start calls late and closer together.
+- Keep [`tryLater()`](#wait-for-a-busy-model) for calls that the provider still refuses.
+
+A limit is either for tasks or for steps. Actions in `act()` can't need one.

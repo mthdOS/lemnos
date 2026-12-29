@@ -41,6 +41,9 @@ pub struct Attempt {
     call: Option<Call>
     thrown: Option<Thrown>
     failed: Option<Failed>
+    /// The try of the current step that has places or waits for them.
+    placed: Option<str>
+    is_waiting: bool
     tries: u64
     is_repeat: bool
     /// Of the input that the current execution has validated.
@@ -55,7 +58,7 @@ pub fn Attempt.new(run: str, task: str, claim: str) -> Attempt {
     Attempt {
         run: run.clone(), task: task.clone(), claim: claim.clone(), phase: .Claiming, writing: .Nothing, number: 0, ops: 0
         history: parade.history.History.new(), offset: .None, next: 0, call: .None, thrown: .None, failed: .None
-        tries: 0, is_repeat: false, input_fingerprint: "", is_executing: false, is_stopping: false, random: 0.0
+        placed: .None, is_waiting: false, tries: 0, is_repeat: false, input_fingerprint: "", is_executing: false, is_stopping: false, random: 0.0
     }
 }
 
@@ -97,6 +100,7 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
             .Release => attempt.leave("The worker lets the task go.", mut asks)
             .ReportFailure => attempt.report_failure(mut asks)
             .RecoverAction => attempt.recover(mut asks)
+            .StartStep => attempt.stop_waiting(run, mut asks)
         }
         .Called(call) => attempt.called(call, run, mut asks)
         .Returned { result, problem } => attempt.returned(result, problem, run, mut asks)
@@ -105,15 +109,28 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
             let error = parade.run.Failure { name: "TimeoutError", message: "Step ${attempt.next} took longer than ${number(ms)} ms." }
             attempt.fail(error, false, run, mut asks)
         }
-        .Worked { result, problem } => match problem {
-            .None => attempt.save(result, mut asks)
-            .Some(why) => attempt.fail(plain("The result of step \"${name_of(attempt.call)}\" is not JSON: $why"), true, run, mut asks)
+        .Served(wait_ms) => if wait_ms > 0.0 { asks.push(.Sleep { wake: .StartStep, ms: wait_ms }) } else { attempt.stop_waiting(run, mut asks) }
+        .PassedOver => {
+            attempt.placed = .None
+            attempt.stop_waiting(run, mut asks)
+        }
+        .Stopping => attempt.stop_waiting(run, mut asks)
+        .Worked { result, problem } => {
+            attempt.give_back(mut asks)
+            match problem {
+                .None => attempt.save(result, mut asks)
+                .Some(why) => attempt.fail(plain("The result of step \"${name_of(attempt.call)}\" is not JSON: $why"), true, run, mut asks)
+            }
         }
         .Threw(error) => {
+            attempt.give_back(mut asks)
             attempt.is_executing = false
             attempt.throw(error, mut asks)
         }
-        .Postponed { after_ms, for_at_most_ms, now, error } => attempt.postpone(after_ms, for_at_most_ms, now, error, run, mut asks)
+        .Postponed { after_ms, for_at_most_ms, now, error } => {
+            attempt.give_back(mut asks)
+            attempt.postpone(after_ms, for_at_most_ms, now, error, run, mut asks)
+        }
         .Claiming(input_fingerprint) => {
             attempt.is_executing = attempt.phase == .Running
             attempt.input_fingerprint = input_fingerprint.clone()
@@ -189,6 +206,7 @@ fn Attempt.fail(mut attempt: Attempt, error: parade.run.Failure, is_final: bool,
     attempt.phase = .Failing
     attempt.failed = .Some(Failed { error: error.clone(), is_final })
     asks.push(.Abort(error.clone()))
+    attempt.give_back(mut asks)
     if is_final { return attempt.report_failure(mut asks) }
     // Whatever failed may need a moment, for example a model's rate limit.
     let failures = if run.held(attempt.task, attempt.claim) is .Some(at) { run.tasks[at].failures } else { 0 }
@@ -221,6 +239,7 @@ fn Attempt.leave(mut attempt: Attempt, why: str, mut asks: Vec<Ask>) {
 
 priv fn Attempt.end(mut attempt: Attempt, mut asks: Vec<Ask>) {
     attempt.phase = .Ended
+    attempt.give_back(mut asks)
     asks.push(.Release)
 }
 
@@ -261,6 +280,9 @@ fn Attempt.new_id(mut attempt: Attempt) -> str {
     "${attempt.claim}.${attempt.ops}"
 }
 
+/// The claim whose attempt made this id.
+fn claim_of(id: str) -> str { id[0..id.rfind(".") ?? id.len()].clone() }
+
 const SUPERSEDED: str = "A later attempt has taken over this task."
 const CHANGED: str = "Do work that can change between attempts inside task.step()."
 
@@ -300,7 +322,7 @@ fn grown(start: f64, factor: f64, times: u64) -> f64 {
 }
 
 /// Whole numbers without the `.0`.
-priv fn number(value: f64) -> str {
+fn number(value: f64) -> str {
     let text = std.json.encode(value)
     if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
 }

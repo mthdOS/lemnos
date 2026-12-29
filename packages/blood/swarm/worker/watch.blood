@@ -44,10 +44,11 @@ fn Worker.seen(mut worker: Worker, other: str, offset: Option<str>, now: f64) {
         seen.offset = offset.clone()
         seen.looked_at = now
     }
-    let is_silent = seen.quiet_ms > worker.setup.silent_after_ms
     worker.watched.insert(other.clone(), move seen)
-    if is_silent && !worker.is_stopping { worker.take_over_from(other) }
+    if worker.is_silent(other) && !worker.is_stopping { worker.take_over_from(other) }
 }
+
+fn Worker.is_silent(worker: Worker, other: str) -> bool { if worker.watched.get_view(other) is .Some(seen) { seen.quiet_ms > worker.setup.silent_after_ms } else { false } }
 
 priv fn Worker.take_over_from(mut worker: Worker, other: str) {
     for name in worker.runs.keys() {

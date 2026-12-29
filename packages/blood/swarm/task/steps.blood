@@ -46,6 +46,7 @@ fn Attempt.begin_step(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<A
         attempt.writing = .Delegate
         return asks.push(.Write(.Delegate { op: attempt.new_id(), task, claim, step: attempt.next, children: children.clone() }))
     }
+    if attempt.placed.is_none() && attempt.call is .Some(.Step { needs, .. }) && !needs.is_empty() { return attempt.wait_for(needs.clone(), mut asks) }
     attempt.writing = .Spend
     asks.push(.Write(.Spend { op: attempt.new_id(), task, claim, step: attempt.next, amount: cost_of(attempt.call) }))
 }

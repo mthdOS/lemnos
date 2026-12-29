@@ -1,4 +1,5 @@
-/// What an attempt does when a step cannot be done yet, for example because a model is too busy.
+/// What an attempt does when a step cannot be done yet, because a limit is reached or because, for
+/// example, a model is too busy.
 namespace parade.attempt
 
 /// Gives up the worker until later. That is no failure, until the step has been put off for as
@@ -14,4 +15,24 @@ fn Attempt.postpone(mut attempt: Attempt, after_ms: f64, for_at_most_ms: f64, no
         op: attempt.new_id(), task: attempt.task.clone(), claim: attempt.claim.clone(), at: now
         until: std.num.min(now + after_ms, end), refund: cost_of(attempt.call)
     }))
+}
+
+/// Asks for the step's places. It is paid for only once it has them.
+fn Attempt.wait_for(mut attempt: Attempt, places: Vec<str>, mut asks: Vec<Ask>) {
+    let call = attempt.new_id()
+    attempt.placed = .Some(call.clone())
+    attempt.is_waiting = true
+    asks.push(.TakePlaces { call, places: places.clone() })
+}
+
+/// Starts the step, or gives the task back if the worker is shutting down.
+fn Attempt.stop_waiting(mut attempt: Attempt, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if !attempt.is_waiting || attempt.phase != .Running { return }
+    attempt.is_waiting = false
+    attempt.begin_step(run, mut asks)
+}
+
+fn Attempt.give_back(mut attempt: Attempt, mut asks: Vec<Ask>) {
+    attempt.is_waiting = false
+    if std.mem.replace(mut attempt.placed, .None) is .Some(call) { asks.push(.GiveBackPlaces(call)) }
 }

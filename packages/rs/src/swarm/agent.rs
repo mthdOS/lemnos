@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{
     action::Act,
-    limits::{Limits, places_for},
+    limits::{Limits, Use, checked_places, places_for},
     millis_since_1970,
     protocol::{AttemptEvent, Call, Child, Json, SavedOutcome, SavedStatus, Settled},
     worker::Message,
@@ -156,6 +156,22 @@ pub(super) enum Answer {
     Failed(Failure),
 }
 
+/// What [`Task::step_with`] can say about a step.
+#[derive(Clone, Debug)]
+pub struct StepOptions {
+    /// Taken from the run's budget before each attempt. 1 by default.
+    pub cost: f64,
+    /// The work starts once it has a place at each of these limits of the swarm. Each is the name
+    /// of a limit for calls, or that name and a key, such as `models:small`.
+    pub needs: Vec<String>,
+}
+
+impl Default for StepOptions {
+    fn default() -> Self {
+        Self { cost: 1.0, needs: Vec::new() }
+    }
+}
+
 /// What an agent works through. Every call is a step that is saved when it finishes. Steps run
 /// one at a time, and results are saved as JSON.
 ///
@@ -185,7 +201,7 @@ impl Task {
         Output: Serialize + DeserializeOwned,
         Answer: Future<Output = Result<Output, Error>>,
     {
-        self.step_with_cost(name, 1.0, work).await
+        self.step_with(name, StepOptions::default(), work).await
     }
 
     /// The same, for a step that costs more or less. The cost is taken before each attempt.
@@ -199,10 +215,26 @@ impl Task {
         Output: Serialize + DeserializeOwned,
         Answer: Future<Output = Result<Output, Error>>,
     {
+        self.step_with(name, StepOptions { cost, ..StepOptions::default() }, work).await
+    }
+
+    /// The same, for a step with a cost of its own or one that needs shared limits.
+    pub async fn step_with<Output, Answer>(
+        &self,
+        name: &str,
+        StepOptions { cost, needs }: StepOptions,
+        work: impl FnOnce() -> Answer,
+    ) -> Result<Output, Failure>
+    where
+        Output: Serialize + DeserializeOwned,
+        Answer: Future<Output = Result<Output, Error>>,
+    {
         if !(cost >= 0.0 && cost.is_finite()) {
             return Err(Failure::of("The cost of a step must be a number of at least 0."));
         }
-        let call = AttemptEvent::Called { call: Call::Step { name: name.into(), cost } };
+        let needs = checked_places(&format!("Step \"{name}\""), needs, &self.limits, Use::Step)
+            .map_err(Failure::of)?;
+        let call = AttemptEvent::Called { call: Call::Step { name: name.into(), cost, needs } };
         let saved = match self.ask(call, None).await {
             self::Answer::Work => {
                 let event = match work().await {
