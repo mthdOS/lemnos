@@ -76,7 +76,7 @@ export class TryLater extends Error {
 export function tryLater(
   cause: unknown,
   options: { readonly afterMs: number; readonly forAtMostMs?: number },
-): TryLater {
+): Error {
   const { afterMs, forAtMostMs = 3_600_000 } = options;
   for (const [name, value] of Object.entries({ afterMs, forAtMostMs })) {
     if (!(value >= 0 && Number.isFinite(value))) {
