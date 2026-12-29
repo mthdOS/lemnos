@@ -1,10 +1,10 @@
 # Ask for approval
 
-When `approval` says that a person has to approve, Parade calls your `approve` function. It gets the action's name, the user, the input and the key.
+`approval` determines when review is required. `approve` obtains the decision.
 
 ## Ask from your own code
 
-For a request that runs in your own code, `approve` asks and waits:
+Pass `approve` to `createParade()` for standalone requests. It receives the action name, principal, validated input and key.
 
 ```ts
 const parade = createParade({
@@ -16,13 +16,13 @@ const parade = createParade({
 });
 ```
 
-Only `{ approved: true }` lets the action run. A no, an error and a missing `approve` all end as `rejected`.
+Return `{ approved: true }` to proceed. A refusal, a thrown error or a missing handler returns `rejected`.
 
-Your process has to keep running until the answer comes. If it stops before that, a repeat of the request returns `unknown`, and [someone has to check it](/database#crashed-processes).
+Keep the process alive until the handler returns. If it exits with an unresolved claim, a later request may report [`unknown`](/database#crashed-processes).
 
 ## Ask from a swarm
 
-In a swarm, the answer can take as long as you allow. Send the question, and return `pending`:
+For deferred review, send the question and return `pending`. Identify it by `approvalId`.
 
 ```ts
 const swarm = createSwarm({
@@ -35,7 +35,7 @@ const swarm = createSwarm({
 });
 ```
 
-No worker is busy while the task waits, and the task still continues if every server restarts. When someone answers, any process with the same swarm can pass the answer on:
+Pending tasks release their workers. Durable streams preserve the wait across restarts. Any connected process can submit the decision.
 
 ```ts
 app.post("/approvals", async (request, response) => {
@@ -47,16 +47,17 @@ app.post("/approvals", async (request, response) => {
 });
 ```
 
-Check who is answering, as this handler does, because `decide` accepts an answer from anyone who can call it.
+Verify the reviewer’s identity and authority over this request. Anyone with access to `decide` can submit a decision.
 
-Pass `approve` to `createSwarm()` in every process that runs workers. A worker without it rejects the action, even after a yes.
+Configure `approve` on every worker. Without it, the worker rejects protected actions even after approval.
 
-These rules apply to a pending approval:
+| Event                                       | Result                                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Two reviewers respond                       | The first decision wins. Later calls return that decision.                                          |
+| The saved wait expires                      | The action is `rejected` and `decide` returns `{ approved: false }`. The default is one day.        |
+| The answer arrives before the wait is saved | It counts even if `expiresInMs` has elapsed.                                                        |
+| Permission changes during review            | Parade checks authorization again. A revoked permission produces `denied`.                          |
+| Validated input changes during review       | Parade rejects the action. Keep schema defaults deterministic.                                      |
+| Worker stops after sending a question       | Another worker can call `approve` with the same `approvalId`. Update the existing message on retry. |
 
-- **The first answer counts.** `decide` returns that one, so a second person sees what the first one chose. After the time limit, it returns `{ approved: false }`.
-- **Without an answer, the action is `rejected`** after `expiresInMs`, or after a day if you leave it out. An answer that comes before Parade has saved the wait still counts.
-- **The rules are checked again after a yes.** If the user has lost the permission meanwhile, the action is `denied`.
-- **A yes only covers the input that the person saw.** If a deploy changes what your schema returns, the action is `rejected`. The same happens if your schema fills in the current time or a random ID.
-- **The person may be asked twice.** If a server dies just after it sent the question, Parade calls `approve` again with the same `approvalId`. Use that ID to update your first message instead of sending a second one.
-
-In a swarm, `approve` can also return `{ approved: true }` instead of `pending`. It has to do so within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Parade saves this yes too, so it can [repeat the action after a crash](/crashes#approved-actions) without asking again.
+For immediate review, return `{ approved: true }` or `{ approved: false }` within [`stepTimeoutMs`](/run-workers#set-a-time-limit). Both immediate and deferred approvals survive [recovery](/crashes#approved-actions).

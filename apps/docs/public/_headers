@@ -1,4 +1,6 @@
-/_astro/*
+# Only the fonts are kept for a year. Browsers keep a 404 for just as long, and for up to a minute after a deploy a new
+# stylesheet or script can be missing. Browsers check those on each visit, so a reload finds them.
+/_astro/*.woff2
   Cache-Control: public, max-age=31536000, immutable
 
 /*.md

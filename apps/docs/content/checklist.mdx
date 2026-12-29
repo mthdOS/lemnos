@@ -1,33 +1,26 @@
 # Checklist
 
-Go through this before your users depend on Parade. Each line in bold should be true for your app.
+Test these failure cases before production.
 
 ## Actions
 
-- **The user comes from your login.** If the model or the request body can set `principalId`, anyone can act as anyone.
-- **The key names what is being done.** With a random key, a repeat runs the action again. [Choose a key](/keys) has examples.
-- **The key goes to the provider.** If the same call reaches the provider twice, only the provider can ignore the second one, and it needs the key for that.
-- **Requests are in your database.** `memoryStore()` forgets them at every restart. Use [`postgresStore()`](/database).
-- **Someone is told about every `unknown`.** Parade doesn't know what happened in that case. [Unknown results](/results#unknown-results) says how to find out.
-- **Someone looks for requests that never ended.** If a process dies during a request, every repeat returns `unknown` until you [find the request and save what happened](/database#crashed-processes).
-- **A failover keeps every request.** With asynchronous replication, the new server can miss the last ones, and [a repeat runs them again](/database#database-outages).
-- **No request waits forever.** Set [`timeoutMs`](/cancel) and pass `signal` to your provider, so that a slow call ends. The limit doesn't interrupt `approve`, so give that function a limit of its own.
+- Derive `principalId` from the authenticated session. Ignore overrides from model output or request data.
+- [Assign a stable key](/keys) per operation. Forward it to the provider and verify that concurrent retries produce one effect.
+- Persist standalone claims in [`postgresStore()`](/database). Verify that a second process retrieves the original result.
+- Route [`unknown` outcomes](/results#unknown-results) to a reviewer. Monitor [expired claims](/database#crashed-processes) even if no caller retries.
+- Verify that [database failover](/database#database-outages) preserves acknowledged claims.
+- Set [`timeoutMs`](/cancel), forward `signal` and give approval handlers their own deadline.
 
 ## Swarms
 
-- **A failover keeps every step.** This matters for swarms [in Postgres](/postgres#outages) as much as for requests.
-- **Only your app and workers can write to the swarm's tables.** Whoever can write there [can approve actions](/postgres#restrict-access).
-- **If you use Ursula, it keeps its data after a restart.** Without a [`path`](/ursula#start-a-server) in its configuration, it forgets every run.
-- **If you use Ursula, it's private.** Whoever reaches it can approve actions, so [restrict access](/ursula#restrict-access) to it.
-- **Each action has the right `recover`.** Without one, an action that was running during a crash ends as `unknown`. [Recover from crashes](/crashes) helps you choose.
-- **`createSwarm()` has an `approve` function.** It doesn't use the one that you gave to `createParade()`. Without its own, it rejects every action that needs approval.
-- **Your app checks who answers an approval.** `swarm.decide()` accepts an answer from anyone who can call it. [Ask from a swarm](/ask-a-person#ask-from-a-swarm) has an example.
-- **The budget has room for retries.** Every try of a step [costs the same again](/run-workers#set-a-budget).
-- **Workers stop cleanly.** If your process ends without [`worker.stop()`](/run-workers#stop-a-worker), its tasks wait 10 to 15 seconds for another worker.
-- **You've killed a worker during an action.** [Test a crash](/test#test-a-crash) says what you should see.
+- For [Postgres](/postgres#outages), verify that the failover target retains committed steps. Restrict [write access](/postgres#restrict-access) to trusted processes.
+- Restart Ursula and verify [log persistence](/ursula#start-a-server). [Restrict network access](/ursula#restrict-access).
+- Choose a [recovery policy](/crashes) per action. Confirm that a provider can still resolve keys after your longest expected outage.
+- Configure `approve` on every worker handling protected actions. `createSwarm()` and `createParade()` use separate handlers.
+- Authenticate reviewers before forwarding [decisions](/ask-a-person#ask-from-a-swarm). Send a second answer and verify that the first decision stands.
+- Budget for [retries](/run-workers#set-a-budget). Size total worker concurrency against provider capacity.
+- Allow [`worker.stop()`](/run-workers#stop-a-worker) to drain current steps. Then [test an abrupt exit](/test#test-a-crash) during an action.
 
 ## Test coverage
 
-Check whether your setup goes beyond what Parade has been tested with. Its own tests kill workers and the server while a swarm runs. They check that no key takes effect twice at a test provider that recognises keys. All of this happens on one machine. Swarms haven't been tested across several machines, or through a power cut.
-
-The Postgres store is tested with Postgres 17, but not behind a connection pooler such as PgBouncer.
+Parade’s crash tests run on one machine with a provider that deduplicates by key. Test multi-host recovery, power loss and replica promotion with your own replication settings and connection pooler.

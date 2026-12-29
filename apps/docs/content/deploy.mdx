@@ -1,24 +1,24 @@
 # Deploy new code
 
-If a run is still open when you deploy, its tasks continue with your new code and use the steps that the old code saved.
+New workers can replay tasks started by older versions.
 
-A half-done task only continues correctly if the agent still [takes the same steps](/write-an-agent#repeatable-steps). What happens to it depends on what you change:
+Preserve the [recorded call sequence](/write-an-agent#repeatable-steps). Test replay with a partially completed task before rollout.
 
-| What you change                                                                                                                                                                                                     | What happens to a task that is half done                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| The prompt or the code inside a step                                                                                                                                                                                | It continues. Saved steps keep their old results.                                                                   |
-| The rules or the code of an action, but not its name                                                                                                                                                                | It continues. Actions that have ended keep their results.                                                           |
-| You add a step after all the others                                                                                                                                                                                 | It continues.                                                                                                       |
-| You add, remove, move or rename a step that the task has already done. The names of its actions and of the agents that it delegates to count too, even for an action that is still running or waiting for approval. | It fails if a name no longer matches. If the names still match, it takes the wrong step's result, without an error. |
-| The shape of what a step returns                                                                                                                                                                                    | It continues with the old shape, so your code has to accept both.                                                   |
-| The input's schema                                                                                                                                                                                                  | It fails if the saved input doesn't fit.                                                                            |
-| The agent's name                                                                                                                                                                                                    | It waits until a worker has an agent with the old name.                                                             |
+| Change                                     | Effect on an open task                                                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Edit a prompt or step implementation       | Completed calls return their old results. New work uses the updated code.                                                  |
+| Change an action’s rules or implementation | Completed actions retain their outcomes. Pending approvals still require [matching input](/ask-a-person#ask-from-a-swarm). |
+| Append a step                              | A task that reaches it executes it.                                                                                        |
+| Insert, reorder, remove or rename calls    | A name mismatch fails replay. Reordering identical names can silently associate a result with the wrong call.              |
+| Change a result type                       | New code must read the previous representation as well.                                                                    |
+| Change the agent input schema              | A task fails if its saved input no longer validates.                                                                       |
+| Rename the agent                           | Tasks registered under the previous name wait for an eligible worker.                                                      |
 
-A task that hasn't started yet uses the new code from its first step.
+Action names and delegated agent names participate in matching, including an action still awaiting approval. A task that starts on a new worker uses its version of the agent.
 
 ## Change an agent's steps
 
-Give the new version a new name, and keep the old one until its runs have ended:
+Register both versions under distinct names when changing the order or meaning of existing steps.
 
 ```ts
 const swarm = createSwarm({ streams, agents: [supportV1, supportV2, clerk] });
@@ -26,12 +26,12 @@ const swarm = createSwarm({ streams, agents: [supportV1, supportV2, clerk] });
 const run = await swarm.start(supportV2, { runId, principalId, budget: 200, input });
 ```
 
-Deploy the workers first, and then the code that starts the new version. In the other order, the new tasks wait until a worker knows the new agent.
+Deploy workers supporting both versions before routing new runs to `supportV2`. Otherwise, new tasks wait for compatible workers.
 
-Parade can't list the runs that are open. Save the `runId` of each run that you start, and remove the old version when all of them have an outcome.
+Track run IDs and versions yourself. Parade cannot list open runs. Retire the old agent after its last dependent run ends.
 
 ## Update Parade
 
-Read the [release notes](https://github.com/mthdOS/parade/releases) first. Then update everything that uses the swarm: the workers, and the code that starts runs or passes on approvals.
+Check the [release notes](https://github.com/mthdOS/parade/releases) before upgrading workers, submitters and approval handlers. When upgrading from 0.4.3 to 0.4.4, replace every worker before relying on the updated approval checks.
 
-Old and new workers can run side by side during the update. If a new worker writes something that an old one can't read, the old worker leaves that run to the others and sends an `UnreadableStreamError` to `onError`.
+A worker encountering an unsupported record reports `UnreadableStreamError` through `onError` and leaves the run to compatible workers.

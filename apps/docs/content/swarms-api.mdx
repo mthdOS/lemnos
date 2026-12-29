@@ -1,10 +1,10 @@
 # Swarms API
 
-What `@mthd/parade` exports for agents and swarms, with the types, the default values and the errors of each function.
+Register agents with `createSwarm()`, submit runs with `start()` and execute their tasks with `work()`.
 
 ## agent()
 
-Creates an agent. [Write an agent](/write-an-agent) shows how to use it.
+Returns a named [agent](/write-an-agent). Workers pass validated input and a `Task` to `run`.
 
 ```ts signature
 function agent<Schema extends StandardSchemaV1, Result>(definition: {
@@ -14,7 +14,7 @@ function agent<Schema extends StandardSchemaV1, Result>(definition: {
 }): Agent<SchemaInput<Schema>, Result>;
 ```
 
-It throws an `Error` if `name` is empty, `run` is missing, or `input` isn't a [Standard Schema](https://standardschema.dev).
+An empty name, missing `run` function or invalid [Standard Schema](https://standardschema.dev) throws `Error`.
 
 ```ts
 type Agent<Input, Result> = {
@@ -24,7 +24,7 @@ type Agent<Input, Result> = {
 
 ## Task
 
-What `run` gets as its second argument.
+The second argument to `run` identifies the task, run and principal. Await each call before the next.
 
 ```ts
 type Task = {
@@ -52,12 +52,12 @@ type TaskOutcome<Result> =
   | { readonly status: "failed"; readonly error: Error };
 ```
 
-| Member       | What it does                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `step()`     | Runs `work`, saves what it returns, and throws what it throws. `cost` is 1 unless you set it, and may be 0 or a fraction. |
-| `act()`      | Runs an action with all of its rules. TypeScript doesn't check `input`, but the action's schema does.                     |
-| `delegate()` | Gives each input to the agent, and returns when all of them have ended. An empty list costs nothing.                      |
-| `signal`     | Aborts when this worker has to stop working on the task.                                                                  |
+| Member       | Contract                                                                                                         |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `step()`     | Records a return value or propagates an exception. The default cost is 1. Zero and fractional costs are allowed. |
+| `act()`      | Validates the input at runtime and resolves to an [action outcome](/results).                                    |
+| `delegate()` | Returns one outcome per input in input order after all children finish. Empty input costs zero.                  |
+| `signal`     | Aborts when the worker must stop this attempt. Forward it to cancellable clients.                                |
 
 ## tryLater()
 
@@ -77,7 +77,7 @@ function tryLater(
 
 ## createSwarm()
 
-Creates a swarm from your agents and the streams that keep its state.
+Creates a handle to shared run and task streams. Call `work()` separately to start processing tasks.
 
 ```ts signature
 function createSwarm(options: SwarmOptions): Swarm;
@@ -102,17 +102,15 @@ type Swarm = {
 };
 ```
 
-| Option    | What it's for                                                                    |
-| --------- | -------------------------------------------------------------------------------- |
-| `streams` | `postgresStreams()` or `ursulaStreams()`, or `memoryStreams()` while you develop |
-| `agents`  | The agents whose tasks this process can do                                       |
-| `approve` | Asks a person. Without it, actions that need approval are `rejected`.            |
-
-It throws a `ParadeConfigurationError` if two agents have the same name.
+| Option    | Contract                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                          |
+| `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                     |
+| `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected. |
 
 ## swarm.start()
 
-Saves a run, so that workers can take it.
+Records a root task and returns a run handle. An identical retry returns a handle to the existing run.
 
 ```ts
 type RunRequest<Input> = {
@@ -123,23 +121,23 @@ type RunRequest<Input> = {
 };
 ```
 
-| Field         | What it's for                                            |
-| ------------- | -------------------------------------------------------- |
-| `runId`       | Names the run. 1 to 100 letters, digits, `-` or `_`.     |
-| `input`       | The input for the first agent                            |
-| `principalId` | The user that every action in the run is checked against |
-| `budget`      | The most that the run may spend. More than 0.            |
+| Field         | Constraint                                                   |
+| ------------- | ------------------------------------------------------------ |
+| `runId`       | 1 to 100 ASCII letters, digits, hyphens or underscores.      |
+| `input`       | JSON-serializable input accepted by the root agent’s schema. |
+| `principalId` | Nonblank identity inherited by all tasks.                    |
+| `budget`      | Positive finite number shared by all tasks.                  |
 
-It throws:
+The promise rejects with the following errors.
 
-- a `ParadeConfigurationError` if a field isn't allowed
-- an `InvalidInputError` if the input doesn't fit the agent's schema
-- an `Error` if the `runId` belongs to a run with another agent, input, user or budget, or if Postgres or Ursula refuses the request or doesn't answer for a minute
-- a `TypeError` if the input can't become JSON, such as a `bigint`
+- `ParadeConfigurationError` for an invalid identifier or budget.
+- `TypeError` for a serialization failure, such as a `bigint`.
+- `InvalidInputError` when the serialized input fails validation.
+- `Error` for a conflicting agent, input, principal or budget under the same run ID, or for a storage failure.
 
 ## run.outcome()
 
-Waits until the run has ended.
+Returns the root outcome, total `spent` and `unknownActions`. Even successful runs can contain unresolved action keys.
 
 ```ts
 type RunOutcome<Result> = TaskOutcome<Result> & {
@@ -148,17 +146,17 @@ type RunOutcome<Result> = TaskOutcome<Result> & {
 };
 ```
 
-It throws if your `signal` aborts, or if Postgres or Ursula doesn't answer for a minute. The run goes on in both cases.
+An aborted signal or storage failure rejects this wait. The run continues. You can call `outcome()` again.
 
 ## swarm.decide()
 
-Passes on a person's answer to an approval that is `pending`, and returns the answer that counts.
+Submits a pending approval decision. The returned `approved` field reflects the effective decision, including any earlier response.
 
 ```ts
 type SwarmDecision = { readonly approvalId: string; readonly approved: boolean };
 ```
 
-It throws a `ParadeConfigurationError` if the `approvalId` isn't one that `approve` got, or if `approved` isn't `true` or `false`. It throws an `Error` if the run isn't in this bucket. After any other error you can call it again.
+Pass the exact `approvalId` supplied to `approve`. A malformed ID or nonboolean `approved` throws `ParadeConfigurationError`. An absent run throws `Error`. Retry a storage failure with the original decision.
 
 ```ts
 type SwarmApproveHandler = (request: {
@@ -174,11 +172,11 @@ type SwarmApprovalDecision =
   | { readonly pending: true; readonly expiresInMs?: number };
 ```
 
-`expiresInMs` is a day unless you set it. Parade doesn't save `evidence`.
+`expiresInMs` must be positive and finite. It defaults to 86,400,000 ms. Persist your own audit records. Parade ignores `evidence`.
 
 ## swarm.work()
 
-Starts a worker in this process.
+Starts a local worker. Each call creates a separate concurrency limit.
 
 ```ts
 type WorkerOptions = {
@@ -193,30 +191,30 @@ type Worker = {
 };
 ```
 
-| Option          | Default              | What it's for                                                                          |
-| --------------- | -------------------- | -------------------------------------------------------------------------------------- |
-| `concurrency`   | 10                   | How many tasks it does at the same time                                                |
-| `stepTimeoutMs` | 600,000 (10 minutes) | How long a step or an action may take                                                  |
-| `silentAfterMs` | 10,000 (10 seconds)  | How long another worker may show no sign of life before this one takes its tasks       |
-| `onError`       | `console.error`      | Gets problems with Postgres or Ursula, and runs that this version of Parade can't read |
+| Option          | Default         | Scope                                                                           |
+| --------------- | --------------- | ------------------------------------------------------------------------------- |
+| `concurrency`   | 10              | Active tasks on this worker                                                     |
+| `stepTimeoutMs` | 600,000         | Execution time per step or action in milliseconds                               |
+| `silentAfterMs` | 10,000          | Silence in milliseconds before this worker can take over another worker’s tasks |
+| `onError`       | `console.error` | Storage and stream compatibility errors                                         |
 
-It throws a `ParadeConfigurationError` if `concurrency` isn't a whole number above 0, or if a time isn't between 0 and 2,147,483,647.
+`concurrency` must be a positive integer. Both durations must be greater than zero and at most 2,147,483,647 ms. Invalid options throw `ParadeConfigurationError`.
 
-`stop()` gives the current tasks back at their next step, and returns when their steps have ended.
+Await `worker.stop()` before shutdown. It stops new claims and releases tasks at step boundaries.
 
 ## postgresStreams()
 
-Keeps a swarm's state [in Postgres](/postgres).
+Returns a stream adapter for [the two swarm tables](/postgres) on the primary database.
 
 ```ts signature
 function postgresStreams(options: PostgresOptions): Streams;
 ```
 
-The options are those of [`postgresStore()`](/actions-api).
+Uses the [`postgresStore()`](/actions-api#postgresstore) pool interface with separate tables.
 
 ## ursulaStreams()
 
-Keeps a swarm's state on an [Ursula server](/ursula).
+Connects workers to a bucket on an [Ursula server](/ursula). Supply proxy credentials through `headers` if required.
 
 ```ts signature
 function ursulaStreams(options: UrsulaOptions): Streams;
@@ -230,11 +228,11 @@ type UrsulaOptions = {
 };
 ```
 
-It throws a `ParadeConfigurationError` if `bucket` isn't 4 to 64 lowercase letters, digits, `-` or `_`.
+A bucket outside the pattern `^[a-z0-9_-]{4,64}$` throws `ParadeConfigurationError`. Avoid the reserved `__` prefix.
 
 ## memoryStreams()
 
-Keeps a swarm's state in this process until it ends, for development and tests.
+Returns an in-memory adapter for tests. Share one instance across workers. State disappears on process exit.
 
 ```ts signature
 function memoryStreams(): Streams;
@@ -242,7 +240,7 @@ function memoryStreams(): Streams;
 
 ## Streams
 
-What `createSwarm()` needs to keep its state. Write your own if you want to use another database.
+Implement `Streams` for custom storage. All readers must observe the same event order to agree on task ownership.
 
 ```ts
 type Streams = {
@@ -263,10 +261,9 @@ type StreamBatch = {
 };
 ```
 
-Your own version has to keep these promises:
-
-- **Every reader sees the same order.** Workers use the order to agree on who has a task.
-- **`append` creates a missing stream** and keeps its events together. It may write them twice if a reply gets lost.
-- **`read` returns everything after `offset`,** including every `append` that ended before it began. A missing stream is empty.
-- **`follow` does the same, and then waits for more** until `signal` aborts. If its connection dies, it has to notice and connect again.
-- **`writer` is optional and saves requests.** It returns a function that appends, and then returns everything after `offset`, up to and including the new events. Without it, a swarm calls `append` and then `read`.
+| Method   | Required behaviour                                                                                                                                                          |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `append` | Create missing streams and append each batch contiguously. A lost reply can cause a duplicate batch.                                                                        |
+| `read`   | Return events after `offset`, including all writes completed before the read began. Missing streams read as empty.                                                          |
+| `follow` | Read from the offset, then deliver new events until the signal aborts. Detect disconnects and reconnect.                                                                    |
+| `writer` | Optionally combine append and read. Return every event after the offset through the appended batch, including intervening writes. Without it, workers append and then read. |
