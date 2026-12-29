@@ -1,10 +1,10 @@
 # Test your app
 
-Test policy and replay in memory. Test crash recovery against the storage backend you deploy.
+Test replay in memory and recovery against your storage backend.
 
 ## Test an action
 
-Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
+Policy tests run in memory. Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
 
 ```ts
 import assert from "node:assert/strict";
