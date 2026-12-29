@@ -56,8 +56,8 @@ try {
 
   // The Quickstart walks through the first example, so it must be the same program.
   const quickstart = readFileSync(join(root, "../../apps/docs/content/quickstart.mdx"), "utf8");
-  if (!quickstart.includes(readFileSync(join(folder, "upgrade.mjs"), "utf8"))) {
-    problems.push("The Quickstart does not have the program in examples/upgrade.mjs.");
+  if (!quickstart.includes(readFileSync(join(folder, "migrate.mjs"), "utf8"))) {
+    problems.push("The Quickstart does not have the program in examples/migrate.mjs.");
   }
   for (const [, command, promised] of examples.slice(0, 2)) {
     if (!quickstart.includes(promised!)) problems.push(`The Quickstart differs for: ${command}`);

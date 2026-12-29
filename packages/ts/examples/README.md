@@ -1,6 +1,15 @@
 # Examples
 
-Four programs, each around one production job. They run on fixtures and need no accounts. The decisions that a model would make are short functions, so every run prints the same.
+Four jobs that go wrong in production, each in its own way:
+
+| Example                                               | The hard part                                              |
+| ----------------------------------------------------- | ---------------------------------------------------------- |
+| [Migrate code](#1-migrate-code-across-packages)       | Many agents work apart, and one decision needs all of them |
+| [Recover a backfill](#2-recover-a-backfill)           | A worker dies halfway                                      |
+| [Investigate an incident](#3-investigate-an-incident) | The work is only discovered along the way                  |
+| [Provision databases](#4-provision-databases)         | Nobody knows whether a request went through                |
+
+They run on fixtures and need no accounts. Short functions stand in for the model, so every run prints the same.
 
 ```sh
 npm install # In this folder, with Node.js 22.18 or newer.
@@ -8,52 +17,65 @@ npm install # In this folder, with Node.js 22.18 or newer.
 
 `bun run examples:check` in `packages/ts` installs this folder from scratch, runs every command below, and compares what it prints. It skips a command if its server is not set.
 
-## 1. Upgrade a library, and release only if nothing breaks
+## 1. Migrate code across packages
 
-A library drops two functions, and three of four packages use them. A lead chooses the packages to check. A checker per package fixes the code, or decides that a person has to. One missing answer blocks the release.
+A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. A lead finds the callers and gives each to a migrator, which edits the code, tests it, and may repair it once. Code that passes becomes a pull request. The new version is released only if every package passed and a person says yes.
 
 ```bash
-node upgrade.mjs
+node migrate.mjs
 ```
 
 ```text
-{
-  decision: 'blocked',
-  changes: { api: 'dates.fromISO(text)', web: 'dates.fromISO(query)' },
-  blocked: [ 'billing: legacyNow has no replacement' ]
-}
-{ reads: 3, tests: 6, releases: 0 } budget used: 16
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ false  │ 2       │ 'got "ana: undefined"'    │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: blocked
+{ edits: 5, tests: 6, pulls: 2, releases: 0 } budget used: 17
 ```
 
-**The failure:** the test runner crashes once, for `web`. Only that step runs again: six test runs instead of five, but still three reads.
+**The failure:** the sandbox crashes once, during the first test of `api`. Only that test runs again: six tests for five edits. `sdk` still fails after its repair, so the release is blocked, but the other two pull requests are ready.
 
-**The recovery:** fix `billing` in the file, or with this command. The lead now leaves `billing` out, and releases once, even though CI sends the job twice.
+**The recovery:** finish `sdk` by hand, as in this command. Now the version is released, once, although CI sends the job twice.
 
 ```bash
-sed 's/legacyNow()/now()/' upgrade.mjs > fixed.mjs && node fixed.mjs
+sed 's/(client, to) => client.send({ to })/(client, to, text) => client.send({ to, text })/' migrate.mjs > fixed.mjs && node fixed.mjs
 ```
 
 ```text
-{
-  decision: 'released',
-  changes: { api: 'dates.fromISO(text)', web: 'dates.fromISO(query)' },
-  blocked: []
-}
-{ reads: 2, tests: 5, releases: 1 } budget used: 13
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ true   │ 2       │ 'pull request: succeeded' │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: succeeded
+{ edits: 5, tests: 6, pulls: 3, releases: 1 } budget used: 19
 ```
 
-**The limit:** all agents of a run share its budget. With less than they need, the run stops and releases nothing.
+**The limit:** all agents of a run share its budget. If it is too small, they stop, and nothing is released.
 
 ```bash
-sed 's/legacyNow()/now()/; s/budget: 50/budget: 12/' upgrade.mjs > poor.mjs && node poor.mjs
+sed 's/budget: 50/budget: 12/' migrate.mjs > poor.mjs && node poor.mjs | tail -2
 ```
 
 ```text
-The run's budget is spent: 12 of 12 used, and this step needs 1.
-{ reads: 2, tests: 5, releases: 0 } budget used: 12
+release: blocked
+{ edits: 5, tests: 3, pulls: 0, releases: 0 } budget used: 12
 ```
 
-## 2. Carry on with a backfill after a crash
+- **Without Parade:** a script starts one agent per package with `Promise.all`, and loops twice over editing and testing.
+- **Where that gets difficult:** the edits take minutes and cost money. When the script dies, they are gone, or it needs a table of what was done. When CI starts it twice, there are two pull requests per package. A limit on the cost has to count over all agents.
+- **What Parade does:** it saves each edit and test, repeats only what failed, runs a job once per `runId`, counts one budget, and asks before the release.
+- **What stays yours:** the model, the sandbox, the tests, and the decision that one failure blocks the release. `node:vm` is no sandbox for code you don't trust.
+
+_Based on [Stripe's coding agents](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents), which get at most two rounds of CI before a person takes over. Dividing one change among several agents is our addition._
+
+## 2. Recover a backfill
 
 Twelve orders move to a new format in four partitions. Worker 1 kills itself with `SIGKILL` during its second partition, after it saved what it read. Worker 2 starts and takes over about six seconds later. Every process writes to one log, which is where the counts come from.
 
@@ -95,7 +117,7 @@ orders: 12 in, 12 out
 total: 69 in, 69 out
 ```
 
-The orders are still right because writing a partition again changes nothing. `recover: "repeat"` says so. Leave it out for a write that is not safe to repeat, and see example 4.
+The orders are still right, because writing a partition again changes nothing. `recover: "repeat"` says so. Leave it out for a write that is not safe to repeat, and see example 4.
 
 The same on Ursula:
 
@@ -131,107 +153,109 @@ orders: 12 in, 12 out
 total: 69 in, 69 out
 ```
 
-## 3. Roll out in stages, and wait for a person
+- **Without Parade:** a table has a row per partition, and workers claim rows and mark them as done. For one worker and quick partitions, that is enough.
+- **Where that gets difficult:** a claim must end when its worker dies, but not when it is only slow. A worker that wakes up late must not overwrite the claim of another. Partitions with several steps need a column per step, and something has to notice when the last one is done.
+- **What Parade does:** it hands out the partitions, takes them back from silent workers, saves each step, and continues the lead once all are done.
+- **What stays yours:** the size of a partition, a write that can safely repeat, and the check of the totals. Orders that change during the backfill need [writes to both places](https://stripe.com/blog/online-migrations).
 
-Three versions get 1%, 10%, and then all of the traffic. The agent measures errors after each stage and goes back to 0% if it has to. The last stage needs a yes. The server that asked stops, and another one continues when the answers arrive.
+_Based on [Google's account of data pipelines](https://sre.google/sre-book/data-processing-pipelines/), where one stuck part made people restart all of them from the beginning._
+
+## 3. Investigate an incident
+
+Orders began to fail at 14:02. The folder `investigate/telemetry` has the logs. A lead asks two investigators, about the server logs and about the traces. What they find raises new questions, so the lead asks about the database, and then about a release. The investigator of the server logs has helpers too, one per server.
 
 ```bash
-node rollout.ts
+node investigate/run.ts
 ```
 
 ```text
-server 1 stopped, waiting for a person: 2.1.0, 2.3.0
-ana on 2.1.0: yes (counts: yes)
-ben on 2.1.0: no (counts: yes)
-ben on 2.3.0: no (counts: no)
-2.1.0: live at 100%, shares: 1, 10, 100
-2.2.0: back to 0% (8% errors at 1%), shares: 1, 0
-2.3.0: back to 0% (rejected at 100%), shares: 1, 10, 0
-probes: 7
+server 1 stopped after 1 model call
+asked:
+  logs + traces
+  database
+  deploys
+evidence:
+  13:58:00 orders-db connections 31 of 50
+  14:02:05 release 812 orders "Tidy the pool settings" pool.max 50 -> 5
+  14:02:12 orders-db connections 5 of 5, limit changed by release 812
+  14:02:30 orders-db connections 5 of 5, 48 waiting
+  14:02:31 500 GET /orders "no free connection to orders-db"
+  14:02:33 500 POST /orders "no free connection to orders-db"
+  14:02:40 500 GET /orders "no free connection to orders-db"
+missing:
+  traces: Step 0 took longer than 300 ms.
+model calls: 3, budget used: 17
 ```
 
-**The failure:** the first probe never answers. The time limit ends it and the step runs again, so there are seven probes for six stages.
+**The failure:** the tracing service never answers. After three tries with a time limit, that investigator fails, and the lead reports the gap instead of hiding it. The first server also stops after one answer, when nobody knows yet what else will be asked.
 
-**The recovery:** no stage runs twice on the second server. Ben's late no does not undo Ana's yes.
+**The recovery:** the second server carries on. Three questions had an answer, and the model was called three times. Compare the evidence with `investigate/telemetry`. To follow another cause, change `release 812` to `release 811` in `database.log` there, and run it again.
 
-This one keeps its state in memory, and both servers are in one process. Example 2 shows real processes.
+- **Without Parade:** a loop asks questions with `Promise.allSettled` and a timeout until none are left. For a short investigation, that is enough.
+- **Where that gets difficult:** a long one that dies has to start over. Saving it is harder than for a backfill, because there is no list of the work: it is a growing tree, and what comes next depends on what the model said before.
+- **What Parade does:** it saves every answer, rebuilds the lead's place in the tree from them, ends work that hangs, and returns failures next to results. One budget covers the whole tree.
+- **What stays yours:** which questions to ask, when to stop, and whether the evidence proves the cause. An agent that always finds another question runs until the budget is spent.
 
-## 4. Publish to a registry that may not answer
+This one keeps its state in memory, and both servers are in one process. Example 2 has real processes.
 
-A registry never replaces a version. If a reply is lost, the package may or may not be there, and a second upload is refused either way. The number after each status counts the uploads that this request caused.
+_Based on [Anthropic's research system](https://www.anthropic.com/engineering/multi-agent-research-system), where a lead delegates to other agents, and a failure must not restart everything. They describe research on the web. The incident is ours._
+
+## 4. Provision databases
+
+Five teams need a database cluster. The cloud starts a new one for every request that it accepts, and does not always say so. If Paris is full, Oslo will do.
 
 ```bash
-node publish.ts
+node provision.ts
 ```
 
 ```text
-first try: succeeded, uploads: 1
-the job runs again: succeeded, uploads: 0
-same key, other contents: failed, uploads: 0
-same key, other user: failed, uploads: 1
-a fork: denied, uploads: 0
-a major version: rejected, uploads: 0
-cancelled before: cancelled, uploads: 0
-cancelled during: unknown, uploads: 1
-no reply: unknown, uploads: 1
-no reply, runs again: unknown, uploads: 0
-no version: InvalidInputError
-operator finds: slow@1.0.0-rc.1
-money@3.1.0: succeeded
-cut@3.1.0: succeeded
-lost@3.1.0: unknown
-dates@1.0.1: failed
-uploads: 4
-operator checks release-7/0.0.2/0: not in the registry
+server 1 stopped, payroll waits for a person
+orders: created in paris
+search: created in oslo
+billing: created in paris
+ledger: unknown in paris, so it stops
+payroll: created in paris
+clusters: orders 1, search 1, billing 1, ledger 1, payroll 1
+operator finds: ledger
+click: succeeded, clusters: 1
+second click: succeeded, clusters: 1
+same form, other region: failed, clusters: 1
 ```
 
-- **`failed` or `unknown`?** The registry's refusal proves that this upload changed nothing, so the code throws `knownFailure()`. A lost reply proves nothing.
-- **The scope of a key:** another user with the same key is a new request. Only the registry stops that one.
-- **In a swarm,** `recover` asks the registry. It finds `cut`, whose reply was lost, and does not find `lost`. It never uploads again.
-- **What the operator does with `unknown`:** look in the registry. If the version is there, the work is done. If not, wait, because a slow upload can still arrive, and look again before starting a new run.
+**The failures,** and what the agent does:
 
-With Postgres, results survive a restart, and the operator can record what they found:
+| Cluster   | What happens                                         | Status      | Next                                      |
+| --------- | ---------------------------------------------------- | ----------- | ----------------------------------------- |
+| `search`  | Paris refuses, so there is certainly no cluster      | `failed`    | Asks for one in Oslo                      |
+| `billing` | The reply is lost, but the cloud lists the cluster   | `succeeded` | Nothing                                   |
+| `ledger`  | The reply is lost, and the cloud doesn't list it yet | `unknown`   | Stops, because Oslo could be a second one |
+| `payroll` | It needs a person's yes, and the server stops        | `succeeded` | Another server carries on after the yes   |
 
-```bash
-node publish.ts $PARADE_POSTGRES_URL | grep 'no reply'
-```
+**The recovery:** the line `clusters` counts what the cloud has: one of each. For `ledger`, the operator looks again by the tag of the request. If it is there, the work is done. If not, the request can still arrive, so wait and look again before you start a new run.
 
-```text
-no reply: unknown, uploads: 1
-no reply, runs again: unknown, uploads: 0
-no reply, after the operator: succeeded, uploads: 0
-```
+The last three lines are the same action behind a button, without a swarm. A second click gets the saved result. The same key with another region is refused.
 
-## When you don't need Parade
+- **Without Parade:** a loop tries the next region after an error. In this fixture, that makes two clusters for `billing` and two for `ledger`.
+- **Where that gets difficult:** the code has to tell a refusal from silence, save the key before it calls, look up the result after a crash too, and remember what nobody could find out.
+- **What Parade does:** it saves the key and the input before it calls, runs your lookup after a lost reply, never turns `unknown` into `failed`, and lists what a person has to check.
+- **What stays yours:** knowing which errors prove that nothing happened, a lookup, and the operator. Parade can't promise that something outside happens exactly once.
 
-If one process can do the job in seconds, and doing all of it again is harmless, use `Promise.all`. Example 1 without its release would be such a job. Parade starts to matter when a repeat is expensive or visible to others, when the work outlives a process, or when a person has to answer.
-
-## Why these four
-
-| Job                | What must be true at the end                  | What it adds                              | Where it goes wrong in practice                                                                                                                                                                                                                         |
-| ------------------ | --------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Library upgrade    | No release while a package is broken          | Delegating, joining, a decision, a budget | Rust builds and tests the crates of crates.io with [Crater](https://rustc-dev-guide.rust-lang.org/tests/crater.html) before risky changes. Airbnb moved almost 3,500 test files with [steps and retries per file](https://airbnb.tech/?p=366).          |
-| Backfill           | Every order is there once, and totals match   | Crashes, replay, concurrency, Rust        | Google describes pipelines that [start all chunks again](https://sre.google/sre-book/data-processing-pipelines/) after one hangs.                                                                                                                       |
-| Rollout            | All traffic only after a yes and good numbers | Order, time limits, approval              | Cloudflare's 2019 outage came from a rule that went out [everywhere at once](https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019).                                                                                              |
-| Package publishing | Every version is there, or on a list to check | Keys, known failure, `unknown`            | Lerna lost a reply, tried again, and [took the refusal for a failure](https://github.com/lerna/lerna/issues/2259). AWS explains [why one key must mean one request](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/). |
-
-We left out webhook triage, reviewing files in parallel and paying invoices. In one process, a `Map` or `Promise.all` does the first two as well, and the third teaches the same as publishing.
+_Based on [Stripe's article about idempotency](https://stripe.com/blog/idempotency): a connection can break after the call succeeded. The clusters are ours._
 
 ## What each one covers
 
-| Feature                                  | Example | More                                                                                                 |
-| ---------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
-| Delegate and join                        | 1, 2, 4 | [Write an agent](https://parade.method.computer/write-an-agent)                                      |
-| Concurrency, several workers             | 1, 2    | [Run workers](https://parade.method.computer/run-workers)                                            |
-| Budget                                   | 1       | [Set a budget](https://parade.method.computer/run-workers#set-a-budget)                              |
-| Time limits and retries                  | 1, 3, 4 | [Failed steps](https://parade.method.computer/write-an-agent#failed-steps)                           |
-| Input checks and permissions             | 4       | [Write an action](https://parade.method.computer/write-an-action)                                    |
-| Approval, rejection, first answer counts | 3, 4    | [Ask a person](https://parade.method.computer/ask-a-person)                                          |
-| Cancelling before and during an action   | 4       | [Cancel](https://parade.method.computer/cancel)                                                      |
-| Keys: repeats, conflicts, scope          | 1, 4    | [Choose a key](https://parade.method.computer/keys)                                                  |
-| Recovery: repeat, look up, leave unknown | 2, 4    | [Recover from crashes](https://parade.method.computer/crashes)                                       |
-| Actions without a swarm                  | 4       | [Handle the result](https://parade.method.computer/results)                                          |
-| Memory, Postgres, Ursula                 | 1–4     | [Postgres](https://parade.method.computer/postgres), [Ursula](https://parade.method.computer/ursula) |
-| Rust and TypeScript in one swarm         | 2       | [Rust](https://parade.method.computer/rust)                                                          |
+The examples show why you would use Parade. The documentation covers the rest.
 
-**Not shown here:** an approval that expires, an approval after the permission was taken away, your own `Streams` or `ExecutionStore`, and a Postgres or Ursula server that restarts. The tests in `packages/ts/tests` and the crash test cover those.
+| Feature                                  | Example | More                                                                       |
+| ---------------------------------------- | ------- | -------------------------------------------------------------------------- |
+| Delegate and join                        | 1–4     | [Write an agent](https://parade.method.computer/write-an-agent)            |
+| Several workers                          | 2       | [Run workers](https://parade.method.computer/run-workers)                  |
+| Budget                                   | 1       | [Set a budget](https://parade.method.computer/run-workers#set-a-budget)    |
+| Time limits and retries                  | 1, 3    | [Failed steps](https://parade.method.computer/write-an-agent#failed-steps) |
+| Approval                                 | 1, 4    | [Ask a person](https://parade.method.computer/ask-a-person)                |
+| Keys: repeats and conflicts              | 1, 4    | [Choose a key](https://parade.method.computer/keys)                        |
+| Recovery: repeat, look up, leave unknown | 2, 4    | [Recover from crashes](https://parade.method.computer/crashes)             |
+| Actions without a swarm                  | 4       | [Handle the result](https://parade.method.computer/results)                |
+| Postgres, Ursula, Rust                   | 2       | [Rust](https://parade.method.computer/rust)                                |
+
+Only documentation and tests cover refused permissions and input, cancelling, a late or outdated approval, an undo that fails, and results of single actions in Postgres.

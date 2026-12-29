@@ -5,7 +5,7 @@
       "options": { "printWidth": 88 }
     },
     {
-      // Its program is examples/upgrade.mjs, which has the line width of packages/ts.
+      // Its program is examples/migrate.mjs, which has the line width of packages/ts.
       "files": ["content/quickstart.mdx"],
       "options": { "printWidth": 100 }
     }

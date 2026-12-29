@@ -1,8 +1,8 @@
 # Quickstart
 
-Upgrade a library with two agents, and release only if nothing breaks.
+Change code in several packages with agents, and release only if all of them pass.
 
-A new version of the library `dates` drops two functions, and three of four packages use them. One agent decides which packages to check. Another checks each of them, and fixes the code if it can. The release goes out only if every check passed.
+A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. One agent finds the callers. Another changes each package, tests it, and may repair it once. After that, a person takes over.
 
 ## Install
 
@@ -14,92 +14,122 @@ npm install @mthd/parade zod
 
 ## Run it
 
-Save this as `upgrade.mjs`. It needs no account and no database: the packages are strings, and short functions make the decisions that a model would make.
+Save this as `migrate.mjs`. It needs no account and no database: the packages are strings, and a list of replies stands in for the model. The tests really run the code.
 
 ```js
+import { runInNewContext } from "node:vm";
 import { agent, capability, createSwarm, memoryStreams } from "@mthd/parade";
 import { z } from "zod";
 
-// ---- The fixture: a library drops two functions, and four packages use the library. ----
-const dropped = { parse: "fromISO", legacyNow: null }; // The replacement, if there is one.
-const sources = {
-  api: "dates.parse(text)",
-  billing: "dates.legacyNow()", // Change legacyNow to now, and run the file again.
-  docs: "dates.format(date)",
-  web: "dates.parse(query)",
+// ---- The fixture: send(to, text) becomes send({ to, text }), and three packages call it. ----
+const newClient = {
+  send(message) {
+    if (typeof message?.to !== "string") throw new Error("send() needs { to, text }");
+    return `${message.to}: ${message.text}`;
+  },
+};
+const packages = {
+  api: { code: `(client) => client.send("ana", "hi")`, expected: "ana: hi" },
+  docs: { code: `() => "How to use it"`, expected: "How to use it" },
+  sdk: { code: `(client, ...message) => client.send(...message)`, expected: "ana: hi" },
+  worker: {
+    code: `(client) => ["ana", "ben"].map((to) => client.send(to, "hi"))`,
+    expected: "ana: hi,ben: hi",
+  },
 };
 
-// ---- Your application: tools and decisions. Replace the decisions with calls to a model. ----
-const count = { reads: 0, tests: 0, releases: 0 };
+// ---- Your application: a stand-in for the model, a sandbox and a Git host. ----
+// The model's first and second try for each package. Nothing below knows which ones are right.
+const replies = {
+  api: [`(client) => client.send({ to: "ana", text: "hi" })`],
+  sdk: [`(client, message) => client.send(message)`, `(client, to) => client.send({ to })`],
+  worker: [
+    `(client) => ["ana", "ben"].map((to) => client.send({ text: "hi" }))`,
+    `(client) => ["ana", "ben"].map((to) => client.send({ to, text: "hi" }))`,
+  ],
+};
+const count = { edits: 0, tests: 0, pulls: 0, releases: 0 };
+const findCallers = () =>
+  Object.keys(packages).filter((name) => packages[name].code.includes("send("));
+const askModel = (name, attempt) => ((count.edits += 1), replies[name][attempt - 1]);
 let hasCrashed = false;
-const droppedIn = (code) => Object.keys(dropped).find((name) => code.includes(name));
-const choosePackages = () => Object.keys(sources).filter((name) => droppedIn(sources[name]));
-const read = (name) => ((count.reads += 1), sources[name]);
-const proposeFix = (code, name) => dropped[name] && code.replace(name, dropped[name]);
 function runTests(name, code) {
   count.tests += 1;
-  if (name === "web" && !hasCrashed) {
+  if (name === "api" && !hasCrashed) {
     hasCrashed = true;
-    throw new Error("The test runner crashed."); // Parade tries this step again, and only this one.
+    throw new Error("The sandbox crashed."); // Parade runs this step again, and only this one.
   }
-  return droppedIn(code) ?? null;
+  try {
+    const printed = String(runInNewContext(code)(newClient, "ana", "hi"));
+    return printed === packages[name].expected ? null : `got "${printed}"`;
+  } catch (error) {
+    return error.message;
+  }
 }
 
 // ---- Parade: what may happen, who does which part, and what is saved. ----
+const openPull = capability({
+  name: "pulls.open",
+  input: z.object({ name: z.string(), code: z.string() }),
+  authorize: ({ principalId }) => principalId === "migration_bot",
+  execute: () => void (count.pulls += 1),
+});
 const release = capability({
-  name: "releases.publish",
-  input: z.object({ version: z.string(), changes: z.record(z.string(), z.string()) }),
-  authorize: ({ principalId }) => principalId === "release_bot",
-  execute: () => {
-    count.releases += 1;
-  },
+  name: "client.release",
+  input: z.object({ version: z.string() }),
+  authorize: ({ principalId }) => principalId === "migration_bot",
+  approval: () => true, // A person reviews the pull requests first.
+  execute: () => void (count.releases += 1),
 });
 
-// Checks one package. It may fix the code, or decide that a person has to.
-const checker = agent({
-  name: "checker",
+// Changes one package. It gets one chance to repair its work, and then a person takes over.
+const migrator = agent({
+  name: "migrator",
   input: z.object({ name: z.string() }),
   run: async ({ name }, task) => {
-    let code = await task.step("read", () => read(name));
-    const problem = await task.step("test", () => runTests(name, code));
-    if (problem === null) return { code };
-    code = await task.step("fix", () => proposeFix(code, problem));
-    if (code === null) return { blocked: `${problem} has no replacement` };
-    const remaining = await task.step("test the fix", () => runTests(name, code));
-    return remaining === null ? { code } : { blocked: `${remaining} is still used` };
+    let problem;
+    for (const attempt of [1, 2]) {
+      const code = await task.step("edit", () => askModel(name, attempt, problem));
+      problem = await task.step("test", () => runTests(name, code));
+      if (problem !== null) continue;
+      const pull = await task.act(openPull, { name, code });
+      return { passed: pull.status === "succeeded", attempt, note: `pull request: ${pull.status}` };
+    }
+    return { passed: false, attempt: 2, note: problem };
   },
 });
 
-// Decides what to check, waits for every answer, and releases only if none is missing.
+// Decides what to change, waits for every package, and releases only if all of them passed.
 const lead = agent({
   name: "lead",
   input: z.object({ version: z.string() }),
   run: async ({ version }, task) => {
-    const names = await task.step("choose packages", choosePackages);
-    const checks = await task.delegate(
-      checker,
+    const names = await task.step("find callers", findCallers);
+    const outcomes = await task.delegate(
+      migrator,
       names.map((name) => ({ name })),
     );
-    const changes = {};
-    const blocked = [];
-    for (const [i, check] of checks.entries()) {
-      const reason = check.status === "failed" ? check.error.message : check.result.blocked;
-      if (reason === undefined) changes[names[i]] = check.result.code;
-      else blocked.push(`${names[i]}: ${reason}`);
-    }
-    if (blocked.length > 0) return { decision: "blocked", changes, blocked };
-    const { status } = await task.act(release, { version, changes });
-    return { decision: status === "succeeded" ? "released" : status, changes, blocked };
+    const report = outcomes.map((outcome, i) =>
+      outcome.status === "succeeded"
+        ? { name: names[i], ...outcome.result }
+        : { name: names[i], passed: false, note: outcome.error.message },
+    );
+    if (!report.every(({ passed }) => passed)) return { report, release: "blocked" };
+    return { report, release: (await task.act(release, { version })).status };
   },
 });
 
-const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, checker] });
-const worker = swarm.work({ concurrency: 3 });
+const swarm = createSwarm({
+  streams: memoryStreams(),
+  agents: [lead, migrator],
+  approve: () => ({ approved: true }), // Ask a person here. This one says yes.
+});
+const worker = swarm.work();
 
 // CI sends the same job twice. Both calls get the outcome of the one run.
 const job = {
-  runId: "dates-2-0-0",
-  principalId: "release_bot",
+  runId: "client-2-0-0",
+  principalId: "migration_bot",
   budget: 50,
   input: { version: "2.0.0" },
 };
@@ -107,50 +137,63 @@ const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)])
 const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
 await worker.stop();
 
-console.log(outcome.status === "failed" ? outcome.error.message : outcome.result);
+if (outcome.status === "failed") console.log(outcome.error.message);
+else {
+  console.table(outcome.result.report);
+  console.log(`release: ${outcome.result.release}`);
+}
 console.log(count, `budget used: ${outcome.spent}`);
 ```
 
-Run it with `node upgrade.mjs`. If you use Yarn's Plug'n'Play, run `yarn node upgrade.mjs` instead:
+Run it with `node migrate.mjs`. If you use Yarn's Plug'n'Play, run `yarn node migrate.mjs` instead:
 
 ```text
-{
-  decision: 'blocked',
-  changes: { api: 'dates.fromISO(text)', web: 'dates.fromISO(query)' },
-  blocked: [ 'billing: legacyNow has no replacement' ]
-}
-{ reads: 3, tests: 6, releases: 0 } budget used: 16
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ false  │ 2       │ 'got "ana: undefined"'    │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: blocked
+{ edits: 5, tests: 6, pulls: 2, releases: 0 } budget used: 17
 ```
 
 ## What happened
 
-- **The agents decided.** The lead left out `docs`, which uses nothing that was dropped. Two checkers replaced `parse`. The third found no replacement for `legacyNow`, so the lead blocked the release.
-- **A step failed, and only that step ran again.** The test runner crashed once, for `web`. That makes six test runs instead of five, but still three reads.
-- **Each step was paid for.** Every step, action and delegated task costs one unit of the budget, also when it runs again.
+- **The work was divided.** The lead left out `docs`, which never calls `send`. The other three packages were changed at the same time.
+- **Each agent checked its work.** `worker` failed its first test and passed after a repair. `sdk` failed twice, so a person has to finish it.
+- **One failure blocked the release.** The two pull requests that passed are still there.
+- **A crash cost one step.** The sandbox crashed during the first test of `api`. That test ran again, but the edit before it did not: six tests, five edits.
 
 ## Unblock the release
 
-In `sources`, change `billing` to `"dates.now()"` and run the file again:
+Finish `sdk` for the model. In `replies`, change its second reply to `(client, to, text) => client.send({ to, text })`, and run the file again:
 
 ```text
-{
-  decision: 'released',
-  changes: { api: 'dates.fromISO(text)', web: 'dates.fromISO(query)' },
-  blocked: []
-}
-{ reads: 2, tests: 5, releases: 1 } budget used: 13
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ true   │ 2       │ 'pull request: succeeded' │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: succeeded
+{ edits: 5, tests: 6, pulls: 3, releases: 1 } budget used: 19
 ```
 
-The lead now leaves `billing` out too, and publishes. There is one release, although the job was sent twice: both calls name the same `runId`, so they share one run.
+There is one release, although the job was sent twice. Both calls name the same `runId`, so they share one run. The release also needed a yes, which `approve` gave at once.
 
 ## Do you need Parade for this?
 
-For the checks alone, `Promise.all` would do. Without Parade, this program would lose the finished checks when the test runner crashes, and publish twice when the job is sent twice. The difference grows when the work outlives one process, or waits for a person.
+For three quick edits, `Promise.all` and a loop would do. The difference comes when an edit takes minutes and costs money, when a server can stop in the middle, or when a person answers tomorrow. Then you would have to save what was done, find out who was working on what, and make sure that nothing is opened or released twice.
+
+The model, the sandbox and the tests stay yours. So does the rule that one failure blocks the release.
 
 ## Next steps
 
 This program forgets everything when it exits. To keep the state, [use Postgres](/postgres) or [Ursula](/ursula).
 
-- [Kill a worker halfway](https://github.com/mthdOS/parade/tree/main/packages/ts/examples), and count what runs again. The examples also wait for a person, and handle a registry that never replies.
+- [See three more jobs](https://github.com/mthdOS/parade/tree/main/packages/ts/examples): a backfill whose worker is killed, an incident that raises new questions, and a cloud that doesn't reply.
 - [Write your own agent](/write-an-agent) and [your own action](/write-an-action).
 - [Run an action without a swarm](/write-an-action#send-a-request), from a CI job or a button.

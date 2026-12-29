@@ -87,7 +87,7 @@ Publishing 2.1.1
 2.1.1 succeeded
 ```
 
-The [examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) go further: a worker is killed halfway through a backfill, a rollout waits for a person, and a registry never replies.
+The [examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) go further: agents repair their own code, a worker is killed halfway through a backfill, an incident raises new questions, and a cloud never replies.
 
 To run an action from your own code, without a swarm, use [`createParade()`](https://parade.method.computer/write-an-action#send-a-request).
 
