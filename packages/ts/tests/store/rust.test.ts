@@ -54,11 +54,16 @@ describe.skipIf(postgresUrl === undefined || rust === undefined)("postgresStore 
       const closed = once(child, "close");
       await vi.waitFor(() => expect(output).toBe("ready\n"), { timeout: 4_000 });
       child.stdin.end("go\n");
-      const here = await Promise.all(
-        inputs.map((input, n) =>
-          parade.execute(action, { input, principalId: "ana", idempotencyKey: `k${n}` }),
-        ),
+      // Rust begins with the first request and TypeScript with the last, so that both win some
+      // races even if one of them is much slower.
+      const backwards = await Promise.all(
+        [...inputs.entries()]
+          .reverse()
+          .map(([n, input]) =>
+            parade.execute(action, { input, principalId: "ana", idempotencyKey: `k${n}` }),
+          ),
       );
+      const here = backwards.reverse();
       await closed;
       const there = output.trimEnd().split("\n").slice(1);
       expect(there).toHaveLength(inputs.length);
