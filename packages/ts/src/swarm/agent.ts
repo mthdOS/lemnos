@@ -61,6 +61,13 @@ export type AgentDefinition<Schema extends StandardSchemaV1, Result> = {
   readonly name: string;
   readonly input: Schema;
   readonly run: (input: SchemaOutput<Schema>, task: Task) => Result | Promise<Result>;
+  /**
+   * The places of the swarm's `limits` that a task must have before it starts.
+   * Each is the name of a limit, or that name and a key, such as `file:src/a.ts`,
+   * and then each key has places of its own. The task keeps them until it settles,
+   * also while it waits. Called once, where the task is created.
+   */
+  readonly needs?: (input: SchemaOutput<Schema>) => readonly string[];
 };
 
 type SchemaInput<Schema extends StandardSchemaV1> = NonNullable<
@@ -81,15 +88,18 @@ export type Agent<Input, Result> = {
 export function agent<Schema extends StandardSchemaV1, Result>(
   definition: AgentDefinition<Schema, Result>,
 ): Agent<SchemaInput<Schema>, Result> {
-  const { name, input, run } = definition;
+  const { name, input, run, needs } = definition;
   if (typeof name !== "string" || name.trim().length === 0) {
     throw new Error("agent() requires a non-empty name.");
   }
   if (typeof run !== "function") {
     throw new Error("agent() requires a run function.");
   }
+  if (needs !== undefined && typeof needs !== "function") {
+    throw new Error("agent() needs must be a function.");
+  }
   requireStandardSchema("agent()", input);
-  return Object.freeze({ name, input, run });
+  return Object.freeze({ name, input, run, ...(needs && { needs }) });
 }
 
 /** Recovers the full declaration, which the public `Agent` type leaves out. */

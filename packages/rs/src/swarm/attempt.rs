@@ -12,6 +12,7 @@ use tokio::{
 use super::{
     action::{Act, Execution, Reply},
     agent::{Answer, Failure, Task},
+    limits::Limits,
     protocol::{AttemptAsk, AttemptEvent},
     worker::{Agents, Message},
 };
@@ -27,6 +28,7 @@ use crate::{
 pub(super) struct Shared {
     pub streams: Streams,
     pub agents: Agents,
+    pub limits: Limits,
     pub approve: Option<Arc<Approve>>,
     pub step_timeout: Duration,
     pub on_error: Arc<dyn Fn(Failure) + Send + Sync>,
@@ -88,6 +90,7 @@ impl Attempt {
                     run_id: run,
                     principal_id,
                     claim: claim.into(),
+                    limits: shared.limits.clone(),
                     tell: shared.tell.clone(),
                 };
                 let start = shared.agents[&agent].clone();

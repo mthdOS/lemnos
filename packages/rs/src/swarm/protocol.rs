@@ -36,10 +36,19 @@ pub(super) enum Call {
     Delegate { agent: String, children: Vec<Child>, problem: Option<String> },
 }
 
+/// How many tasks may have a place of this limit at once.
+#[derive(Clone, Serialize)]
+pub(super) struct Limit {
+    pub name: String,
+    pub places: u64,
+}
+
 #[derive(Serialize)]
 pub(super) struct Child {
     pub agent: String,
     pub input: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -203,6 +212,7 @@ pub(super) enum WorkerEvent {
     Begin { setup: Setup },
     Listed { lines: Vec<Value> },
     Followed { run: String, lines: Vec<Value> },
+    Limited { lines: Vec<Value> },
     Wrote { stream: String, error: Option<Failure> },
     Tick { now: f64 },
     Seen { worker: String, offset: Option<String>, now: f64 },
@@ -215,6 +225,7 @@ pub(super) enum WorkerEvent {
 pub(super) struct Setup {
     pub worker: String,
     pub agents: Vec<String>,
+    pub limits: Vec<Limit>,
     pub concurrency: usize,
     pub silent_after_ms: f64,
     pub seed: u64,
@@ -223,12 +234,36 @@ pub(super) struct Setup {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub(super) enum WorkerAsk {
-    Append { stream: String, line: Value },
-    Write { stream: String, lines: Vec<Value> },
-    Follow { run: String, stream: String },
-    Leave { run: String },
-    Look { worker: String, stream: String, offset: Option<String> },
-    Attempt { claim: String, ask: AttemptAsk },
-    Report { error: Failure },
+    Append {
+        stream: String,
+        line: Value,
+    },
+    #[serde(alias = "writeLimits")]
+    Write {
+        stream: String,
+        lines: Vec<Value>,
+    },
+    Follow {
+        run: String,
+        stream: String,
+    },
+    FollowLimits {
+        stream: String,
+    },
+    Leave {
+        run: String,
+    },
+    Look {
+        worker: String,
+        stream: String,
+        offset: Option<String>,
+    },
+    Attempt {
+        claim: String,
+        ask: AttemptAsk,
+    },
+    Report {
+        error: Failure,
+    },
     Stopped,
 }

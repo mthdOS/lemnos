@@ -1,0 +1,192 @@
+/// How many tasks may do the same thing at once, worked out only from the `limits` stream.
+///
+/// All runs share that stream. Every worker applies the same lines in the same order, so they
+/// all agree on who has which place, and on who is next.
+///
+/// A task gets its places in the order in which the limits were declared, and all places of one
+/// limit together. So a task only ever waits for tasks that wait for a later limit or for none,
+/// and no two can wait for each other.
+namespace parade.limits
+
+pub const STREAM: str = "limits"
+
+/// `places` is how many tasks may have a place of this limit at once.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Limit { pub name: str, pub places: u64 }
+
+/// `run` is what [[key_of]] returns. A place is the name of a limit, or that name and a key, as
+/// in `file:src/a.ts`. Each key has places of its own.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "kebab-case")
+pub enum Line {
+    /// The first line that names a limit decides its size and its rank.
+    Declare { limits: Vec<Limit> }
+    Ask { run: str, task: str, places: Vec<str> }
+    /// The task has settled.
+    GiveBack { run: str, task: str }
+    /// The run has ended. Its tasks give back all their places, and can never ask again.
+    Close { run: str }
+}
+
+/// A task that has places or waits for some.
+struct Holder {
+    run: str
+    task: str
+    has: Vec<str>
+    /// The places of one limit that it waits for, and those of later limits.
+    next: Vec<str>
+    later: Vec<Vec<str>>
+}
+
+/// The tickets of the tasks that wait for a place, the first in line first.
+struct Place { taken: u64, line: Vec<u64> }
+
+struct OpenRun {
+    /// The tasks that have places or wait for some.
+    tickets: Map<str, u64>
+    /// Those that have all of their places.
+    served: Set<str>
+    /// A worker that is behind may still ask for these.
+    done: Set<str>
+}
+
+pub struct Limits {
+    pub known: Vec<Limit>
+    runs: Map<str, OpenRun>
+    closed: Set<str>
+    places: Map<str, Place>
+    holders: Map<u64, Holder>
+    tickets: u64
+}
+
+pub fn Limits.new() -> Limits { Limits { known: [], runs: Map.new(), closed: Set.new(), places: Map.new(), holders: Map.new(), tickets: 0 } }
+
+/// Names a run. Its id can be used again after its streams were deleted, but `start`, the `op` of
+/// its first line, cannot.
+pub fn key_of(run: str, start: str) -> str { "$run/$start" }
+
+/// Where the limit of this place comes in the order of all limits.
+pub fn Limits.rank(limits: Limits, place: str) -> Option<u64> {
+    let name = place[0..place.find(":") ?? place.len()].clone()
+    limits.known.find_index { limit => limit.name == name }
+}
+
+/// The tasks of a run that have all of their places.
+pub fn Limits.served(limits: Limits, run: str) -> Vec<str> { if limits.runs.get_view(run) is .Some(open) { open.served.items() } else { [] } }
+
+pub fn Limits.is_served(limits: Limits, run: str, task: str) -> bool { if limits.runs.get_view(run) is .Some(open) { open.served.contains(task) } else { false } }
+
+/// The tasks of a run that have places or wait for some.
+pub fn Limits.unsettled(limits: Limits, run: str) -> Vec<str> { if limits.runs.get_view(run) is .Some(open) { open.tickets.keys() } else { [] } }
+
+/// Whether another line that asks for the task would change nothing.
+pub fn Limits.has_asked(limits: Limits, run: str, task: str) -> bool {
+    if limits.closed.contains(run) { return true }
+    if limits.runs.get_view(run) is .Some(open) { open.tickets.contains(task) || open.done.contains(task) } else { false }
+}
+
+pub fn Limits.apply(mut limits: Limits, line: Line) {
+    match line {
+        .Declare(declared) => for limit in declared { if limits.rank(limit.name).is_none() { limits.known.push(limit.clone()) } }
+        .Ask { run, task, places } => limits.ask(run, task, places)
+        .GiveBack { run, task } => if limits.runs.remove(run) is .Some(open) {
+            let ticket = open.tickets.remove(task)
+            let _ = open.served.remove(task)
+            let _ = open.done.insert(task.clone())
+            limits.runs.insert(run.clone(), move open)
+            if ticket is .Some(number) { limits.serve(limits.release(number)) }
+        }
+        .Close(run) => {
+            let _ = limits.closed.insert(run.clone())
+            let .Some(open) = limits.runs.remove(run) else { return }
+            let freed: Vec<str> = []
+            for ticket in open.tickets.values() { freed.append_cloned(limits.release(ticket)) }
+            limits.serve(freed)
+        }
+    }
+}
+
+priv fn Limits.ask(mut limits: Limits, run: str, task: str, places: Vec<str>) {
+    if limits.has_asked(run, task) { return }
+    let groups: Vec<Vec<str>> = []
+    for _ in limits.known { groups.push([]) }
+    for place in places {
+        // Counts for nobody, so the worker asks again once the limit has been declared.
+        let .Some(rank) = limits.rank(place) else { return }
+        if !groups[rank].contains(place) { groups[rank].push(place.clone()) }
+    }
+    limits.tickets += 1
+    let ticket = limits.tickets
+    let open = limits.runs.remove(run) ?? OpenRun { tickets: Map.new(), served: Set.new(), done: Set.new() }
+    open.tickets.insert(task.clone(), ticket)
+    limits.runs.insert(run.clone(), move open)
+    limits.holders.insert(ticket, Holder { run: run.clone(), task: task.clone(), has: [], next: [], later: groups.filter { group => !group.is_empty() } })
+    limits.queue(ticket)
+}
+
+/// Lines up for the places of the next limit, or notes that the task has them all.
+priv fn Limits.queue(mut limits: Limits, ticket: u64) {
+    let .Some(holder) = limits.holders.remove(ticket) else { return }
+    holder.has.append_cloned(holder.next)
+    holder.next = holder.later.try_remove(0) ?? []
+    for name in holder.next {
+        let place = limits.places.remove(name) ?? Place { taken: 0, line: [] }
+        place.line.push(ticket)
+        limits.places.insert(name.clone(), move place)
+    }
+    let is_served = holder.next.is_empty()
+    if is_served && limits.runs.remove(holder.run) is .Some(open) {
+        let _ = open.served.insert(holder.task.clone())
+        limits.runs.insert(holder.run.clone(), move open)
+    }
+    limits.holders.insert(ticket, move holder)
+    if !is_served { limits.take(ticket) }
+}
+
+/// Takes the places that a task waits for if it is its turn at every one of them.
+///
+/// Nobody else's turn changes by that: a place is taken, but the line is one shorter.
+priv fn Limits.take(mut limits: Limits, ticket: u64) {
+    let .Some(holder) = limits.holders.get_view(ticket) else { return }
+    let names = holder.next.clone()
+    for name in names { if !limits.first_in_line(name).contains(ticket) { return } }
+    for name in names {
+        let .Some(place) = limits.places.remove(name) else { continue }
+        leave(mut place.line, ticket)
+        place.taken += 1
+        limits.places.insert(name.clone(), move place)
+    }
+    limits.queue(ticket)
+}
+
+/// The tickets that there is room for. One of them can still wait for another place.
+priv fn Limits.first_in_line(limits: Limits, name: str) -> Vec<u64> {
+    let .Some(place) = limits.places.get_view(name) else { return [] }
+    let .Some(rank) = limits.rank(name) else { return [] }
+    let size = limits.known[rank].places
+    if place.taken >= size { return [] }
+    place.line.slice(0, std.num.min(size - place.taken, place.line.len()))
+}
+
+/// Forgets a task, and returns the places where that may let others in.
+priv fn Limits.release(mut limits: Limits, ticket: u64) -> Vec<str> {
+    let .Some(holder) = limits.holders.remove(ticket) else { return [] }
+    let names = holder.has.clone()
+    names.append_cloned(holder.next)
+    for i in 0..names.len() {
+        let .Some(place) = limits.places.remove(names[i]) else { continue }
+        if i < holder.has.len() { place.taken -= 1 } else { leave(mut place.line, ticket) }
+        if place.taken > 0 || !place.line.is_empty() { limits.places.insert(names[i].clone(), move place) }
+    }
+    names
+}
+
+priv fn Limits.serve(mut limits: Limits, freed: Vec<str>) {
+    let next: Vec<u64> = []
+    for name in freed { next.append_cloned(limits.first_in_line(name)) }
+    // Whoever asked first also lines up first for the next limit.
+    next.sort()
+    for i in 0..next.len() { if i == 0 || next[i] != next[i - 1] { limits.take(next[i]) } }
+}
+
+priv fn leave(mut line: Vec<u64>, ticket: u64) { if line.find_index({ other => other == ticket }) is .Some(at) { let _ = line.try_remove(at) } }

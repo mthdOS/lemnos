@@ -85,7 +85,7 @@ After a leader change, an open connection can stop delivering events. Processes 
 
 The configuration above allocates 64 MB per group across eight groups. A full group can surface as `Ursula did not answer for a minute`. Check capacity before diagnosing a network failure. Reclaim completed runs or configure [cold storage](https://ursula.tonbo.io/docs/configuration) to move older data to S3.
 
-Parade retains four kinds of streams.
+Parade retains five kinds of streams.
 
 | Stream                  | Contents                                   |
 | ----------------------- | ------------------------------------------ |
@@ -93,6 +93,7 @@ Parade retains four kinds of streams.
 | `run-{runId}`           | Task claims, budget and approval decisions |
 | `task-{runId}-{taskId}` | Recorded steps and action outcomes         |
 | `worker-{id}`           | Worker heartbeats                          |
+| `limits`                | Who has a place of each shared limit       |
 
 Ursula limits `bucket/stream` to 122 bytes. Parade shortens longer names with a suffix consisting of a period and the first 32 hex digits of the full name’s SHA-256 hash.
 
@@ -104,7 +105,7 @@ curl -X DELETE http://127.0.0.1:4437/releases/task-upgrade-2027-01-04-0
 curl -X DELETE http://127.0.0.1:4437/releases/run-upgrade-2027-01-04
 ```
 
-Keep `runs`. Leftover task streams can return stale results. Even after complete cleanup, providers may retain action keys. Give new jobs fresh IDs.
+Keep `runs` and `limits`. Leftover task streams can return stale results. Even after complete cleanup, providers may retain action keys. Give new jobs fresh IDs.
 
 ## Large runs
 

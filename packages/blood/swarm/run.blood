@@ -13,9 +13,10 @@ pub const ROOT: str = "0"
 @derive(std.Json, std.Eq, std.Show)
 pub struct Failure { pub name: str, pub message: str }
 
-/// `input` is any JSON, and empty when there is none.
+/// `input` is any JSON, and empty when there is none. `needs` are the places of shared limits
+/// that the task must have before it starts.
 @derive(std.Json, std.Eq, std.Show)
-pub struct Child { pub agent: str, @std.Json(raw: true, omit_empty: true) pub input: str = "" }
+pub struct Child { pub agent: str, @std.Json(raw: true, omit_empty: true) pub input: str = "", @std.Json(omit_empty: true) pub needs: Vec<str> = [] }
 
 /// One line in a run's stream. `op` is unique per line, so a line that was written twice counts
 /// once. `claim` is the `op` of the claim that the writer believes still holds the task; the
@@ -23,6 +24,9 @@ pub struct Child { pub agent: str, @std.Json(raw: true, omit_empty: true) pub in
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "kebab-case", rename_all_fields: "camelCase")
 pub enum Line {
+    /// Comes first in every run of a swarm that has limits, and before tasks with `needs`. A
+    /// version of Parade that would ignore those cannot read this line, so it leaves the run alone.
+    UsesLimits { op: str }
     Start { op: str, principal_id: str, budget: f64, task: Child }
     /// `replaces` is the silent worker's claim that this one takes over from.
     Claim { op: str, task: str, worker: str, @std.Json(omit_empty: true) replaces: Option<str> }
@@ -61,6 +65,7 @@ pub struct Task {
     pub id: str
     pub agent: str
     pub input: str
+    pub needs: Vec<str>
     pub phase: Phase
     /// The claim that holds the task, and who made it. While the task is postponed, the line that
     /// did so.
@@ -76,9 +81,9 @@ pub struct Task {
     pub postponed_since: Option<f64>
     postponed_until: f64
     pub outcome: Option<Settled>
-    parent: Option<u64>
+    pub parent: Option<u64>
     unsettled_children: u64
-    /// Where the task is in `ready`, `claimed` or `postponed`.
+    /// Where the task is in `ready`, `limited`, `claimed` or `postponed`.
     place: u64
 }
 
@@ -88,11 +93,16 @@ struct Decision { approved: bool, at: f64 }
 struct Awaited { approval: str, task: u64, expires_at: f64 }
 
 pub struct Run {
+    /// The `op` of the first line.
+    pub start: str
+    pub uses_limits: bool
     pub principal_id: str
     pub budget: f64
     pub spent: f64
     pub tasks: Vec<Task>
+    /// The ready tasks, and apart from them those that need places first.
     pub ready: Vec<u64>
+    pub limited: Vec<u64>
     pub claimed: Vec<u64>
     postponed: Vec<u64>
     pub unknown_actions: Set<str>
@@ -104,7 +114,7 @@ pub struct Run {
 }
 
 pub fn Run.new() -> Run {
-    Run { principal_id: "", budget: 0.0, spent: 0.0, tasks: [], ready: [], claimed: [], postponed: [], unknown_actions: Set.new(), decisions: Map.new(), awaited: [], ids: Map.new(), seen: Set.new() }
+    Run { start: "", uses_limits: false, principal_id: "", budget: 0.0, spent: 0.0, tasks: [], ready: [], limited: [], claimed: [], postponed: [], unknown_actions: Set.new(), decisions: Map.new(), awaited: [], ids: Map.new(), seen: Set.new() }
 }
 
 /// Whether a person said yes, once anyone has answered.
@@ -176,8 +186,10 @@ pub fn approval(asked: Asked) -> Approval {
 pub fn Run.apply(mut run: Run, line: Line) -> bool {
     if !run.seen.insert(op_of(line)) { return false }
     match line {
-        .Start { principal_id, budget, task, .. } => {
+        .UsesLimits(_) => run.uses_limits = true
+        .Start { op, principal_id, budget, task } => {
             if !run.tasks.is_empty() { return false }
+            run.start = op.clone()
             run.principal_id = principal_id.clone()
             run.budget = budget
             run.add(ROOT, task, .None)
@@ -243,7 +255,7 @@ pub fn Run.apply(mut run: Run, line: Line) -> bool {
 
 pub fn op_of(line: Line) -> str {
     match line {
-        .Start { op, .. } | .Claim { op, .. } | .Spend { op, .. } | .Delegate { op, .. } | .HandBack { op, .. } | .Wait { op, .. } | .Decide { op, .. } | .Postpone { op, .. } | .Fail { op, .. } | .Finish { op, .. } => op.clone()
+        .UsesLimits(op) | .Start { op, .. } | .Claim { op, .. } | .Spend { op, .. } | .Delegate { op, .. } | .HandBack { op, .. } | .Wait { op, .. } | .Decide { op, .. } | .Postpone { op, .. } | .Fail { op, .. } | .Finish { op, .. } => op.clone()
     }
 }
 
@@ -279,7 +291,7 @@ priv fn Run.add(mut run: Run, id: str, child: Child, parent: Option<u64>) {
     let at = run.tasks.len()
     run.ids.insert(id.clone(), at)
     run.tasks.push(Task {
-        id: id.clone(), agent: child.agent.clone(), input: child.input.clone(), phase: .Waiting, claim: "", worker: "", attempts: 0
+        id: id.clone(), agent: child.agent.clone(), input: child.input.clone(), needs: child.needs.clone(), phase: .Waiting, claim: "", worker: "", attempts: 0
         failures: 0, lost_workers: 0, reached: 0, postponed_since: .None, postponed_until: 0.0, outcome: .None, parent, unsettled_children: 0, place: 0
     })
     run.move_to(at, .Ready)
@@ -309,31 +321,29 @@ priv fn Run.settle(mut run: Run, at: u64, move outcome: Settled, unknown_actions
     if run.tasks[parent].unsettled_children == 0 { run.release(parent, .Ready) }
 }
 
-/// Keeps `ready`, `claimed` and `postponed` exact, at the same cost however many tasks there are.
+/// Keeps `ready`, `limited`, `claimed` and `postponed` exact, at the same cost however many tasks there are.
 priv fn Run.move_to(mut run: Run, at: u64, phase: Phase) {
     let place = run.tasks[at].place
-    match run.tasks[at].phase {
-        .Ready => if leave(mut run.ready, place) is .Some(moved) { run.tasks[moved].place = place }
-        .Claimed => if leave(mut run.claimed, place) is .Some(moved) { run.tasks[moved].place = place }
-        .Postponed => if leave(mut run.postponed, place) is .Some(moved) { run.tasks[moved].place = place }
-        _ => {}
+    let is_limited = !run.tasks[at].needs.is_empty()
+    let moved: Option<u64> = match run.tasks[at].phase {
+        .Ready => if is_limited { leave(mut run.limited, place) } else { leave(mut run.ready, place) }
+        .Claimed => leave(mut run.claimed, place)
+        .Postponed => leave(mut run.postponed, place)
+        _ => .None
     }
+    if moved is .Some(other) { run.tasks[other].place = place }
     run.tasks[at].phase = phase
-    match phase {
-        .Ready => {
-            run.tasks[at].place = run.ready.len()
-            run.ready.push(at)
-        }
-        .Claimed => {
-            run.tasks[at].place = run.claimed.len()
-            run.claimed.push(at)
-        }
-        .Postponed => {
-            run.tasks[at].place = run.postponed.len()
-            run.postponed.push(at)
-        }
-        _ => {}
+    run.tasks[at].place = match phase {
+        .Ready => if is_limited { enter(mut run.limited, at) } else { enter(mut run.ready, at) }
+        .Claimed => enter(mut run.claimed, at)
+        .Postponed => enter(mut run.postponed, at)
+        _ => 0
     }
+}
+
+priv fn enter(mut list: Vec<u64>, task: u64) -> u64 {
+    list.push(task)
+    list.len() - 1
 }
 
 /// Removes one entry and returns the one that took its place.

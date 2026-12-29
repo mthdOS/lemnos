@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{
     action::Act,
+    limits::{Limits, places_for},
     millis_since_1970,
     protocol::{AttemptEvent, Call, Child, Json, SavedOutcome, SavedStatus, Settled},
     worker::Message,
@@ -88,12 +89,20 @@ pub(super) type Start =
 pub struct Agent<Input, Output> {
     pub(super) name: String,
     pub(super) start: Arc<Start>,
+    pub(super) needs: Option<Arc<Needs<Input>>>,
     types: std::marker::PhantomData<fn(Input) -> Output>,
 }
 
+type Needs<Input> = dyn Fn(&Input) -> Vec<String> + Send + Sync;
+
 impl<Input, Output> Clone for Agent<Input, Output> {
     fn clone(&self) -> Self {
-        Self { name: self.name.clone(), start: self.start.clone(), types: self.types }
+        Self {
+            name: self.name.clone(),
+            start: self.start.clone(),
+            needs: self.needs.clone(),
+            types: self.types,
+        }
     }
 }
 
@@ -124,7 +133,18 @@ where
                 Box::pin(async move { Ok(Json::of(serde_json::to_value(running.await?))) });
             Ok(output)
         };
-        Self { name, start: Arc::new(start), types: std::marker::PhantomData }
+        Self { name, start: Arc::new(start), needs: None, types: std::marker::PhantomData }
+    }
+
+    /// Says which places of the swarm's limits a task must have before it starts. Each is the
+    /// name of a limit, or that name and a key, such as `file:src/a.rs`, and then each key has
+    /// places of its own.
+    ///
+    /// The task keeps them until it settles, also while it waits. `needs` is called once, where
+    /// the task is created.
+    pub fn needs(mut self, needs: impl Fn(&Input) -> Vec<String> + Send + Sync + 'static) -> Self {
+        self.needs = Some(Arc::new(needs));
+        self
     }
 }
 
@@ -147,6 +167,7 @@ pub struct Task {
     pub run_id: String,
     pub principal_id: String,
     pub(super) claim: String,
+    pub(super) limits: Limits,
     pub(super) tell: mpsc::UnboundedSender<Message>,
 }
 
@@ -246,11 +267,12 @@ impl Task {
         let mut problem = None;
         let mut children = Vec::new();
         for input in inputs {
+            let needs = places_for(agent, &input, &self.limits).map_err(Failure::of)?;
             let input = serde_json::to_value(input).unwrap_or_else(|error| {
                 problem = Some(error.to_string());
                 Value::Null
             });
-            children.push(Child { agent: agent.name.clone(), input });
+            children.push(Child { agent: agent.name.clone(), input, needs });
         }
         let call = Call::Delegate { agent: agent.name.clone(), children, problem };
         let settled: Vec<Settled> = read(self.ask(AttemptEvent::Called { call }, None).await)?;

@@ -98,8 +98,9 @@ struct Host {
     shared: Shared,
     started: Instant,
     attempts: Attempts,
-    /// What reads the list of runs, and each run.
+    /// What reads the list of runs, the limits, and each run.
     listing: Option<AbortHandle>,
+    limits: Option<AbortHandle>,
     following: HashMap<String, AbortHandle>,
     stopping: Option<oneshot::Sender<()>>,
     has_stopped: bool,
@@ -114,6 +115,7 @@ pub(super) fn start_worker(
     let setup = Setup {
         worker: uuid::Uuid::new_v4().to_string(),
         agents: shared.agents.keys().cloned().collect(),
+        limits: shared.limits.to_vec(),
         concurrency,
         silent_after_ms: silent_after.as_secs_f64() * 1000.0,
         seed: uuid::Uuid::new_v4().as_u64_pair().0,
@@ -125,6 +127,7 @@ pub(super) fn start_worker(
         started: Instant::now(),
         attempts: HashMap::new(),
         listing: None,
+        limits: None,
         following: HashMap::new(),
         stopping: None,
         has_stopped: false,
@@ -234,6 +237,9 @@ impl Host {
                 let following = self.follow(stream, event);
                 self.following.insert(name, following);
             }
+            WorkerAsk::FollowLimits { stream } => {
+                self.limits = Some(self.follow(stream, |lines| WorkerEvent::Limited { lines }));
+            }
             WorkerAsk::Leave { run } => {
                 if let Some(following) = self.following.remove(&run) {
                     following.abort();
@@ -294,7 +300,7 @@ impl Host {
 
     fn stop_reading(&mut self) {
         let following = self.following.drain().map(|(_, following)| following);
-        for reading in following.chain(self.listing.take()) {
+        for reading in following.chain(self.listing.take()).chain(self.limits.take()) {
             reading.abort();
         }
     }

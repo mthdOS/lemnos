@@ -3,7 +3,18 @@ import type { StoredExecution } from "../store/store.ts";
 
 /** The list of runs, which tells workers what to follow. */
 export const RUNS_STREAM = "runs";
+/** Who has which place of the shared limits, for all runs. */
+export const LIMITS_STREAM = "limits";
 export const runStream = (run: string): string => `run-${run}`;
+
+/** How many tasks may have a place of this limit at once. */
+export type Limit = { readonly name: string; readonly places: number };
+
+export type Child = {
+  readonly agent: string;
+  readonly input?: unknown;
+  readonly needs?: readonly string[];
+};
 
 /** A value the rules pass on unread, or why it cannot be saved. */
 export type Json = { readonly result?: unknown; readonly problem?: string };
@@ -20,7 +31,7 @@ export type Call =
   | {
       readonly type: "delegate";
       readonly agent: string;
-      readonly children: readonly { readonly agent: string; readonly input?: unknown }[];
+      readonly children: readonly Child[];
       readonly problem?: string;
     };
 
@@ -73,6 +84,7 @@ export type WorkerEvent =
   | { readonly type: "begin"; setup: object }
   | { readonly type: "listed"; lines: readonly unknown[] }
   | { readonly type: "followed"; run: string; lines: readonly unknown[] }
+  | { readonly type: "limited"; lines: readonly unknown[] }
   | { readonly type: "wrote"; stream: string; error?: SavedError }
   | { readonly type: "tick"; now: number }
   | { readonly type: "stop" }
@@ -82,8 +94,9 @@ export type WorkerEvent =
 /** What packages/blood/swarm/worker/worker.blood asks for. */
 export type WorkerAsk =
   | { readonly do: "append"; stream: string; line: unknown }
-  | { readonly do: "write"; stream: string; lines: readonly unknown[] }
+  | { readonly do: "write" | "writeLimits"; stream: string; lines: readonly unknown[] }
   | { readonly do: "follow"; run: string; stream: string }
+  | { readonly do: "followLimits"; stream: string }
   | { readonly do: "leave"; run: string }
   | { readonly do: "look"; worker: string; stream: string; offset?: string }
   | { readonly do: "attempt"; claim: string; ask: AttemptAsk }

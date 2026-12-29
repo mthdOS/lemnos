@@ -13,8 +13,11 @@ function agent<Schema extends StandardSchemaV1, Result>(definition: {
   readonly name: string;
   readonly input: Schema;
   readonly run: (input: SchemaOutput<Schema>, task: Task) => Result | Promise<Result>;
+  readonly needs?: (input: SchemaOutput<Schema>) => readonly string[];
 }): Agent<SchemaInput<Schema>, Result>;
 ```
+
+`needs` names the places of [shared limits](/write-an-agent#share-a-limit) that a task must have before it starts. It's in versions later than 0.4.4.
 
 An empty name, missing `run` function or invalid [Standard Schema](https://standardschema.dev) throws `Error`.
 
@@ -90,6 +93,7 @@ type SwarmOptions = {
   readonly streams: Streams;
   readonly agents: readonly Agent<unknown, unknown>[];
   readonly approve?: SwarmApproveHandler;
+  readonly limits?: Readonly<Record<string, number>>;
 };
 
 type Swarm = {
@@ -109,6 +113,7 @@ type Swarm = {
 | `streams` | Supply [Postgres](/postgres), [Ursula](/ursula), a custom adapter or process-local memory.                                          |
 | `agents`  | Register the agents this process can execute. Duplicate names throw `ParadeConfigurationError`.                                     |
 | `approve` | Return a decision or [defer approval](/ask-a-person#ask-from-a-swarm). Without a handler, requests requiring approval are rejected. |
+| `limits`  | How many tasks may have a place of each [shared limit](/write-an-agent#share-a-limit) at once. It's in versions later than 0.4.4.   |
 
 ## swarm.start()
 
@@ -132,7 +137,7 @@ type RunRequest<Input> = {
 
 The promise rejects with the following errors.
 
-- `ParadeConfigurationError` for an invalid identifier or budget.
+- `ParadeConfigurationError` for an invalid identifier or budget, or for a needed limit that the swarm doesn't have.
 - `TypeError` for a serialization failure, such as a `bigint`.
 - `InvalidInputError` when the serialized input fails validation.
 - `Error` for a conflicting agent, input, principal or budget under the same run ID, or for a storage failure.

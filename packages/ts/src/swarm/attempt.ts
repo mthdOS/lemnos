@@ -7,11 +7,13 @@ import type { ExecutionStore, StoredExecution } from "../store/store.ts";
 import { writerOf, type Streams, type StreamWriter } from "../streams/streams.ts";
 import { DAY_MS, isPending, type SwarmApproveHandler } from "./approval.ts";
 import { agentDefinition, type AgentDefinition, type Task } from "./agent.ts";
-import { toJson, type AttemptAsk, type AttemptEvent, type Call } from "./protocol.ts";
+import { placesFor } from "./limits.ts";
+import { toJson, type AttemptAsk, type AttemptEvent, type Call, type Limit } from "./protocol.ts";
 
 type AttemptOptions = {
   readonly streams: Streams;
   readonly agents: ReadonlyMap<string, AgentDefinition<StandardSchemaV1, unknown>>;
+  readonly limits: readonly Limit[];
   readonly approve: SwarmApproveHandler | undefined;
   readonly stepTimeoutMs: number;
   readonly onError: (error: unknown) => void;
@@ -267,13 +269,21 @@ export class Attempt {
       },
 
       delegate: (agent, inputs) => {
-        const { name } = agentDefinition(agent as never);
+        const definition = agentDefinition(agent as never);
+        const { name } = definition;
         const { result, ...problem } = toJson(inputs);
-        const children = inputs.map((_, index) => ({
-          agent: name,
-          input: (result as unknown[] | undefined)?.[index],
-        }));
-        const settled = this.#ask({ type: "delegate", agent: name, children, ...problem });
+        const saved = (result as unknown[] | undefined) ?? [];
+        const children = inputs.map((_, index) => ({ agent: name, input: saved[index] }));
+        const call = { type: "delegate", agent: name, ...problem } as const;
+        const settled =
+          definition.needs === undefined
+            ? this.#ask({ ...call, children })
+            : Promise.all(
+                children.map(async (child) => {
+                  const needs = await placesFor(definition, child.input, this.#options.limits);
+                  return { ...child, needs };
+                }),
+              ).then((limited) => this.#ask({ ...call, children: limited }));
         return mayFloat(settled.then((all) => (all as Saved[]).map(loadOutcome))) as Promise<never>;
       },
     };

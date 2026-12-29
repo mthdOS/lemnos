@@ -93,6 +93,60 @@ async fn an_agent_gathers_what_others_did() {
 }
 
 #[tokio::test]
+async fn a_limit_lets_one_task_at_a_time_have_a_key() {
+    let editing = Arc::new(Mutex::new((0, 0)));
+    let seen = editing.clone();
+    let edit = Agent::new("edit", move |_: String, task: Task| {
+        let editing = seen.clone();
+        async move {
+            let work = task.step("edit", || async {
+                let now = {
+                    let mut editing = editing.lock().unwrap();
+                    editing.0 += 1;
+                    editing.0
+                };
+                sleep(Duration::from_millis(5)).await;
+                let mut editing = editing.lock().unwrap();
+                editing.0 -= 1;
+                editing.1 = now.max(editing.1);
+                Ok(())
+            });
+            Ok(work.await?)
+        }
+    })
+    .needs(|file| vec![format!("file:{file}")]);
+    let edits = edit.clone();
+    let lead = Agent::new("lead", move |files: Vec<String>, task: Task| {
+        let edit = edits.clone();
+        async move { Ok(task.delegate(&edit, files).await?.into_iter().filter(Result::is_ok).count()) }
+    });
+    let builder = Swarm::builder(Streams::memory()).agent(&lead).agent(&edit);
+    let swarm = builder.limit("file", 1).build().unwrap();
+    let workers = [swarm.work(quick()).unwrap(), swarm.work(quick()).unwrap()];
+    let outcome = run_to_end(&swarm, &lead, vec!["same".to_string(); 6]).await;
+    assert_eq!(outcome.result.unwrap(), 6);
+    assert_eq!(editing.lock().unwrap().1, 1);
+    // A run whose first task needs a place gets it back from the run before.
+    let next = RunRequest { run_id: "next".into(), ..request("same".to_string()) };
+    let run = swarm.start(&edit, next).await.unwrap();
+    timeout(Duration::from_secs(8), run.outcome()).await.expect("the run ends").unwrap();
+    for worker in workers {
+        worker.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn limits_that_cannot_work_are_refused() {
+    for (name, places) in [("file", 0), ("a:b", 1), ("", 1)] {
+        assert!(Swarm::builder(Streams::memory()).limit(name, places).build().is_err());
+    }
+    let edit = Agent::new("edit", |(): (), _| async { Ok(()) }).needs(|()| vec!["file:x".into()]);
+    let swarm = Swarm::builder(Streams::memory()).agent(&edit).build().unwrap();
+    let error = swarm.start(&edit, request(())).await.err().unwrap();
+    assert!(error.to_string().contains("was given no limit \"file\""), "{error}");
+}
+
+#[tokio::test]
 async fn a_step_that_cannot_be_done_yet_runs_again_later() {
     // After the fifth call the model answers. If the limit is 0, the first one is the last.
     for (limit, expected, spent) in [(3600, "answer", 1.0), (0, "busy", 1.0)] {

@@ -13,6 +13,8 @@ use tokio::time::sleep;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// Two tasks at a time may use a desk. The runs share the desks.
+const DESKS: usize = 100;
 const KINDS: [&str; 4] = ["repeat", "ask", "neither", "approved"];
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -73,9 +75,13 @@ async fn main() -> Result<(), Error> {
     let [url, space, service] = &arguments[..] else { return Err("url space service".into()) };
     let actions = KINDS.map(|kind| action(kind, service));
 
+    let desks = service.clone();
     let writer = Agent::new("writer", move |Draft { n }: Draft, task: Task| {
-        let actions = actions.clone();
+        let (actions, service) = (actions.clone(), desks.clone());
         async move {
+            let key = format!("{}/{}", task.run_id, task.id);
+            let visit = json!({ "key": key, "desk": n % DESKS });
+            task.step("sit down", || call(&service, "/sit", visit.clone())).await?;
             let mut text = n.to_string();
             let mut sent = Vec::new();
             for i in 0..4 {
@@ -98,9 +104,11 @@ async fn main() -> Result<(), Error> {
                 let key = outcome.evidence.idempotency_key;
                 sent.push(Sent { key, kind: KINDS[kind].into(), status, text: text.clone() });
             }
+            task.step("get up", || call(&service, "/leave", visit)).await?;
             Ok(sent)
         }
-    });
+    })
+    .needs(|Draft { n }| vec![format!("desk:{}", n % DESKS)]);
     let writers = writer.clone();
     let lead = Agent::new("lead", move |Size { size }: Size, task: Task| {
         let writer = writers.clone();
@@ -123,6 +131,7 @@ async fn main() -> Result<(), Error> {
     let swarm = Swarm::builder(streams)
         .agent(&lead)
         .agent(&writer)
+        .limit("desk", 2)
         .approve(move |request| {
             let service = service.clone();
             async move {
