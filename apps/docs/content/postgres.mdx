@@ -35,7 +35,7 @@ pool.on("error", console.error); // Without this, a dropped connection ends the 
 
 const swarm = createSwarm({
   streams: postgresStreams({ pool }),
-  agents: [lead, clerk],
+  agents: [lead, checker],
 });
 ```
 
@@ -63,18 +63,18 @@ Losing an acknowledged claim during failover can cause a second execution. Use s
 
 ## Delete old runs
 
-Parade retains events indefinitely. Wait at least one minute after the run ends so other processes can observe completion. This query removes the run and its task streams for `tickets-2027-01-04`. Substitute the ID in all three places.
+Parade retains events indefinitely. Wait at least one minute after the run ends so other processes can observe completion. This query removes the run and its task streams for `upgrade-2027-01-04`. Substitute the ID in all three places.
 
 ```sql
 with lines as (
   select json_array_elements(replace(events, '\u0000', '\u0020')::json) as line
   from parade_events
-  where stream = 'run-tickets-2027-01-04'
+  where stream = 'run-upgrade-2027-01-04'
 ),
 names as (
-  select 'run-tickets-2027-01-04' as name
+  select 'run-upgrade-2027-01-04' as name
   union
-  select 'task-tickets-2027-01-04-' || (line ->> 'task')
+  select 'task-upgrade-2027-01-04-' || (line ->> 'task')
   from lines
   where line ->> 'type' = 'claim'
 ),

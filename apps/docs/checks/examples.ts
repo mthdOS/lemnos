@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 
 /**
  * Compiles every TypeScript example in `content/` against the source of `packages/ts`, each as a file of its own. The
- * names that an example leaves to the reader, such as `payments`, are declared in `globals.ts`.
+ * names that an example leaves to the reader, such as `registry`, are declared in `globals.ts`.
  *
  * An example that the page introduces with "Create `agents.ts`" gets that name, so that a later one can import it.
  *

@@ -8,7 +8,7 @@ import { createSwarm, postgresStreams } from "@mthd/parade";
 
 export const swarm = createSwarm({
   streams: postgresStreams({ pool }),
-  agents: [lead, clerk],
+  agents: [lead, checker],
 });
 ```
 
@@ -24,7 +24,7 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-Workers claim tasks only for registered agents. You can dedicate a worker pool to each agent. Without a worker for `clerk`, its tasks wait indefinitely.
+Workers claim tasks only for registered agents. You can dedicate a worker pool to each agent. Without a worker for `checker`, its tasks wait indefinitely.
 
 ## Start a run
 
@@ -32,10 +32,10 @@ Any connected process can submit the root task. Execution requires a worker.
 
 ```ts
 const run = await swarm.start(lead, {
-  runId: "tickets-2027-01-04",
-  principalId: "support_bot",
+  runId: "upgrade-2027-01-04",
+  principalId: "release_bot",
   budget: 500,
-  input: { tickets },
+  input: { version: "2.0.1", packages },
 });
 
 const outcome = await run.outcome();
@@ -76,6 +76,8 @@ CPU-intensive work can block heartbeats. By default, another worker can reclaim 
 `stepTimeoutMs` defaults to 600,000 ms. Allow time for your slowest step. An ordinary step timeout counts toward the three-failure limit at that position.
 
 For actions, authorization, approval and execution share a timeout. If a person needs longer, return [`pending`](/ask-a-person#ask-from-a-swarm) to release the worker and apply the approval deadline instead.
+
+The limit covers [recovery](/crashes) too, which can take about six seconds. With a shorter limit, a lost result fails the task instead of reaching the agent as `unknown`. The key is still in `unknownActions`.
 
 The provider may complete an action after the timeout. Choose a [recovery policy](/crashes#set-recover) for that case.
 

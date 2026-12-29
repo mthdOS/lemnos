@@ -32,6 +32,10 @@ wasmtime = { version = "52", default-features = false, features = ["cranelift", 
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [[example]]
+name = "backfill"
+required-features = ["postgres"]
+
+[[example]]
 name = "crash"
 required-features = ["postgres"]
 

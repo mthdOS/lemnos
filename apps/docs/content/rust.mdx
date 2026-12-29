@@ -13,46 +13,44 @@ serde = { version = "1", features = ["derive"] }
 
 ## Run a swarm
 
-Start [Ursula](/ursula) on port 4437. The lead delegates one review per file and counts successful reviews.
+Start [Ursula](/ursula) on port 4437. The lead delegates one check per package and counts the packages that passed.
 
 ```rust no_run
 use parade::{Agent, RunRequest, Swarm, Task, Ursula, WorkerOptions};
 
 #[tokio::main]
 async fn main() -> Result<(), parade::Error> {
-    let reviewer = Agent::new("reviewer", |file: String, task: Task| async move {
-        // Ask your model here.
-        let review: String = task
-            .step("review", || async { Ok(format!("{file} is fine")) })
-            .await?;
-        Ok(review)
+    let checker = Agent::new("checker", |package: String, task: Task| async move {
+        // Run the tests of the package here.
+        let passed: bool = task.step("test", || async { Ok(package != "billing") }).await?;
+        Ok(passed)
     });
 
-    let helper = reviewer.clone();
-    let lead = Agent::new("lead", move |files: Vec<String>, task: Task| {
+    let helper = checker.clone();
+    let lead = Agent::new("lead", move |packages: Vec<String>, task: Task| {
         let helper = helper.clone();
         async move {
-            let reviews = task.delegate(&helper, files).await?;
-            Ok(reviews.into_iter().filter(|review| review.is_ok()).count())
+            let checks = task.delegate(&helper, packages).await?;
+            Ok(checks.into_iter().filter(|check| matches!(check, Ok(true))).count())
         }
     });
 
-    let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "reviews")?)
+    let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "releases")?)
         .agent(&lead)
-        .agent(&reviewer)
+        .agent(&checker)
         .build()?;
     let worker = swarm.work(WorkerOptions::default())?;
 
     let request = RunRequest {
-        run_id: "review-1".into(),
-        input: vec!["cart.rs".into(), "login.rs".into()],
-        principal_id: "support_bot".into(),
+        run_id: "upgrade-1".into(),
+        input: vec!["api".into(), "billing".into()],
+        principal_id: "release_bot".into(),
         budget: 20.0,
     };
     let outcome = swarm.start(&lead, request).await?.outcome().await?;
     worker.stop().await;
 
-    println!("{} reviews completed", outcome.result?);
+    println!("{} packages passed", outcome.result?);
     Ok(())
 }
 ```
@@ -69,37 +67,37 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Refund {
-    payment_id: String,
-    amount: u32,
+struct Package {
+    package_name: String,
+    version: String,
 }
 
 enum Answer {
-    Refunded(String),
-    AlreadyRefunded,
+    Published(String),
+    VersionExists,
 }
 
-async fn call_provider(refund: &Refund, key: &str) -> Result<Answer, std::io::Error> {
-    // Call your payment provider here.
-    Ok(match refund.amount {
-        0 => Answer::AlreadyRefunded,
-        _ => Answer::Refunded(format!("{}-{key}", refund.payment_id)),
+async fn call_registry(package: &Package, key: &str) -> Result<Answer, std::io::Error> {
+    // Call your registry here.
+    Ok(match package.version.as_str() {
+        "1.0.0" => Answer::VersionExists,
+        _ => Answer::Published(format!("{}-{key}", package.package_name)),
     })
 }
 
-fn refund_payment() -> Result<Capability<Refund, String>, ConfigurationError> {
-    Capability::builder("payments.refund")
-        .authorize(|request: Request<Refund>| async move {
-            request.principal_id.starts_with("support_")
+fn publish_package() -> Result<Capability<Package, String>, ConfigurationError> {
+    Capability::builder("packages.publish")
+        .authorize(|request: Request<Package>| async move {
+            request.principal_id == "release_bot"
         })
-        .approval(|request: &Request<Refund>| request.input.amount > 100)
-        .execute(|refund: Refund, context: Context| async move {
-            // After `?`, the refund may have gone through. A swarm repeats it, and
+        .approval(|request: &Request<Package>| request.input.version.ends_with(".0.0"))
+        .execute(|package: Package, context: Context| async move {
+            // After `?`, the registry may have the package. A swarm repeats it, and
             // gives `Status::Unknown` if that doesn't help.
-            match call_provider(&refund, &context.idempotency_key).await? {
-                Answer::Refunded(id) => Ok(id),
+            match call_registry(&package, &context.idempotency_key).await? {
+                Answer::Published(url) => Ok(url),
                 // The first try gives `Status::Failed`. A repeat stays `Status::Unknown`.
-                Answer::AlreadyRefunded => Err(ActionError::known("Already refunded.")),
+                Answer::VersionExists => Err(ActionError::known("The version exists.")),
             }
         })
         .recover_by_repeating()
@@ -125,14 +123,14 @@ Create [`parade_executions`](/database#use-postgres) once. Pass the connection p
 use parade::{Capability, Parade, Request, Store};
 use sqlx::PgPool;
 
-async fn refund(action: &Capability<u32, String>) -> Result<String, parade::Error> {
-    let pool = PgPool::connect("postgres://localhost/shop").await?;
+async fn publish(action: &Capability<String, String>) -> Result<String, parade::Error> {
+    let pool = PgPool::connect("postgres://localhost/releases").await?;
     let parade = Parade::builder().store(Store::postgres(pool)).build()?;
 
     let request = Request {
-        input: 50,
-        principal_id: "support_ana".into(),
-        idempotency_key: "refund-order-1001".into(),
+        input: "dates 2.0.1".into(),
+        principal_id: "release_bot".into(),
+        idempotency_key: "publish-dates-2.0.1".into(),
     };
     let outcome = parade.execute(action, request).await?;
     Ok(outcome.result?)
@@ -154,9 +152,9 @@ use std::time::Duration;
 
 use parade::{Agent, Approved, ConfigurationError, Decision, Streams, Swarm};
 
-fn build(clerk: &Agent<String, bool>, streams: Streams) -> Result<Swarm, ConfigurationError> {
+fn build(lead: &Agent<String, bool>, streams: Streams) -> Result<Swarm, ConfigurationError> {
     Swarm::builder(streams)
-        .agent(clerk)
+        .agent(lead)
         .approve(|request| async move {
             println!("Allow {}? {:?}", request.capability, request.approval_id);
             Ok(Decision::PendingFor(Duration::from_secs(3 * 24 * 60 * 60)))
@@ -186,6 +184,6 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 ## Mixed swarms
 
-Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `payment_id` to `paymentId`.
+Connect both worker types to the same Postgres schema or Ursula bucket. Match action names, agent names and serialized field names. For example, `#[serde(rename_all = "camelCase")]` maps Rust’s `package_name` to `packageName`.
 
 Either language can replay a task under the same agent name. Match step names and order across implementations or register distinct agents.

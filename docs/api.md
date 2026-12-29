@@ -5,18 +5,18 @@ Parade has four primary concepts: a **capability** defines one application actio
 ## Usage
 
 ```ts
-const refund = capability({
-  name: "payments.refund",
+const publish = capability({
+  name: "packages.publish",
   input: schema,
 
   authorize: async ({ principalId, input }) => {
-    return canRefund(principalId, input);
+    return mayPublish(principalId, input.name);
   },
 
-  approval: ({ input }) => input.amount >= 500,
+  approval: ({ input }) => input.version.endsWith(".0.0"),
 
   execute: async (input, context) => {
-    return refundPayment({
+    return registry.publish({
       ...input,
       idempotencyKey: context.idempotencyKey,
       signal: context.signal,
@@ -29,10 +29,10 @@ const parade = createParade({
   approve: async (request) => requestHumanApproval(request),
 });
 
-const result = await parade.execute(refund, {
+const result = await parade.execute(publish, {
   input: {
-    paymentId: "pay_123",
-    amount: 750,
+    name: "dates",
+    version: "2.0.1",
   },
   principalId: user.id,
   idempotencyKey: request.id,
@@ -300,7 +300,7 @@ where status = 'unknown' or (status is null and alive_until < now());
 When you know what happened, save it, and repeated requests get your answer. `value` holds the result as JSON, or the error as `{"name": "...", "message": "..."}`:
 
 ```sql
-update parade_executions set status = 'succeeded', value = '{"refundId": "re_123"}'
+update parade_executions set status = 'succeeded', value = '{"url": "https://registry.example.com/dates/2.0.1"}'
 where execution_id = '...';
 ```
 
@@ -412,7 +412,7 @@ export type Recovery<Input, Result> =
     ) => { readonly result: Result } | undefined | Promise<{ readonly result: Result } | undefined>);
 ```
 
-A worker can die after it called a payment provider and before it recorded the answer. The outcome is also unknown when `execute` throws, or takes longer than `stepTimeoutMs`. A capability's `recover` says what a worker may do then:
+A worker can die after it called a service and before it recorded the answer. The outcome is also unknown when `execute` throws, or takes longer than `stepTimeoutMs`. A capability's `recover` says what a worker may do then:
 
 - `"repeat"` runs `execute` again with the same key and the same input. Use it only if the service ignores a repeated `context.idempotencyKey`, or if repeating the action changes nothing.
 - A function asks the service whether the action happened. It returns `{ result }` if it did, and `undefined` if there is no sign of it.
@@ -498,7 +498,7 @@ export type SwarmDecision = { readonly approvalId: string; readonly approved: bo
 ```ts
 const swarm = createSwarm({
   streams,
-  agents: [clerk],
+  agents: [lead, checker],
   approve: async (request) => {
     await askInChat(request); // sends request.approvalId along
     return { pending: true, expiresInMs: 3 * 24 * 60 * 60 * 1000 };
@@ -631,26 +631,29 @@ internals, or additional convenience APIs are part of v0.
 The Rust crate `parade`, in `packages/rs`, follows the same rules and can share a swarm with TypeScript. It is not published. It needs a Tokio runtime.
 
 ```rust
-let refund = Capability::builder("payments.refund")
-    .authorize(|request: Request<Refund>| async move { may_refund(&request.principal_id).await })
-    .approval(|request| request.input.amount >= 500)
-    .execute(|refund: Refund, context: Context| async move {
-        Ok(payments::refund(&refund, &context.idempotency_key).await?)
+let publish = Capability::builder("packages.publish")
+    .authorize(|request: Request<Package>| async move { may_publish(&request.principal_id).await })
+    .approval(|request| request.input.version.ends_with(".0.0"))
+    .execute(|package: Package, context: Context| async move {
+        Ok(registry::publish(&package, &context.idempotency_key).await?)
     })
     .recover_by_repeating()
     .build()?;
 
-let clerk = Agent::new("clerk", move |ticket: Ticket, task: Task| {
-    let refund = refund.clone();
+let releaser = Agent::new("releaser", move |package: Package, task: Task| {
+    let publish = publish.clone();
     async move {
-        let plan = task.step("plan", || ask_model(&ticket)).await?;
-        let outcome = task.act(&refund, plan).await?;
+        let problem = task.step("test", || run_tests(&package)).await?;
+        if problem.is_some() {
+            return Ok(false);
+        }
+        let outcome = task.act(&publish, package).await?;
         Ok(outcome.result.is_ok())
     }
 });
 
-let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "support")?)
-    .agent(&clerk)
+let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "releases")?)
+    .agent(&releaser)
     .approve(|request| async move {
         ask_in_chat(&request).await?; // sends request.approval_id along
         Ok(Decision::Pending)
@@ -658,7 +661,7 @@ let swarm = Swarm::builder(Ursula::new("http://127.0.0.1:4437", "support")?)
     .build()?;
 
 let worker = swarm.work(WorkerOptions::default())?;
-let run = swarm.start(&clerk, RunRequest { run_id, input, principal_id, budget: 200.0 }).await?;
+let run = swarm.start(&releaser, RunRequest { run_id, input, principal_id, budget: 200.0 }).await?;
 swarm.decide(&approval_id, Approved::Yes).await?;
 let outcome = run.outcome().await?;
 ```
