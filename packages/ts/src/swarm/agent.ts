@@ -27,6 +27,8 @@ export type Task = {
    * Does some work and saves its result. The work can run more than once if a
    * worker dies halfway, so put side effects in `act`. `cost` is taken from the
    * run's budget before each attempt, and is 1 unless given.
+   *
+   * Work that cannot be done yet can throw `tryLater()`.
    */
   step<Result>(
     name: string,

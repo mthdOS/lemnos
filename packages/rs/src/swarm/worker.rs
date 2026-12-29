@@ -178,7 +178,9 @@ impl Host {
             Message::Agent { claim, event, capability, answer } => {
                 let Some(attempt) = self.attempts.get_mut(&claim) else { return Ok(()) };
                 attempt.stop_limit();
-                if let AttemptEvent::Threw { error } = &event {
+                if let AttemptEvent::Threw { error } | AttemptEvent::Postponed { error, .. } =
+                    &event
+                {
                     attempt.thrown = Some(error.clone());
                 }
                 attempt.answer = Some(answer);

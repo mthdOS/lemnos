@@ -100,6 +100,7 @@ What happens when something goes wrong:
 | A worker dies or freezes | Its own stream stops growing. After `silentAfterMs`, another worker claims the task and continues after the last saved step. |
 | The frozen worker wakes up | Its lines no longer count, and its attempt stops. |
 | A step throws, or takes longer than `stepTimeoutMs` | The task is tried again. After three failures at the same step it settles as failed. |
+| A step throws `tryLater()` | The task waits without a worker, and any worker tries the step again after the pause. It counts as no failure until `forAtMostMs` has passed. |
 | A task takes ten workers down at the same step | The task settles as failed. |
 | An action's outcome is lost | `recover` decides. Without it, the outcome is `unknown`. |
 | The budget is spent | The task that needed more settles as failed, and the run winds down. |
@@ -135,6 +136,7 @@ The rules, in `packages/blood/`:
 | `swarm/task/attempt.blood` | One attempt at one task |
 | `swarm/task/steps.blood` | The attempt's agent and its steps |
 | `swarm/task/actions.blood` | The attempt's actions: at most once, approved, and recovered |
+| `swarm/task/waits.blood` | What the attempt does when a step cannot be done yet |
 | `swarm/task/history.blood` | A task's saved steps and actions |
 | `swarm/worker/worker.blood` | What a worker is told and asks for, and the runs it follows |
 | `swarm/worker/tasks.blood` | Which tasks a worker claims |

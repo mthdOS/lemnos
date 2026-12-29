@@ -1,0 +1,17 @@
+/// What an attempt does when a step cannot be done yet, for example because a model is too busy.
+namespace parade.attempt
+
+/// Gives up the worker until later. That is no failure, until the step has been put off for as
+/// long as it allows. Then the agent gets the reason as an ordinary error.
+fn Attempt.postpone(mut attempt: Attempt, after_ms: f64, for_at_most_ms: f64, now: f64, error: parade.run.Failure, run: parade.run.Run, mut asks: Vec<Ask>) {
+    if attempt.phase != .Running { return }
+    let .Some(at) = run.held(attempt.task, attempt.claim) else { return }
+    let end = (run.tasks[at].postponed_since ?? now) + for_at_most_ms
+    if now >= end { return attempt.throw(error, mut asks) }
+    attempt.writing = .Postpone
+    // The last try comes at the very end, so that a long pause does not cut the time short.
+    asks.push(.Write(.Postpone {
+        op: attempt.new_id(), task: attempt.task.clone(), claim: attempt.claim.clone(), at: now
+        until: std.num.min(now + after_ms, end), refund: cost_of(attempt.call)
+    }))
+}

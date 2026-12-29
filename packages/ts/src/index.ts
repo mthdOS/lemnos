@@ -1,7 +1,7 @@
 export { capability } from "./capability.ts";
 export type { Capability, Recovery } from "./capability.ts";
 export { createParade } from "./parade.ts";
-export { knownFailure } from "./errors.ts";
+export { knownFailure, tryLater } from "./errors.ts";
 export type { ExecutionContext } from "./execution/context.ts";
 export type { ExecutionEvidence, ExecutionResult } from "./execution/result.ts";
 export type { ExecutionRequest } from "./execution/request.ts";

@@ -78,6 +78,12 @@ pub(super) enum AttemptEvent {
     Threw {
         error: Failure,
     },
+    Postponed {
+        after_ms: f64,
+        for_at_most_ms: f64,
+        now: f64,
+        error: Failure,
+    },
     Refused {
         error: Failure,
     },

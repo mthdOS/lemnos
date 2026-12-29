@@ -16,7 +16,7 @@ const PAUSE_MS: f64 = 1000.0
 
 /// Which line of the attempt the run's stream has not shown yet.
 @derive(Copy, std.Eq)
-enum Writing { Nothing, Spend, Delegate, Wait, HandBack, End }
+enum Writing { Nothing, Spend, Delegate, Wait, Postpone, HandBack, End }
 
 @derive(Copy, std.Eq)
 enum Phase { Claiming, Opening, Running, Finishing, Failing, Ended }
@@ -113,6 +113,7 @@ pub fn Attempt.step(mut attempt: Attempt, event: Event, run: parade.run.Run, is_
             attempt.is_executing = false
             attempt.throw(error, mut asks)
         }
+        .Postponed { after_ms, for_at_most_ms, now, error } => attempt.postpone(after_ms, for_at_most_ms, now, error, run, mut asks)
         .Claiming(input_fingerprint) => {
             attempt.is_executing = attempt.phase == .Running
             attempt.input_fingerprint = input_fingerprint.clone()
@@ -169,12 +170,13 @@ priv fn Attempt.written(mut attempt: Attempt, counted: bool, run: parade.run.Run
         .Finishing | .Failing => if writing == .End || held.is_none() { attempt.leave("The attempt has ended.", mut asks) }
         .Running => match writing {
             .HandBack => attempt.leave("The worker is shutting down.", mut asks)
-            _ if held.is_none() && !(counted && (writing == .Delegate || writing == .Wait)) => attempt.leave("The task has moved to another worker.", mut asks)
+            _ if held.is_none() && !(counted && (writing == .Delegate || writing == .Wait || writing == .Postpone)) => attempt.leave("The task has moved to another worker.", mut asks)
             _ if !counted => {
                 attempt.fail(plain("The run's budget is spent: ${number(run.spent)} of ${number(run.budget)} used, and this step needs ${number(cost_of(attempt.call))}."), true, run, mut asks)
             }
             .Delegate => attempt.leave("The task waits for the tasks it delegated.", mut asks)
             .Wait => attempt.leave("The task waits for a person's approval.", mut asks)
+            .Postpone => attempt.leave("The task tries this step again later.", mut asks)
             _ => if attempt.call is .Some(.Act { .. }) { attempt.act(run, mut asks) } else { asks.push(.Work) }
         }
         _ => {}

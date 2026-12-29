@@ -34,6 +34,9 @@ pub enum Line {
     Wait { op: str, task: str, claim: str, approval: str, expires_at: f64 }
     /// A person's answer. It can arrive before the line that waits for it.
     Decide { op: str, approval: str, approved: bool, at: f64 }
+    /// The step cannot be done yet. Any worker may claim the task once `until` has passed, and
+    /// that claim replaces this line. `refund` is what the step was charged, since it did nothing.
+    Postpone { op: str, task: str, claim: str, at: f64, until: f64, refund: f64 }
     /// `final` when another attempt could not end differently.
     Fail { op: str, task: str, claim: str, error: Failure, @std.Json(rename: "final") is_final: bool, unknown_actions: Vec<str> }
     Finish { op: str, task: str, claim: str, @std.Json(raw: true, omit_empty: true) result: str = "", unknown_actions: Vec<str> }
@@ -52,14 +55,15 @@ pub struct Settled {
 }
 
 @derive(Copy, std.Eq, std.Show)
-pub enum Phase { Ready, Claimed, Waiting, Settled }
+pub enum Phase { Ready, Claimed, Waiting, Postponed, Settled }
 
 pub struct Task {
     pub id: str
     pub agent: str
     pub input: str
     pub phase: Phase
-    /// The claim that holds the task, and who made it.
+    /// The claim that holds the task, and who made it. While the task is postponed, the line that
+    /// did so.
     pub claim: str
     pub worker: str
     /// How many claims have counted. The latest one has this number.
@@ -68,10 +72,13 @@ pub struct Task {
     pub lost_workers: u64
     /// The furthest step that was started, plus one.
     pub reached: u64
+    /// When its current step was first postponed.
+    pub postponed_since: Option<f64>
+    postponed_until: f64
     pub outcome: Option<Settled>
     parent: Option<u64>
     unsettled_children: u64
-    /// Where the task is in `ready` or `claimed`.
+    /// Where the task is in `ready`, `claimed` or `postponed`.
     place: u64
 }
 
@@ -87,6 +94,7 @@ pub struct Run {
     pub tasks: Vec<Task>
     pub ready: Vec<u64>
     pub claimed: Vec<u64>
+    postponed: Vec<u64>
     pub unknown_actions: Set<str>
     /// The first answer to each approval, and the tasks that still wait for one.
     decisions: Map<str, Decision>
@@ -96,7 +104,7 @@ pub struct Run {
 }
 
 pub fn Run.new() -> Run {
-    Run { principal_id: "", budget: 0.0, spent: 0.0, tasks: [], ready: [], claimed: [], unknown_actions: Set.new(), decisions: Map.new(), awaited: [], ids: Map.new(), seen: Set.new() }
+    Run { principal_id: "", budget: 0.0, spent: 0.0, tasks: [], ready: [], claimed: [], postponed: [], unknown_actions: Set.new(), decisions: Map.new(), awaited: [], ids: Map.new(), seen: Set.new() }
 }
 
 /// Whether a person said yes, once anyone has answered.
@@ -107,6 +115,12 @@ pub fn Run.expired(run: Run, now: f64) -> Vec<str> {
     let expired: Vec<str> = []
     for awaited in run.awaited { if awaited.expires_at <= now { expired.push(awaited.approval.clone()) } }
     expired
+}
+
+/// A postponed task whose time has come, and that `can_take` accepts.
+pub fn Run.due(run: Run, now: f64, can_take: Task -> bool) -> Option<Task> {
+    for at in run.postponed { if run.tasks[at].postponed_until <= now && can_take(run.tasks[at]) { return .Some(run.tasks[at].clone()) } }
+    .None
 }
 
 pub fn child_id(parent: str, step: u64, index: u64) -> str { "$parent.$step.$index" }
@@ -202,6 +216,14 @@ pub fn Run.apply(mut run: Run, line: Line) -> bool {
             run.decisions.insert(approval.clone(), Decision { approved, at })
             run.answer(approval)
         }
+        .Postpone { op, task, claim, at: now, until, refund } => {
+            let .Some(at) = run.held(task, claim) else { return false }
+            run.spent = std.num.max(0.0, run.spent - refund)
+            run.release(at, .Postponed)
+            run.tasks[at].claim = op.clone()
+            run.tasks[at].postponed_until = until
+            if run.tasks[at].postponed_since.is_none() { run.tasks[at].postponed_since = .Some(now) }
+        }
         .Fail { task, claim, error, is_final, unknown_actions, .. } => {
             let .Some(at) = run.held(task, claim) else { return false }
             run.tasks[at].failures += 1
@@ -221,7 +243,7 @@ pub fn Run.apply(mut run: Run, line: Line) -> bool {
 
 pub fn op_of(line: Line) -> str {
     match line {
-        .Start { op, .. } | .Claim { op, .. } | .Spend { op, .. } | .Delegate { op, .. } | .HandBack { op, .. } | .Wait { op, .. } | .Decide { op, .. } | .Fail { op, .. } | .Finish { op, .. } => op.clone()
+        .Start { op, .. } | .Claim { op, .. } | .Spend { op, .. } | .Delegate { op, .. } | .HandBack { op, .. } | .Wait { op, .. } | .Decide { op, .. } | .Postpone { op, .. } | .Fail { op, .. } | .Finish { op, .. } => op.clone()
     }
 }
 
@@ -231,7 +253,7 @@ priv fn Run.claim(mut run: Run, op: str, id: str, worker: str, replaces: Option<
         .None => if run.tasks[at].phase != .Ready { return false }
         // Naming the claim it replaces makes a late takeover harmless: once the task has changed
         // hands, the name no longer matches.
-        .Some(old) => {
+        .Some(old) => if run.tasks[at].phase != .Postponed || run.tasks[at].claim != old {
             if run.held(id, old).is_none() { return false }
             run.tasks[at].lost_workers += 1
         }
@@ -258,7 +280,7 @@ priv fn Run.add(mut run: Run, id: str, child: Child, parent: Option<u64>) {
     run.ids.insert(id.clone(), at)
     run.tasks.push(Task {
         id: id.clone(), agent: child.agent.clone(), input: child.input.clone(), phase: .Waiting, claim: "", worker: "", attempts: 0
-        failures: 0, lost_workers: 0, reached: 0, outcome: .None, parent, unsettled_children: 0, place: 0
+        failures: 0, lost_workers: 0, reached: 0, postponed_since: .None, postponed_until: 0.0, outcome: .None, parent, unsettled_children: 0, place: 0
     })
     run.move_to(at, .Ready)
 }
@@ -269,6 +291,7 @@ priv fn Run.reach(mut run: Run, at: u64, step: u64) {
     run.tasks[at].reached = step + 1
     run.tasks[at].failures = 0
     run.tasks[at].lost_workers = 0
+    run.tasks[at].postponed_since = .None
 }
 
 priv fn Run.release(mut run: Run, at: u64, phase: Phase) {
@@ -286,12 +309,13 @@ priv fn Run.settle(mut run: Run, at: u64, move outcome: Settled, unknown_actions
     if run.tasks[parent].unsettled_children == 0 { run.release(parent, .Ready) }
 }
 
-/// Keeps `ready` and `claimed` exact, at the same cost however many tasks there are.
+/// Keeps `ready`, `claimed` and `postponed` exact, at the same cost however many tasks there are.
 priv fn Run.move_to(mut run: Run, at: u64, phase: Phase) {
     let place = run.tasks[at].place
     match run.tasks[at].phase {
         .Ready => if leave(mut run.ready, place) is .Some(moved) { run.tasks[moved].place = place }
         .Claimed => if leave(mut run.claimed, place) is .Some(moved) { run.tasks[moved].place = place }
+        .Postponed => if leave(mut run.postponed, place) is .Some(moved) { run.tasks[moved].place = place }
         _ => {}
     }
     run.tasks[at].phase = phase
@@ -303,6 +327,10 @@ priv fn Run.move_to(mut run: Run, at: u64, phase: Phase) {
         .Claimed => {
             run.tasks[at].place = run.claimed.len()
             run.claimed.push(at)
+        }
+        .Postponed => {
+            run.tasks[at].place = run.postponed.len()
+            run.postponed.push(at)
         }
         _ => {}
     }

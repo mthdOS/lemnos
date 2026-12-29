@@ -72,6 +72,8 @@ pub struct Worker {
     random: std.rand.Rng
     ops: u64
     is_stopping: bool
+    /// The time of the last tick, in milliseconds since 1970.
+    now: f64
     runs: Map<str, parade.run.Run>
     attempts: Map<str, parade.attempt.Attempt>
     /// The tasks that are worked on now, each as `run/task`.
@@ -87,7 +89,7 @@ pub struct Worker {
 
 pub fn Worker.new() -> Worker {
     Worker {
-        setup: Setup { worker: "", agents: [], concurrency: 0, silent_after_ms: 0.0, seed: 0 }, random: std.rand.seeded(0), ops: 0, is_stopping: false
+        setup: Setup { worker: "", agents: [], concurrency: 0, silent_after_ms: 0.0, seed: 0 }, random: std.rand.seeded(0), ops: 0, is_stopping: false, now: 0.0
         runs: Map.new(), attempts: Map.new(), busy: Set.new(), writing: Map.new(), sending: Map.new(), waiting: Map.new(), watched: Map.new(), asks: []
     }
 }

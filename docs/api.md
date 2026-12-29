@@ -395,6 +395,21 @@ Every call on `task` is a step. A finished step is saved, and a later attempt ge
 
 `step` does some work and saves the result. If it throws, the agent can catch the error and carry on, and the error then becomes part of the task's history. If the agent does not catch it, the task is tried again from that step. After three failed tries at the same step, the task settles as `failed`.
 
+A step whose work cannot be done yet, for example because a model is too busy, can throw `tryLater(cause, { afterMs })`:
+
+```ts
+const answer = await task.step("ask", async () => {
+  try {
+    return await askModel(question, task.signal);
+  } catch (error) {
+    if (isTooBusy(error)) throw tryLater(error, { afterMs: 30_000 });
+    throw error;
+  }
+});
+```
+
+The task then waits without a worker, and the step runs again. This is not a failure, and the step's cost goes back to the run's budget. A worker looks for such tasks at every sign of life, so the pause can be up to a quarter of `silentAfterMs` longer than `afterMs`, and more if every worker is full. Once the step has been put off for `forAtMostMs`, one hour unless given, it throws `cause`, and the agent can catch that like any other error. Parade never decides from an error that a step should be tried later. `tryLater()` has no effect outside a step's work: elsewhere it is an ordinary error.
+
 `act` runs a capability with the same checks as `parade.execute()`. The principal is the run's, and the idempotency key is `runId/taskId/step`, which stays the same across attempts. It resolves with an `ExecutionResult`. The input reaches the capability as JSON, so a `Date` arrives as text. Input that is not JSON, or that the capability's schema does not accept, resolves as `failed`, so that an agent can correct it. A capability that requires approval asks the swarm's `approve`, and can wait for a person for as long as it takes. See [Approval in a swarm](#approval-in-a-swarm).
 
 `delegate` creates one task per input and resolves when all of them have settled, in the order of the inputs. The worker is free for other tasks in the meantime.
@@ -584,6 +599,7 @@ export {
   createParade,
   createSwarm,
   knownFailure,
+  tryLater,
   memoryStore,
   memoryStreams,
   postgresStreams,
@@ -673,4 +689,5 @@ let outcome = run.outcome().await?;
 - There is no `timeoutMs`. Use `tokio::time::timeout` inside `execute`.
 - `Streams` cannot be implemented by the application. `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` are the ones that exist.
 - `task.step_with_cost(name, cost, work)` takes the place of the `cost` option.
+- A step returns `TryLater::new(cause, after)` as its error in place of throwing `tryLater()`. `.for_at_most(limit)` sets the limit.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

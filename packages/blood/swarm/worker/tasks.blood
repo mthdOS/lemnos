@@ -13,21 +13,25 @@ fn Worker.claim_ready_tasks(mut worker: Worker) {
             if worker.busy.len() >= worker.setup.concurrency { return }
             let .Some(task) = worker.pick(name) else { continue }
             found = true
-            worker.claim(name, task, .None)
+            worker.claim(name, task.0, task.1)
         }
     }
 }
 
-/// Finds a ready task, starting at a random one. Workers that all started at the first task
-/// would keep claiming the same one.
-priv fn Worker.pick(mut worker: Worker, name: str) -> Option<str> {
+/// Finds a task to claim, and the line that the claim replaces if the task was postponed. A
+/// postponed one goes first, because it has waited longer.
+///
+/// The search for a ready one starts at random. Workers that all started at the first task would
+/// keep claiming the same one.
+priv fn Worker.pick(mut worker: Worker, name: str) -> Option<(str, Option<str>)> {
     let .Some(run) = worker.runs.get_view(name) else { return .None }
+    if run.due(worker.now, { task => worker.can_take(name, task) }) is .Some(task) { return .Some((task.id.clone(), .Some(task.claim.clone()))) }
     let count = run.ready.len()
     if count == 0 { return .None }
     let start = worker.random.below(count)
     for i in 0..count {
         let task = run.tasks[run.ready[(start + i) % count]]
-        if worker.can_take(name, task) { return .Some(task.id.clone()) }
+        if worker.can_take(name, task) { return .Some((task.id.clone(), .None)) }
     }
     .None
 }

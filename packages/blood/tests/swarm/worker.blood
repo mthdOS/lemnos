@@ -88,3 +88,19 @@ test "a worker shows that it is alive only while it has a task" {
     let (busy, _) = busy_worker()
     assert busy.step(.Tick(1.0))[0] == Ask.Append { stream: "worker-w", line: "{\"type\":\"alive\"}" }
 }
+
+test "a worker claims a postponed task once its time has come, before any other" {
+    let worker = Worker.new()
+    let _ = worker.step(.Begin(Setup { worker: "w", agents: ["agent"], concurrency: 1, silent_after_ms: 1000.0, seed: 1 }))
+    let _ = worker.step(.Listed(.Read([Listed { change: .Started, run: "r" }])))
+    let lines = start(1)
+    lines.push(.Claim { op: "x", task: "0.0.0", worker: "other", replaces: .None })
+    lines.push(.Postpone { op: "p", task: "0.0.0", claim: "x", at: 100.0, until: 200.0, refund: 1.0 })
+    assert writes(worker.step(.Followed { run: "r", lines: .Read(lines) })) == []
+    assert writes(worker.step(.Tick(199.0))) == []
+    let claims: Vec<Option<str>> = []
+    for ask in worker.step(.Tick(200.0)) {
+        if ask is .Write { lines: written, .. } { for line in written { if line is .Claim { replaces, .. } { claims.push(replaces.clone()) } } }
+    }
+    assert claims == [.Some("p")]
+}

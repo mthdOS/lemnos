@@ -1,4 +1,4 @@
-use std::{error, fmt, sync::Arc};
+use std::{error, fmt, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{
     action::Act,
+    millis_since_1970,
     protocol::{AttemptEvent, Call, Child, Json, SavedOutcome, SavedStatus, Settled},
     worker::Message,
 };
@@ -32,6 +33,52 @@ impl fmt::Display for Failure {
 }
 
 impl error::Error for Failure {}
+
+/// Says that the work of a [`Task::step`] cannot be done yet, for example because a model is too
+/// busy. The task then waits without a worker for at least `after`, and the step runs again. That
+/// is not a failure, and costs nothing.
+///
+/// Once the step has been put off for `for_at_most`, it fails with `cause`.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct TryLater {
+    pub cause: Error,
+    pub after: Duration,
+    /// One hour unless given.
+    pub for_at_most: Duration,
+}
+
+impl TryLater {
+    pub fn new(cause: impl Into<Error>, after: Duration) -> Self {
+        Self { cause: cause.into(), after, for_at_most: Duration::from_secs(3600) }
+    }
+
+    pub fn for_at_most(mut self, limit: Duration) -> Self {
+        self.for_at_most = limit;
+        self
+    }
+}
+
+impl fmt::Display for TryLater {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "The step cannot be done yet: {}", self.cause)
+    }
+}
+
+impl error::Error for TryLater {}
+
+/// What became of a step's work that returned an error.
+fn unfinished(error: Error) -> AttemptEvent {
+    match error.downcast::<TryLater>() {
+        Ok(later) => AttemptEvent::Postponed {
+            after_ms: later.after.as_secs_f64() * 1000.0,
+            for_at_most_ms: later.for_at_most.as_secs_f64() * 1000.0,
+            now: millis_since_1970(),
+            error: Failure::of(later.cause),
+        },
+        Err(error) => AttemptEvent::Threw { error: Failure::of(error) },
+    }
+}
 
 pub(super) type Start =
     dyn Fn(Value, Task) -> Result<BoxFuture<'static, Result<Json, Error>>, Failure> + Send + Sync;
@@ -106,6 +153,8 @@ pub struct Task {
 impl Task {
     /// Does some work and saves its result. The work can run more than once if a worker dies
     /// halfway, so put side effects in [`act`](Self::act). Costs 1 of the run's budget.
+    ///
+    /// Work that cannot be done yet can return [`TryLater`].
     pub async fn step<Output, Answer>(
         &self,
         name: &str,
@@ -139,7 +188,7 @@ impl Task {
                     Ok(output) => {
                         AttemptEvent::Worked { json: Json::of(serde_json::to_value(output)) }
                     }
-                    Err(error) => AttemptEvent::Threw { error: Failure::of(error) },
+                    Err(error) => unfinished(error),
                 };
                 self.ask(event, None).await
             }

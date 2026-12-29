@@ -1,4 +1,4 @@
-import { agent, capability } from "../../src/index.ts";
+import { agent, capability, tryLater } from "../../src/index.ts";
 
 /** The agents that test.ts runs, and the worker processes it kills. */
 
@@ -61,6 +61,7 @@ export function crashAgents(serviceUrl: string) {
         const before = text;
         text = await task.step("think", async () => {
           await pause(50 + Math.random() * 150);
+          if (Math.random() < 0.15) throw tryLater(new Error("busy"), { afterMs: 100 });
           // Never the same twice, like a model's answer.
           return `${before}>${Math.random().toString(36).slice(2, 7)}`;
         });
