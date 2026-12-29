@@ -16,4 +16,4 @@ Nobody works on these.
 - Every worker reads every open run in full. Splitting a large run over several streams was tested in a prototype and is not built.
 - Swarms are not tested with workers on separate machines, or under power loss.
 - Sapling and Compose, which the documentation site uses, have no license file, and this repository is public.
-- `AGENTS.md` does not match the code in two places. It says that `streams/` depends only on errors, but `streams/ursula.ts` imports `rules.ts`. It also lists checks in `tooling/checks`, which is empty.
+- `AGENTS.md` does not match the code in two places. It says that `streams/` depends only on errors, but `streams/ursula.ts` imports `rules.ts`. It also lists checks that do not exist: `tooling/checks` holds only the one for file length.

@@ -166,7 +166,7 @@ priv fn Worker.abandon(mut worker: Worker, name: str) {
 }
 
 /// Passes an event to one attempt, and what it asks for to the host.
-priv fn Worker.tell(mut worker: Worker, claim: str, event: parade.attempt.Event) {
+fn Worker.tell(mut worker: Worker, claim: str, event: parade.attempt.Event) {
     let .Some(attempt) = worker.attempts.remove(claim) else { return }
     let ended = parade.run.Run.new()
     let random = worker.random.unit()
@@ -189,157 +189,9 @@ priv fn Worker.tell(mut worker: Worker, claim: str, event: parade.attempt.Event)
     for op in worker.writing.keys() { if worker.writing.get_cloned(op) == .Some(claim.clone()) { let _ = worker.writing.remove(op) } }
 }
 
-// Writing
-
-/// Keeps one request far below the server's limit when results are large.
-const MAX_BATCH_BYTES: u64 = 4_000_000
-
-/// Lines that come while a write to the same stream is on its way go together in the next one,
-/// so many tasks cost the server about as much as one.
-fn Worker.write(mut worker: Worker, run: str, line: parade.run.Line) {
-    let stream = "run-$run"
-    let lines = worker.waiting.remove(stream) ?? []
-    lines.push(line.clone())
-    if worker.sending.contains(stream) { worker.waiting.insert(stream, move lines) } else { worker.send(stream, lines) }
-}
-
-priv fn Worker.send(mut worker: Worker, stream: str, lines: Vec<parade.run.Line>) {
-    let end: u64 = 0
-    let size: u64 = 0
-    while end < lines.len() {
-        size += std.json.encode(lines[end]).len()
-        // The first one always goes, even when it is too large on its own.
-        if end > 0 && size > MAX_BATCH_BYTES { break }
-        end += 1
-    }
-    let batch = lines.slice(0, end)
-    let ops: Vec<str> = []
-    for line in batch { ops.push(parade.run.op_of(line)) }
-    worker.sending.insert(stream.clone(), move ops)
-    if end < lines.len() { worker.waiting.insert(stream.clone(), lines.slice(end, lines.len())) }
-    worker.asks.push(.Write { stream: stream.clone(), lines: move batch })
-}
-
-priv fn Worker.wrote(mut worker: Worker, stream: str, error: Option<parade.run.Failure>) {
-    let ops = worker.sending.remove(stream) ?? []
-    if worker.waiting.remove(stream) is .Some(lines) { worker.send(stream, lines) }
-    let .Some(why) = error else { return }
-    for op in ops { if worker.writing.remove(op) is .Some(claim) { worker.tell(claim, .NotWritten(why.clone())) } }
-}
-
-// Claiming
-
-priv fn Worker.claim_ready_tasks(mut worker: Worker) {
-    if worker.is_stopping { return }
-    // Taking turns between runs keeps a large one from starving a small one.
-    let open = worker.runs.keys()
-    worker.random.shuffle(mut open)
-    let found = true
-    while found {
-        found = false
-        for name in open {
-            if worker.busy.len() >= worker.setup.concurrency { return }
-            let .Some(task) = worker.pick(name) else { continue }
-            found = true
-            worker.claim(name, task, .None)
-        }
-    }
-}
-
-/// Finds a ready task, starting at a random one. Workers that all started at the first task
-/// would keep claiming the same one.
-priv fn Worker.pick(mut worker: Worker, name: str) -> Option<str> {
-    let .Some(run) = worker.runs.get_view(name) else { return .None }
-    let count = run.ready.len()
-    if count == 0 { return .None }
-    let start = worker.random.below(count)
-    for i in 0..count {
-        let task = run.tasks[run.ready[(start + i) % count]]
-        if worker.can_take(name, task) { return .Some(task.id.clone()) }
-    }
-    .None
-}
-
-priv fn Worker.can_take(worker: Worker, run: str, task: parade.run.Task) -> bool {
-    worker.setup.agents.contains(task.agent) && !worker.busy.contains(name_of(run, task.id))
-}
-
-priv fn Worker.claim(mut worker: Worker, run: str, task: str, replaces: Option<str>) {
-    let claim = worker.new_id()
-    let _ = worker.busy.insert(name_of(run, task))
-    worker.attempts.insert(claim.clone(), parade.attempt.Attempt.new(run, task, claim))
-    worker.writing.insert(claim.clone(), claim.clone())
-    worker.write(run, .Claim { op: claim, task: task.clone(), worker: worker.setup.worker.clone(), replaces: replaces.clone() })
-}
-
-// Signs of life
-
-priv fn Worker.tick(mut worker: Worker, now: f64) {
-    // Nobody looks at a worker that holds no task.
-    if !worker.busy.is_empty() { worker.asks.push(.Append { stream: "worker-${worker.setup.worker}", line: "{\"type\":\"alive\"}" }) }
-    let holders: Set<str> = Set.new()
-    for name in worker.runs.keys() {
-        let .Some(run) = worker.runs.get_view(name) else { continue }
-        for approval in run.expired(now) {
-            worker.write(name, .Decide { op: worker.new_id(), approval: approval.clone(), approved: false, at: now })
-        }
-        for at in run.claimed {
-            let task = run.tasks[at]
-            if task.worker != worker.setup.worker { let _ = holders.insert(task.worker.clone()) } else if !worker.busy.contains(name_of(name, task.id)) {
-                // A write can fail and still reach the store, which leaves this worker holding a
-                // task that it does not work on. Others would wait for it forever.
-                let line = parade.run.Line.HandBack { op: worker.new_id(), task: task.id.clone(), claim: task.claim.clone() }
-                worker.write(name, line)
-            }
-        }
-    }
-    for other in worker.watched.keys() { if !holders.contains(other) { let _ = worker.watched.remove(other) } }
-    for other in holders.items_view() {
-        let seen = worker.watched.get_cloned(other) ?? Watched { offset: .None, quiet_ms: 0.0, looked_at: 0.0, is_looking: false }
-        if seen.is_looking { continue }
-        seen.is_looking = true
-        worker.asks.push(.Look { worker: other.clone(), stream: "worker-$other", offset: seen.offset.clone() })
-        worker.watched.insert(other.clone(), move seen)
-    }
-}
-
-/// Adds up how long another worker has written nothing, and takes over once that is too long.
-priv fn Worker.seen(mut worker: Worker, other: str, offset: Option<str>, now: f64) {
-    let .Some(seen) = worker.watched.remove(other) else { return }
-    seen.is_looking = false
-    if offset.is_some() {
-        if offset == seen.offset {
-            // One long gap between two looks means that this worker was frozen or the store was
-            // down, which says little about the other worker.
-            seen.quiet_ms += std.num.min(now - seen.looked_at, worker.setup.silent_after_ms / 3.0)
-        } else { seen.quiet_ms = 0.0 }
-        seen.offset = offset.clone()
-        seen.looked_at = now
-    }
-    let is_silent = seen.quiet_ms > worker.setup.silent_after_ms
-    worker.watched.insert(other.clone(), move seen)
-    if is_silent && !worker.is_stopping { worker.take_over_from(other) }
-}
-
-priv fn Worker.take_over_from(mut worker: Worker, other: str) {
-    for name in worker.runs.keys() {
-        let held: Vec<(str, str)> = []
-        let .Some(run) = worker.runs.get_view(name) else { continue }
-        for at in run.claimed { if run.tasks[at].worker == other && worker.can_take(name, run.tasks[at]) { held.push((run.tasks[at].id.clone(), run.tasks[at].claim.clone())) } }
-        for task in held {
-            if worker.busy.len() >= worker.setup.concurrency { return }
-            worker.claim(name, task.0, .Some(task.1.clone()))
-        }
-    }
-}
-
-priv fn Worker.heard_from(mut worker: Worker, other: str) {
-    if worker.watched.remove(other) is .Some(seen) { worker.watched.insert(other.clone(), Watched { offset: seen.offset.clone(), quiet_ms: 0.0, looked_at: seen.looked_at, is_looking: seen.is_looking }) }
-}
-
-priv fn Worker.new_id(mut worker: Worker) -> str {
+fn Worker.new_id(mut worker: Worker) -> str {
     worker.ops += 1
     "${worker.setup.worker}-${worker.ops}"
 }
 
-priv fn name_of(run: str, task: str) -> str { "$run/$task" }
+fn name_of(run: str, task: str) -> str { "$run/$task" }

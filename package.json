@@ -15,6 +15,7 @@
     "format": "bun --filter='*' run format",
     "format:check": "bun --filter='*' run format:check",
     "test": "bun --filter=@mthd/parade run test",
+    "length:check": "node tooling/checks/file-length.mjs",
     "readme:check": "cmp -s README.md packages/ts/README.md || (echo 'README drift: copy README.md to packages/ts/README.md' >&2; exit 1)",
     "package:check": "bun run readme:check && bun --filter=@mthd/parade run package:check",
     "package:smoke": "bun --filter=@mthd/parade run package:smoke"

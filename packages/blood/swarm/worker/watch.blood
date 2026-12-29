@@ -1,0 +1,65 @@
+/// Shows that this worker is alive, and takes over from those that went silent.
+namespace parade.worker
+
+fn Worker.tick(mut worker: Worker, now: f64) {
+    // Nobody looks at a worker that holds no task.
+    if !worker.busy.is_empty() { worker.asks.push(.Append { stream: "worker-${worker.setup.worker}", line: "{\"type\":\"alive\"}" }) }
+    let holders: Set<str> = Set.new()
+    for name in worker.runs.keys() {
+        let .Some(run) = worker.runs.get_view(name) else { continue }
+        for approval in run.expired(now) {
+            worker.write(name, .Decide { op: worker.new_id(), approval: approval.clone(), approved: false, at: now })
+        }
+        for at in run.claimed {
+            let task = run.tasks[at]
+            if task.worker != worker.setup.worker { let _ = holders.insert(task.worker.clone()) } else if !worker.busy.contains(name_of(name, task.id)) {
+                // A write can fail and still reach the store, which leaves this worker holding a
+                // task that it does not work on. Others would wait for it forever.
+                let line = parade.run.Line.HandBack { op: worker.new_id(), task: task.id.clone(), claim: task.claim.clone() }
+                worker.write(name, line)
+            }
+        }
+    }
+    for other in worker.watched.keys() { if !holders.contains(other) { let _ = worker.watched.remove(other) } }
+    for other in holders.items_view() {
+        let seen = worker.watched.get_cloned(other) ?? Watched { offset: .None, quiet_ms: 0.0, looked_at: 0.0, is_looking: false }
+        if seen.is_looking { continue }
+        seen.is_looking = true
+        worker.asks.push(.Look { worker: other.clone(), stream: "worker-$other", offset: seen.offset.clone() })
+        worker.watched.insert(other.clone(), move seen)
+    }
+}
+
+/// Adds up how long another worker has written nothing, and takes over once that is too long.
+fn Worker.seen(mut worker: Worker, other: str, offset: Option<str>, now: f64) {
+    let .Some(seen) = worker.watched.remove(other) else { return }
+    seen.is_looking = false
+    if offset.is_some() {
+        if offset == seen.offset {
+            // One long gap between two looks means that this worker was frozen or the store was
+            // down, which says little about the other worker.
+            seen.quiet_ms += std.num.min(now - seen.looked_at, worker.setup.silent_after_ms / 3.0)
+        } else { seen.quiet_ms = 0.0 }
+        seen.offset = offset.clone()
+        seen.looked_at = now
+    }
+    let is_silent = seen.quiet_ms > worker.setup.silent_after_ms
+    worker.watched.insert(other.clone(), move seen)
+    if is_silent && !worker.is_stopping { worker.take_over_from(other) }
+}
+
+priv fn Worker.take_over_from(mut worker: Worker, other: str) {
+    for name in worker.runs.keys() {
+        let held: Vec<(str, str)> = []
+        let .Some(run) = worker.runs.get_view(name) else { continue }
+        for at in run.claimed { if run.tasks[at].worker == other && worker.can_take(name, run.tasks[at]) { held.push((run.tasks[at].id.clone(), run.tasks[at].claim.clone())) } }
+        for task in held {
+            if worker.busy.len() >= worker.setup.concurrency { return }
+            worker.claim(name, task.0, .Some(task.1.clone()))
+        }
+    }
+}
+
+fn Worker.heard_from(mut worker: Worker, other: str) {
+    if worker.watched.remove(other) is .Some(seen) { worker.watched.insert(other.clone(), Watched { offset: seen.offset.clone(), quiet_ms: 0.0, looked_at: seen.looked_at, is_looking: seen.is_looking }) }
+}
