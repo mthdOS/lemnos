@@ -44,7 +44,8 @@
     "format:check": "oxfmt --check package.json tsconfig.json tsdown.config.ts src tests scripts examples",
     "test": "vitest run",
     "package:check": "bun run build && publint && attw --pack . --profile esm-only",
-    "package:smoke": "bun run build && bun run scripts/smoke.ts"
+    "package:smoke": "bun run build && bun run scripts/smoke.ts && bun run examples:check",
+    "examples:check": "bun run scripts/examples.ts"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
@@ -56,6 +57,7 @@
     "tsdown": "^0.17.3",
     "typescript": "^6.0.3",
     "valibot": "^1",
-    "vitest": "^4.1.0"
+    "vitest": "^4.1.0",
+    "zod": "^4.6.7"
   }
 }

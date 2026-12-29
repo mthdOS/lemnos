@@ -122,8 +122,8 @@ try {
     [...readme.matchAll(new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "gs"))].map(
       (match) => match[1]!,
     );
-  writeFileSync(join(temporaryDirectory, "refund.mjs"), blocks("js").join("\n"));
-  const printed = execFileSync("node", ["refund.mjs"], {
+  writeFileSync(join(temporaryDirectory, "example.mjs"), blocks("js").join("\n"));
+  const printed = execFileSync("node", ["example.mjs"], {
     cwd: temporaryDirectory,
     encoding: "utf8",
   });

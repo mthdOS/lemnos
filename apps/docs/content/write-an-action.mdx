@@ -2,19 +2,19 @@
 
 Define validation and authorization rules for an action with `capability()`.
 
-The same rules apply to standalone and swarm calls. The refund action below checks access to a payment and requires approval for amounts above 100.
+The same rules apply to standalone and swarm calls. The action below publishes a package. It checks who may publish it, and requires approval for a major version.
 
 ```ts
 import { capability } from "@mthd/parade";
 import { z } from "zod";
 
-export const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId, input }) => mayRefund(principalId, input.paymentId),
-  approval: ({ input }) => input.amount > 100,
+export const publishPackage = capability({
+  name: "packages.publish",
+  input: z.object({ name: z.string(), version: z.string() }),
+  authorize: ({ principalId, input }) => mayPublish(principalId, input.name),
+  approval: ({ input }) => input.version.endsWith(".0.0"),
   execute: (input, { idempotencyKey, signal }) =>
-    payments.refund(input, { idempotencyKey, signal }),
+    registry.publish(input, { idempotencyKey, signal }),
 });
 ```
 
@@ -57,10 +57,10 @@ import { createParade } from "@mthd/parade";
 
 const parade = createParade({ store, approve: askManager });
 
-const outcome = await parade.execute(refundPayment, {
+const outcome = await parade.execute(publishPackage, {
   principalId: user.id,
-  idempotencyKey: "refund-order-123",
-  input: { paymentId: "pay_1", amount: 50 },
+  idempotencyKey: "publish-dates-2.0.1",
+  input: { name: "dates", version: "2.0.1" },
 });
 ```
 

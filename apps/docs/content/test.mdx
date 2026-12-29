@@ -4,22 +4,22 @@ Test replay in memory and recovery against your storage backend.
 
 ## Test an action
 
-Policy tests run in memory. Reject an authorized refund above the approval threshold. Assert `rejected` to distinguish refusal from failed authorization.
+Policy tests run in memory. Refuse a major version to a user who may publish. Assert `rejected` to distinguish refusal from failed authorization.
 
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createParade, memoryStore } from "@mthd/parade";
 
-test("a large refund needs approval", async () => {
+test("a major version needs approval", async () => {
   const parade = createParade({
     store: memoryStore(),
     approve: () => ({ approved: false }),
   });
-  const outcome = await parade.execute(refundPayment, {
-    principalId: "support_ana",
+  const outcome = await parade.execute(publishPackage, {
+    principalId: "release_bot",
     idempotencyKey: "request-1",
-    input: { paymentId: "pay_1", amount: 5000 },
+    input: { name: "dates", version: "3.0.0" },
   });
   assert.equal(outcome.status, "rejected");
 });
@@ -31,30 +31,35 @@ Make `execute` throw a plain error. Assert `unknown` and verify that your app re
 
 ## Test an agent
 
-Pass a model stub and test payment client to `createClerk`. Stop the worker in `finally` so failed assertions cannot keep the process alive.
+Pass stand-ins for your test runner and registry to `createAgents`. Test both decisions: what is released, and what is blocked. Stop the worker in `finally` so failed assertions cannot keep the process alive.
 
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSwarm, memoryStreams } from "@mthd/parade";
 
-test("a broken product gets a refund", async () => {
-  const clerk = createClerk({
-    chooseAmount: async () => 20,
-    refund: async ({ paymentId }) => ({ refundId: `refund_${paymentId}` }),
+test("one broken package blocks the release", async () => {
+  const published: string[] = [];
+  const { lead, checker } = createAgents({
+    runTests: async (name) => (name === "billing" ? "legacyNow is gone" : null),
+    publish: async ({ version }) => {
+      published.push(version);
+      return { url: `https://registry.example.com/${version}` };
+    },
   });
-  const swarm = createSwarm({ streams: memoryStreams(), agents: [clerk] });
+  const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, checker] });
   const worker = swarm.work();
   try {
-    const run = await swarm.start(clerk, {
+    const run = await swarm.start(lead, {
       runId: "test",
-      principalId: "support_bot",
+      principalId: "release_bot",
       budget: 10,
-      input: { paymentId: "pay_1", message: "It arrived broken" },
+      input: { version: "2.0.1", packages: ["api", "billing"] },
     });
     const outcome = await run.outcome({ signal: AbortSignal.timeout(30_000) });
     assert(outcome.status === "succeeded");
-    assert.equal(outcome.result, "succeeded");
+    assert.equal(outcome.result, "blocked");
+    assert.deepEqual(published, []);
   } finally {
     await worker.stop();
   }

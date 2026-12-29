@@ -1,6 +1,8 @@
 # Quickstart
 
-Run a swarm that delegates two support tickets and issues one simulated refund.
+Change code in several packages with agents, and release only if all of them pass.
+
+A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. One agent finds the callers. Another changes each package, tests it, and may repair it once. After that, a person takes over.
 
 ## Install
 
@@ -10,143 +12,188 @@ You need Node.js 22 or newer.
 npm install @mthd/parade zod
 ```
 
-## Write an action
+## Run it
 
-Save this example as `refund.mjs`. It prints refund amounts without contacting a provider. Four standalone calls test the action’s rules.
+Save this as `migrate.mjs`. It needs no account and no database: the packages are strings, and a list of replies stands in for the model. The tests really run the code.
 
 ```js
-import { capability, createParade, memoryStore } from "@mthd/parade";
+import { runInNewContext } from "node:vm";
+import { agent, capability, createSwarm, memoryStreams } from "@mthd/parade";
 import { z } from "zod";
 
-// 1. Describe the action and its rules.
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-
-  // Who may do this?
-  authorize: ({ principalId }) => principalId.startsWith("support_"),
-
-  // When does a person have to say yes first?
-  approval: ({ input }) => input.amount > 100,
-
-  // What the action does. Call your payment provider here.
-  execute: async ({ paymentId, amount }) => {
-    console.log(`  (sending back $${amount})`);
-    return { refundId: `refund_${paymentId}` };
+// ---- The fixture: send(to, text) becomes send({ to, text }), and three packages call it. ----
+const newClient = {
+  send(message) {
+    if (typeof message?.to !== "string") throw new Error("send() needs { to, text }");
+    return `${message.to}: ${message.text}`;
   },
-});
+};
+const packages = {
+  api: { code: `(client) => client.send("ana", "hi")`, expected: "ana: hi" },
+  docs: { code: `() => "How to use it"`, expected: "How to use it" },
+  sdk: { code: `(client, ...message) => client.send(...message)`, expected: "ana: hi" },
+  worker: {
+    code: `(client) => ["ana", "ben"].map((to) => client.send(to, "hi"))`,
+    expected: "ana: hi,ben: hi",
+  },
+};
 
-// 2. Set up Parade.
-const parade = createParade({
-  store: memoryStore(),
-  approve: async () => ({ approved: false }), // Ask a person here. This one always says no.
-});
-
-// 3. Send it requests, as an agent would.
-async function refund(principalId, idempotencyKey, input) {
-  const outcome = await parade.execute(refundPayment, {
-    principalId,
-    idempotencyKey,
-    input,
-  });
-  console.log(`${idempotencyKey}: ${outcome.status}`);
+// ---- Your application: a stand-in for the model, a sandbox and a Git host. ----
+// The model's first and second try for each package. Nothing below knows which ones are right.
+const replies = {
+  api: [`(client) => client.send({ to: "ana", text: "hi" })`],
+  sdk: [`(client, message) => client.send(message)`, `(client, to) => client.send({ to })`],
+  worker: [
+    `(client) => ["ana", "ben"].map((to) => client.send({ text: "hi" }))`,
+    `(client) => ["ana", "ben"].map((to) => client.send({ to, text: "hi" }))`,
+  ],
+};
+const count = { edits: 0, tests: 0, pulls: 0, releases: 0 };
+const findCallers = () =>
+  Object.keys(packages).filter((name) => packages[name].code.includes("send("));
+const askModel = (name, attempt) => ((count.edits += 1), replies[name][attempt - 1]);
+let hasCrashed = false;
+function runTests(name, code) {
+  count.tests += 1;
+  if (name === "api" && !hasCrashed) {
+    hasCrashed = true;
+    throw new Error("The sandbox crashed."); // Parade runs this step again, and only this one.
+  }
+  try {
+    const printed = String(runInNewContext(code)(newClient, "ana", "hi"));
+    return printed === packages[name].expected ? null : `got "${printed}"`;
+  } catch (error) {
+    return error.message;
+  }
 }
 
-await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 });
-await refund("support_ana", "request-1", { paymentId: "pay_1", amount: 50 }); // the same request again
-await refund("support_ana", "request-2", { paymentId: "pay_2", amount: 5000 }); // too large
-await refund("visitor_bob", "request-3", { paymentId: "pay_3", amount: 50 }); // not allowed
-```
+// ---- Parade: what may happen, who does which part, and what is saved. ----
+const openPull = capability({
+  name: "pulls.open",
+  input: z.object({ name: z.string(), code: z.string() }),
+  authorize: ({ principalId }) => principalId === "migration_bot",
+  execute: () => void (count.pulls += 1),
+});
+const release = capability({
+  name: "client.release",
+  input: z.object({ version: z.string() }),
+  authorize: ({ principalId }) => principalId === "migration_bot",
+  approval: () => true, // A person reviews the pull requests first.
+  execute: () => void (count.releases += 1),
+});
 
-Run it with `node refund.mjs`. If you use Yarn's Plug'n'Play, run `yarn node refund.mjs` instead:
-
-```text
-  (sending back $50)
-request-1: succeeded
-request-1: succeeded
-request-2: rejected
-request-3: denied
-```
-
-Only one call reaches `execute`. The second `request-1` returns the stored result. `request-2` exceeds 100, so the approval handler rejects it. Bob fails authorization before review.
-
-Derive `principalId` from the authenticated session. [Assign a key](/keys) per operation and reuse it across retries.
-
-## Run a swarm
-
-Append this code to `refund.mjs`. The lead delegates one task per ticket. Two clerks can run concurrently, using a string comparison in place of a model call.
-
-```js
-import { agent, createSwarm, memoryStreams } from "@mthd/parade";
-
-// Handles one support ticket.
-const clerk = agent({
-  name: "clerk",
-  input: z.object({ paymentId: z.string(), message: z.string() }),
-  run: async ({ paymentId, message }, task) => {
-    // step() saves its result. Do anything that can vary, like calling a language model, inside one.
-    const amount = await task.step("decide", () =>
-      message.includes("broken") ? 20 : 0,
-    );
-    if (amount === 0) return "no refund";
-
-    // act() runs an action with all of its rules.
-    const outcome = await task.act(refundPayment, { paymentId, amount });
-    return outcome.status;
+// Changes one package. It gets one chance to repair its work, and then a person takes over.
+const migrator = agent({
+  name: "migrator",
+  input: z.object({ name: z.string() }),
+  run: async ({ name }, task) => {
+    let problem;
+    for (const attempt of [1, 2]) {
+      const code = await task.step("edit", () => askModel(name, attempt, problem));
+      problem = await task.step("test", () => runTests(name, code));
+      if (problem !== null) continue;
+      const pull = await task.act(openPull, { name, code });
+      return { passed: pull.status === "succeeded", attempt, note: `pull request: ${pull.status}` };
+    }
+    return { passed: false, attempt: 2, note: problem };
   },
 });
 
-// Gives each ticket to its own clerk.
+// Decides what to change, waits for every package, and releases only if all of them passed.
 const lead = agent({
   name: "lead",
-  input: z.object({
-    tickets: z.array(z.object({ paymentId: z.string(), message: z.string() })),
-  }),
-  run: ({ tickets }, task) => task.delegate(clerk, tickets),
-});
-
-const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, clerk] });
-const run = await swarm.start(lead, {
-  runId: "tickets-monday",
-  principalId: "support_bot",
-  budget: 100,
-  input: {
-    tickets: [
-      { paymentId: "pay_8", message: "It arrived broken" },
-      { paymentId: "pay_9", message: "Thanks, all good!" },
-    ],
+  input: z.object({ version: z.string() }),
+  run: async ({ version }, task) => {
+    const names = await task.step("find callers", findCallers);
+    const outcomes = await task.delegate(
+      migrator,
+      names.map((name) => ({ name })),
+    );
+    const report = outcomes.map((outcome, i) =>
+      outcome.status === "succeeded"
+        ? { name: names[i], ...outcome.result }
+        : { name: names[i], passed: false, note: outcome.error.message },
+    );
+    if (!report.every(({ passed }) => passed)) return { report, release: "blocked" };
+    return { report, release: (await task.act(release, { version })).status };
   },
 });
 
-const worker = swarm.work({ concurrency: 2 });
-try {
-  const outcome = await run.outcome();
-  if (outcome.status === "failed") throw outcome.error;
-  console.log(
-    outcome.result.map((ticket) =>
-      ticket.status === "succeeded" ? ticket.result : ticket.error.message,
-    ),
-  );
-  console.log("Budget spent:", outcome.spent);
-} finally {
-  await worker.stop();
+const swarm = createSwarm({
+  streams: memoryStreams(),
+  agents: [lead, migrator],
+  approve: () => ({ approved: true }), // Ask a person here. This one says yes.
+});
+const worker = swarm.work();
+
+// CI sends the same job twice. Both calls get the outcome of the one run.
+const job = {
+  runId: "client-2-0-0",
+  principalId: "migration_bot",
+  budget: 50,
+  input: { version: "2.0.0" },
+};
+const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)]);
+const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
+await worker.stop();
+
+if (outcome.status === "failed") console.log(outcome.error.message);
+else {
+  console.table(outcome.result.report);
+  console.log(`release: ${outcome.result.release}`);
 }
+console.log(count, `budget used: ${outcome.spent}`);
 ```
 
-Run `node refund.mjs` again. The swarm adds these lines.
+Run it with `node migrate.mjs`. If you use Yarn's Plug'n'Play, run `yarn node migrate.mjs` instead:
 
 ```text
-  (sending back $20)
-[ 'succeeded', 'no refund' ]
-Budget spent: 5
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ false  │ 2       │ 'got "ana: undefined"'    │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: blocked
+{ edits: 5, tests: 6, pulls: 2, releases: 0 } budget used: 17
 ```
 
-Results follow ticket order. Delegation costs two units, the two `decide` steps cost two more and one `task.act()` brings the total to five. Standalone calls use no swarm budget.
+## What happened
+
+- **The work was divided.** The lead left out `docs`, which never calls `send`. The other three packages were changed at the same time.
+- **Each agent checked its work.** `worker` failed its first test and passed after a repair. `sdk` failed twice, so a person has to finish it.
+- **One failure blocked the release.** The two pull requests that passed are still there.
+- **A crash cost one step.** The sandbox crashed during the first test of `api`. That test ran again, but the edit before it did not: six tests, five edits.
+
+## Unblock the release
+
+Finish `sdk` for the model. In `replies`, change its second reply to `(client, to, text) => client.send({ to, text })`, and run the file again:
+
+```text
+┌─────────┬──────────┬────────┬─────────┬───────────────────────────┐
+│ (index) │ name     │ passed │ attempt │ note                      │
+├─────────┼──────────┼────────┼─────────┼───────────────────────────┤
+│ 0       │ 'api'    │ true   │ 1       │ 'pull request: succeeded' │
+│ 1       │ 'sdk'    │ true   │ 2       │ 'pull request: succeeded' │
+│ 2       │ 'worker' │ true   │ 2       │ 'pull request: succeeded' │
+└─────────┴──────────┴────────┴─────────┴───────────────────────────┘
+release: succeeded
+{ edits: 5, tests: 6, pulls: 3, releases: 1 } budget used: 19
+```
+
+There is one release, although the job was sent twice. Both calls name the same `runId`, so they share one run. The release also needed a yes, which `approve` gave at once.
+
+## Do you need Parade for this?
+
+For three quick edits, `Promise.all` and a loop would do. The difference comes when an edit takes minutes and costs money, when a server can stop in the middle, or when a person answers tomorrow. Then you would have to save what was done, find out who was working on what, and make sure that nothing is opened or released twice.
+
+The model, the sandbox and the tests stay yours. So does the rule that one failure blocks the release.
 
 ## Next steps
 
-Both adapters lose state on process exit. Choose durable storage by call site.
+This program forgets everything when it exits. To keep the state, [use Postgres](/postgres) or [Ursula](/ursula).
 
-- For `swarm.start()`, [persist run and task streams](/postgres), including actions called with `task.act()`.
-- For `parade.execute()`, [persist standalone requests](/database).
-- For either path, [handle each outcome](/results) before retrying.
+- [See three more jobs](https://github.com/mthdOS/parade/tree/main/packages/ts/examples): a backfill whose worker is killed, an incident that raises new questions, and a cloud that doesn't reply.
+- [Write your own agent](/write-an-agent) and [your own action](/write-an-action).
+- [Run an action without a swarm](/write-an-action#send-a-request), from a CI job or a button.

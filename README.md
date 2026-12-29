@@ -18,68 +18,76 @@ bun add @mthd/parade zod
 
 ## Usage
 
-Here a lead agent gives each support ticket to a clerk, and the clerks may send refunds. Save this as `refunds.mjs`:
+Here a library may only be published if it breaks none of the packages that use it. A lead agent gives each package to a checker, and decides once all of them have answered. Save this as `release.mjs`:
 
 ```js
 import { agent, capability, createSwarm, memoryStreams } from "@mthd/parade";
 import { z } from "zod";
 
 // An action is one of your functions, plus the rules for calling it.
-const refundPayment = capability({
-  name: "payments.refund",
-  input: z.object({ paymentId: z.string(), amount: z.number().positive() }),
-  authorize: ({ principalId }) => principalId === "support_bot",
-  approval: ({ input }) => input.amount > 100, // Larger refunds need a person's approval.
-  execute: ({ paymentId, amount }) => {
-    console.log(`Refunding $${amount} for ${paymentId}`); // Call your payment provider here.
+const publish = capability({
+  name: "packages.publish",
+  input: z.object({ version: z.string() }),
+  authorize: ({ principalId }) => principalId === "release_bot",
+  approval: ({ input }) => input.version.endsWith(".0.0"), // A person approves major versions.
+  execute: ({ version }) => {
+    console.log(`Publishing ${version}`); // Call your registry here.
   },
 });
 
-const ticket = z.object({ paymentId: z.string(), message: z.string() });
-
-const clerk = agent({
-  name: "clerk",
-  input: ticket,
-  run: async ({ paymentId, message }, task) => {
-    // step() saves its result, but can run again after a crash. Call your language model here.
-    const amount = await task.step("decide", () => (message.includes("broken") ? 20 : 0));
-    if (amount === 0) return "no refund";
-
-    const outcome = await task.act(refundPayment, { paymentId, amount });
-    return outcome.status;
-  },
+// Checks one package that uses the library, and returns the problem or null.
+const checker = agent({
+  name: "checker",
+  input: z.object({ name: z.string(), code: z.string() }),
+  // step() saves its result, but can run again after a crash. Run your tests or ask a model here.
+  run: ({ name, code }, task) =>
+    task.step("test", () => (code.includes("parse(") ? `${name} still uses parse()` : null)),
 });
 
+// Waits for every check, and publishes only if none found a problem.
 const lead = agent({
   name: "lead",
-  input: z.array(ticket),
-  run: (tickets, task) => task.delegate(clerk, tickets),
+  input: z.object({ version: z.string(), packages: z.record(z.string(), z.string()) }),
+  run: async ({ version, packages }, task) => {
+    const checks = await task.delegate(
+      checker,
+      Object.entries(packages).map(([name, code]) => ({ name, code })),
+    );
+    const problems = checks
+      .map((check) => (check.status === "failed" ? check.error.message : check.result))
+      .filter((problem) => problem !== null);
+    if (problems.length > 0) return problems;
+    return (await task.act(publish, { version })).status;
+  },
 });
 
-const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, clerk] });
+const swarm = createSwarm({ streams: memoryStreams(), agents: [lead, checker] });
 const worker = swarm.work();
 
-const run = await swarm.start(lead, {
-  runId: "tickets-monday",
-  principalId: "support_bot",
-  budget: 100, // step(), act() and each ticket cost 1.
-  input: [
-    { paymentId: "pay_1", message: "It arrived broken" },
-    { paymentId: "pay_2", message: "Thanks, all good!" },
-  ],
-});
+async function release(version, packages) {
+  const run = await swarm.start(lead, {
+    runId: `release-${version.replaceAll(".", "-")}`,
+    principalId: "release_bot",
+    budget: 20, // Each step, action and delegated task costs 1.
+    input: { version, packages },
+  });
+  console.log(version, (await run.outcome()).result);
+}
 
-const { result } = await run.outcome();
-console.log(result.map((answer) => answer.result));
+await release("2.1.0", { api: "dates.fromISO(text)", web: "dates.parse(text)" });
+await release("2.1.1", { api: "dates.fromISO(text)", web: "dates.fromISO(text)" });
 await worker.stop();
 ```
 
-Run it with `node refunds.mjs`:
+Run it with `node release.mjs`:
 
 ```text
-Refunding $20 for pay_1
-[ 'succeeded', 'no refund' ]
+2.1.0 [ 'web still uses parse()' ]
+Publishing 2.1.1
+2.1.1 succeeded
 ```
+
+The [examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) go further: agents repair their own code, a worker is killed halfway through a backfill, an incident raises new questions, and a cloud never replies.
 
 To run an action from your own code, without a swarm, use [`createParade()`](https://parade.method.computer/write-an-action#send-a-request).
 
@@ -89,7 +97,7 @@ The example keeps everything in memory, and forgets it when the process ends. Be
 
 - **Save your swarms.** Use [`postgresStreams()`](https://parade.method.computer/postgres) instead of `memoryStreams()`. If you'd rather not use Postgres, [`ursulaStreams()`](https://parade.method.computer/ursula) works with an [Ursula](https://github.com/tonbo-io/ursula) server.
 - **Save single actions.** With `createParade()`, use [`postgresStore()`](https://parade.method.computer/database).
-- **Pass the key on.** `execute` gets an `idempotencyKey` in its second argument. Give it to your payment or email provider, so that the provider can ignore a repeated call.
+- **Pass the key on.** `execute` gets an `idempotencyKey` in its second argument. Give it to the service you call, so that the service can ignore a repeated call.
 - **Check every `unknown`.** An action gets this status when a crash or an error hides whether it happened. In a swarm, [`recover`](https://parade.method.computer/crashes) can look it up first.
 
 ## Documentation
