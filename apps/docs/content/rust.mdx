@@ -165,17 +165,18 @@ async fn answer(swarm: &Swarm, approval_id: &str) -> Result<Approved, parade::Er
 
 ## Differences from TypeScript
 
-| TypeScript                        | Rust                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `input` is a schema               | The type of the input is the schema.                                                                                     |
-| `knownFailure(error)`             | `ActionError::known(error)`. A panic gives `Status::Unknown`.                                                            |
-| `context.signal`                  | There is none. An action that has started runs to its end.                                                               |
-| `task.signal`                     | There is none. The agent stops at its next `await`.                                                                      |
-| `createParade({ store })`         | `.store(…)` takes `Store::memory()` or `Store::postgres(pool)`. It can't take your own.                                  |
-| `createParade({ timeoutMs })`     | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
-| `task.step(name, work, { cost })` | `task.step_with_cost(name, cost, work)`                                                                                  |
-| `Streams` can be your own         | Only `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` work.                                                   |
-| `ursulaStreams({ headers })`      | `Ursula::with_headers(…)`                                                                                                |
+| TypeScript                           | Rust                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `input` is a schema                  | The type of the input is the schema.                                                                                     |
+| `knownFailure(error)`                | `ActionError::known(error)`. A panic gives `Status::Unknown`.                                                            |
+| `context.signal`                     | There is none. An action that has started runs to its end.                                                               |
+| `task.signal`                        | There is none. The agent stops at its next `await`.                                                                      |
+| `createParade({ store })`            | `.store(…)` takes `Store::memory()` or `Store::postgres(pool)`. It can't take your own.                                  |
+| `createParade({ timeoutMs })`        | Put `tokio::time::timeout` around `parade.execute()`. An action that has started still finishes, and its result is kept. |
+| `task.step(name, work, { cost })`    | `task.step_with_cost(name, cost, work)`                                                                                  |
+| `throw tryLater(error, { afterMs })` | `Err(TryLater::new(error, after).into())`                                                                                |
+| `Streams` can be your own            | Only `Streams::memory()`, `Streams::postgres(pool)` and `Ursula` work.                                                   |
+| `ursulaStreams({ headers })`         | `Ursula::with_headers(…)`                                                                                                |
 
 ## Mixed swarms
 

@@ -69,7 +69,7 @@ If a step costs more than what's left of the budget, its task fails. Other tasks
 
 ## Set the concurrency
 
-`concurrency` is how many tasks a worker does at the same time. It's 10 unless you set it. An agent that waits for a model uses little of your server, so you can often raise it a lot. Watch your model provider's rate limit.
+`concurrency` is how many tasks a worker does at the same time. It's 10 unless you set it. An agent that waits for a model uses little of your server, so you can often raise it a lot. If your model provider then says that it's too busy, [let the step wait](/write-an-agent#wait-for-a-busy-model).
 
 Be careful with work that keeps the processor busy. A worker has to show every few seconds that it's alive, and it can't do that while your code blocks the process. After 10 to 15 seconds without a sign, other workers take its tasks. Move such work to a [worker thread](https://nodejs.org/api/worker_threads.html), or raise `silentAfterMs` on every worker.
 

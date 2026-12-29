@@ -50,6 +50,7 @@ declare global {
     chooseAmount(message: string): Promise<number>;
     refund(input: RefundInput, options: Options): Promise<Refund>;
   }): Package.Agent<Ticket, string>;
+  function isTooBusy(error: unknown): boolean;
   function askManager(request: { capability: string }): Promise<{ approved: boolean }>;
   function askInChat(text: string, input: unknown): Promise<string>;
   function postInChat(message: { text: string; input: unknown; approvalId: string }): Promise<void>;

@@ -126,3 +126,24 @@ try {
 ```
 
 You can't catch a step that runs longer than [`stepTimeoutMs`](/run-workers#set-a-time-limit), or one that the budget can't pay for. To use another model when the first one is slow, set a shorter time limit in your model's client.
+
+## Wait for a busy model
+
+A model can be too busy to answer for a while. Throw `tryLater()` in the step, and the task waits and then tries the step again. You need a version later than 0.4.4, [on every worker](/deploy#update-parade).
+
+```ts
+import { tryLater } from "@mthd/parade";
+
+const answer = await task.step("ask", async () => {
+  try {
+    return await askModel(messages, task.signal);
+  } catch (error) {
+    if (isTooBusy(error)) throw tryLater(error, { afterMs: 30_000 });
+    throw error;
+  }
+});
+```
+
+`isTooBusy` is your own function, which knows the errors of your model's client. Waiting doesn't count as a failure, and takes nothing from the budget. The worker does other tasks in the meantime.
+
+The step can wait for one hour in total, unless you set `forAtMostMs`. After that, it throws the error that you gave to `tryLater()`, and you can catch it to use another model.

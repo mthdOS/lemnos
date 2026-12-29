@@ -59,6 +59,22 @@ type TaskOutcome<Result> =
 | `delegate()` | Gives each input to the agent, and returns when all of them have ended. An empty list costs nothing.                      |
 | `signal`     | Aborts when this worker has to stop working on the task.                                                                  |
 
+## tryLater()
+
+Makes the error that a step throws when its work [can't be done yet](/write-an-agent#wait-for-a-busy-model). It's in versions later than 0.4.4.
+
+```ts signature
+function tryLater(
+  cause: unknown,
+  options: { readonly afterMs: number; readonly forAtMostMs?: number },
+): Error;
+```
+
+| Option        | Default            | What it sets                                                      |
+| ------------- | ------------------ | ----------------------------------------------------------------- |
+| `afterMs`     |                    | How long the task waits, at least, before it tries the step again |
+| `forAtMostMs` | 3,600,000 (1 hour) | How long the step may wait in total before it throws `cause`      |
+
 ## createSwarm()
 
 Creates a swarm from your agents and the streams that keep its state.
