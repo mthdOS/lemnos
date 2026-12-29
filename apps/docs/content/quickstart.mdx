@@ -4,10 +4,10 @@ Write a refund action with its rules, run it, and let a swarm use it. Everything
 
 ## Install
 
-You need Node.js 22 or newer, and [Bun](https://bun.sh) to install the packages.
+You need Node.js 22 or newer.
 
-```bash
-bun add @mthd/parade zod
+```npm
+npm install @mthd/parade zod
 ```
 
 ## Write an action
@@ -58,7 +58,7 @@ await refund("support_ana", "request-2", { paymentId: "pay_2", amount: 5000 }); 
 await refund("visitor_bob", "request-3", { paymentId: "pay_3", amount: 50 }); // not allowed
 ```
 
-Run it with `node refund.mjs`:
+Run it with `node refund.mjs`. If you use Yarn's Plug'n'Play, run `yarn node refund.mjs` instead:
 
 ```text
   (sending back $50)
