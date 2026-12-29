@@ -188,7 +188,7 @@ A place is the name of a limit, or that name with a key after a colon. Each key 
 - It keeps them until it succeeds or fails for good. Waiting for a person, for delegated tasks or for a new worker doesn't release them.
 - Tasks take limits in the order you list them. A delegated task can only need limits that come after those of the tasks waiting for it. If it needs an earlier one, the task that delegates it fails.
 
-The first size that a swarm uses counts for all workers. A worker with another size reports it through [`onError`](/run-workers#log-errors).
+The first size that a swarm uses counts for all workers, until you [change the limit](#change-a-limit). A worker with another size reports it through [`onError`](/run-workers#log-errors).
 
 A place doesn't stop work that has begun. A frozen worker can finish its step after another worker has taken over the task.
 
@@ -225,3 +225,17 @@ At most 20 fixes are proposed at once, and at most five start per second. Starts
 - Keep [`tryLater()`](#wait-for-a-busy-model) for calls that the provider still refuses.
 
 A limit is either for tasks or for steps. Actions in `act()` can't need one.
+
+## Change a limit
+
+Call `setLimits()` once to change a limit for all workers while they run. This requires a version later than 0.4.4 [in every process](/deploy#update-parade).
+
+```ts
+await swarm.setLimits({ model: { calls: 5, perSecond: 1 } });
+```
+
+Any process that creates the swarm with the same limits can call it. Steps that already wait follow the new limit. Tasks and steps that have a place keep it, so a lower limit holds once enough of them finish.
+
+The change lasts until the next one, even if every worker restarts. Change the number in your code too. Otherwise each worker that starts reports the difference through [`onError`](/run-workers#log-errors).
+
+A limit for tasks can't become one for steps, or the reverse.

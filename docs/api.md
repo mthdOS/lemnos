@@ -463,6 +463,11 @@ export type Swarm = {
     outcome(options?: { readonly signal?: AbortSignal }): Promise<RunOutcome<Result>>;
   }>;
   decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
+  setLimits(
+    limits: Readonly<
+      Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
+    >,
+  ): Promise<void>;
   work(options?: {
     readonly concurrency?: number;
     readonly stepTimeoutMs?: number;
@@ -515,7 +520,7 @@ A place is the name of a limit, such as `checks`, or that name and a key, such a
 - It keeps them until it settles, also while it waits for a person or for its helpers, and when its worker dies. A task that fails for good gives them back at once.
 - Tasks take the limits in the order in which `limits` lists them. A helper may only need limits that come after those of every task that waits for it. Otherwise the delegating task settles as `failed`, because the two could wait for each other forever.
 - `needs` is called once, where the task is created: in `start()` or `delegate()`. That swarm must have the limits that it names, or the call fails with `ParadeConfigurationError`.
-- The size that is used first counts for every worker. A worker that was given another one reports that to `onError`.
+- The size that is used first counts for every worker, until `setLimits()` changes it. A worker that starts with another one reports that to `onError`.
 
 The name of a limit is a letter, and then at most 99 letters, digits, `-` or `_`. A number of tasks or calls is a whole number above 0, and `perSecond` any number above 0.
 
@@ -540,6 +545,14 @@ const plan = await task.step("plan", () => askModel(change), { needs: ["model"] 
 - A limit is for tasks or for steps, not both. An agent that needs a limit for calls, or a step that needs one for tasks, gets a `ParadeConfigurationError`. `act()` cannot need a limit.
 
 A place says who may work, and does not stop work that has begun. A worker that was frozen can still be in the middle of a step when another one has taken over its task. Parade does not check what a task really touches.
+
+`setLimits()` changes limits for all workers while they run:
+
+```ts
+await swarm.setLimits({ model: { calls: 5, perSecond: 1 } });
+```
+
+Any process can call it that has created the swarm with these limits. Limits that it does not name stay as they are, and one that it names is replaced as a whole: without `perSecond`, there is no limit per second any more. Whatever has a place keeps it, so a lower number holds once enough tasks or steps are done. The change stays until the next one, also when all workers restart. To change a number for good, change it in the code too. A limit for tasks cannot become one for steps, or the other way round.
 
 Update every process that starts runs or works on them before you use limits. A worker of version 0.4.4 leaves such a run to others.
 
@@ -748,4 +761,5 @@ let outcome = run.outcome().await?;
 - A step returns `TryLater::new(cause, after)` as its error in place of throwing `tryLater()`. `.for_at_most(limit)` sets the limit.
 - `Swarm::builder(streams).limit(name, places)` adds one shared limit, and `Agent::new(name, run).needs(|input| …)` says what its tasks take.
 - `.call_limit(name, calls)` and `.calls_per_second(name, calls)` add a limit for steps, and `task.step_with(name, StepOptions { needs, ..StepOptions::default() }, work)` needs one.
+- `swarm.set_limit(name, places)` and `swarm.set_call_limit(name, calls, per_second)` take the place of `setLimits()`.
 - To share a swarm, both languages must use the same agent names, capability names, and JSON.

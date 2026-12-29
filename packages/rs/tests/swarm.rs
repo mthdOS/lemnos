@@ -171,6 +171,16 @@ async fn a_limit_for_calls_counts_them_over_all_workers() {
     assert_eq!(outcome.result.unwrap(), 20);
     assert!(calling.lock().unwrap().1 <= 2);
     assert!(started.elapsed() > Duration::from_millis(370));
+
+    swarm.set_call_limit("model", Some(8), None).await.unwrap();
+    let more = RunRequest { run_id: "more".into(), ..request((0..40).collect()) };
+    let run = swarm.start(&lead, more).await.unwrap();
+    let outcome = timeout(Duration::from_secs(8), run.outcome()).await.expect("the run ends");
+    assert_eq!(outcome.unwrap().result.unwrap(), 40);
+    assert!((3..=8).contains(&calling.lock().unwrap().1));
+    assert!(swarm.set_call_limit("model", None, None).await.is_err());
+    assert!(swarm.set_limit("model", 1).await.is_err());
+    assert!(swarm.set_limit("other", 1).await.is_err());
     for worker in workers {
         worker.stop().await;
     }

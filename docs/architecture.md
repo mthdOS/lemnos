@@ -112,6 +112,7 @@ What happens when something goes wrong:
 | Another server of an Ursula cluster takes over a stream | Ursula does not end the old connection. A process that writes to the run notices within about 2 seconds. Any other can take up to 30 seconds to see something new there, such as a task, an answer to an approval, or the result in `run.outcome()`. |
 | An action waits for a person | The task waits without a worker. The answer, or its expiry, makes it ready again. |
 | A task has places of shared limits, and its worker dies | The task keeps them, and the next worker continues with them. |
+| A limit is lowered while it is in use | Whatever has a place keeps it. Nobody gets one until few enough are left. |
 | A step has a place for a call, and its worker dies | The others give the place back once the worker has been silent for too long. |
 | A worker dies before it has asked for places or given them back | The other workers notice at their next sign of life, and do it. |
 | A worker is stopped with `stop()` | It hands its tasks back at their next step. |

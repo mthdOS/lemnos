@@ -122,7 +122,13 @@ const spawnWorker = () => {
   });
 };
 const workers: ChildProcess[] = Array.from({ length: Number(options.workers) }, spawnWorker);
-const counts = { workersKilled: 0, workersFrozen: 0, serverKilled: 0, decided: 0 };
+const counts = {
+  workersKilled: 0,
+  workersFrozen: 0,
+  serverKilled: 0,
+  limitsChanged: 0,
+  decided: 0,
+};
 let over = false;
 
 async function killWorkers(): Promise<void> {
@@ -156,6 +162,15 @@ async function killServer(container: string): Promise<void> {
   }
 }
 
+/** At times the model accepts next to nothing. */
+async function changeLimits(): Promise<void> {
+  for (let isLow = true; !over; isLow = !isLow) {
+    await pause(isLow ? 4_000 : 1_000);
+    await swarm.setLimits({ model: isLow ? { calls: 2, perSecond: 1 } : LIMITS.model });
+    counts.limitsChanged += 1;
+  }
+}
+
 /** People take their time, answer twice, and forget some requests. */
 async function answerApprovals(): Promise<void> {
   while (!over) {
@@ -186,6 +201,7 @@ async function answerApprovals(): Promise<void> {
 const chaos = Promise.all([
   answerApprovals(),
   killWorkers(),
+  changeLimits(),
   options.container === undefined ? undefined : killServer(options.container),
 ]);
 const deadline = AbortSignal.timeout(120_000);

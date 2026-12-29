@@ -6,7 +6,7 @@ import { writerOf, type Streams } from "../streams/streams.ts";
 import { agentDefinition, type Agent, type TaskOutcome } from "./agent.ts";
 import { decide, type SwarmApproveHandler, type SwarmDecision } from "./approval.ts";
 import { loadOutcome } from "./attempt.ts";
-import { limitsOf, placesFor } from "./limits.ts";
+import { changedLimits, limitsOf, placesFor, type Sizes } from "./limits.ts";
 import { LIMITS_STREAM, RUNS_STREAM, runStream, stringify, type Child } from "./protocol.ts";
 import { startWorker, type Worker, type WorkerOptions } from "./worker.ts";
 
@@ -26,11 +26,9 @@ export type SwarmOptions = {
    * many may start in a second.
    *
    * Tasks take the limits in this order. What is used first counts for every
-   * worker.
+   * worker, until `setLimits()` changes it.
    */
-  readonly limits?: Readonly<
-    Record<string, number | { readonly calls?: number; readonly perSecond?: number }>
-  >;
+  readonly limits?: Sizes;
 };
 
 export type RunRequest<Input> = {
@@ -72,6 +70,12 @@ export type Swarm = {
    * the returned one is that. Asking again after an error is safe.
    */
   decide(decision: SwarmDecision): Promise<{ readonly approved: boolean }>;
+  /**
+   * Gives some of the limits new sizes, for all workers and while they run.
+   * Whatever has a place keeps it, so a lower limit holds once enough of them
+   * have finished. The other limits stay as they are.
+   */
+  setLimits(limits: Sizes): Promise<void>;
   /** Starts working on tasks in this process. */
   work(options?: WorkerOptions): Worker;
 };
@@ -133,6 +137,17 @@ export function createSwarm(options: SwarmOptions): Swarm {
     },
 
     decide: (decision) => decide(streams, decision),
+
+    async setLimits(sizes) {
+      const changed = changedLimits(sizes, limits);
+      if (changed.length === 0) return;
+      // A limit that nobody has used yet could not be changed.
+      const lines = [
+        { type: "declare", limits },
+        { type: "change", op: crypto.randomUUID(), limits: changed },
+      ];
+      await streams.append(LIMITS_STREAM, lines);
+    },
 
     work({
       concurrency = 10,

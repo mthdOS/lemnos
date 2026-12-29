@@ -24,11 +24,28 @@ pub(super) fn checked(limits: Vec<Limit>) -> Result<Limits, ConfigurationError> 
         if tasks.or(*calls) == Some(0) || is_too_slow {
             return Err(refused(format!("The limit \"{name}\" must be greater than 0.")));
         }
+        if tasks.is_none() && calls.is_none() && per_second.is_none() {
+            let message = format!("The limit \"{name}\" must count calls at once or per second.");
+            return Err(refused(message));
+        }
         if !names.insert(name) {
             return Err(refused(format!("The limit \"{name}\" was given twice.")));
         }
     }
     Ok(Arc::new(limits))
+}
+
+/// A new size for one of a swarm's limits. What the limit is for cannot change.
+pub(super) fn changed(limit: Limit, limits: &Limits) -> Result<Limits, ConfigurationError> {
+    let name = &limit.name;
+    let Some(own) = limits.iter().find(|own| own.name == *name) else {
+        return Err(refused(format!("The swarm was given no limit \"{name}\" to change.")));
+    };
+    if own.tasks.is_some() != limit.tasks.is_some() {
+        let used_for = if own.tasks.is_some() { "tasks" } else { "calls" };
+        return Err(refused(format!("The limit \"{name}\" is for {used_for}, and must stay so.")));
+    }
+    checked(vec![limit])
 }
 
 /// The places that a new task must have before it starts.

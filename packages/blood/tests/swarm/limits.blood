@@ -6,7 +6,7 @@ priv fn give_back(task: str) -> Line { .GiveBack { run: "r", task: task.clone() 
 /// One task per file, and two checks at once.
 priv fn after(lines: Vec<Line>) -> Limits {
     let limits = Limits.new()
-    limits.apply(.Declare([Limit { name: "file", tasks: .Some(1), calls: .None, per_second: .None }, Limit { name: "checks", tasks: .Some(2), calls: .None, per_second: .None }]))
+    limits.apply(.Declare { limits: [Limit { name: "file", tasks: .Some(1), calls: .None, per_second: .None }, Limit { name: "checks", tasks: .Some(2), calls: .None, per_second: .None }] })
     for line in lines { limits.apply(line) }
     limits
 }
@@ -53,7 +53,7 @@ test "a task that waits for a file keeps no check from others" {
 test "lines that come twice or too late change nothing" {
     let limits = after([ask("a", ["file:x"]), ask("a", ["file:y"]), give_back("a"), give_back("a"), ask("a", ["file:x"]), ask("b", ["file:x"]), ask("c", ["file:y"])])
     assert served(limits) == ["b", "c"]
-    limits.apply(.Declare([Limit { name: "file", tasks: .Some(9), calls: .None, per_second: .None }]))
+    limits.apply(.Declare { limits: [Limit { name: "file", tasks: .Some(9), calls: .None, per_second: .None }] })
     limits.apply(ask("d", ["file:x"]))
     assert served(limits) == ["b", "c"]
 }
@@ -61,7 +61,7 @@ test "lines that come twice or too late change nothing" {
 test "a run that ends gives back everything, and never asks again" {
     let limits = after([ask("a", ["file:x"]), ask("b", ["file:x"]), .Ask { run: "other", task: "a", places: ["file:x"] }])
     limits.apply(.Close("r"))
-    assert limits.wait_of("other", "a").is_some() && limits.unsettled("r").is_empty()
+    assert limits.start_of("other", "a").is_some() && limits.unsettled("r").is_empty()
     limits.apply(.Close("other"))
     assert limits.has_asked("r", "c")
     limits.apply(ask("c", ["file:x"]))
@@ -71,7 +71,7 @@ test "a run that ends gives back everything, and never asks again" {
 test "asking for a limit that nobody has declared counts for nobody" {
     let limits = after([ask("a", ["model"])])
     assert !limits.has_asked("r", "a")
-    limits.apply(.Declare([Limit { name: "model", tasks: .Some(1), calls: .None, per_second: .None }]))
+    limits.apply(.Declare { limits: [Limit { name: "model", tasks: .Some(1), calls: .None, per_second: .None }] })
     limits.apply(ask("a", ["model"]))
     assert served(limits) == ["a"]
 }
@@ -107,11 +107,11 @@ test "limits hold in any order, and everyone gets a turn" {
 }
 
 /// How long each of these calls must wait. Ten may start in a second.
-priv fn waits(limits: Limits, calls: Vec<str>) -> Vec<Option<f64>> { calls.map { call => limits.wait_of("r", call) } }
+priv fn waits(limits: Limits, calls: Vec<str>) -> Vec<Option<f64>> { calls.map { call => limits.start_of("r", call).map { move start => std.num.max(0.0, start - limits.passed) } } }
 
 test "calls start evenly over a second, however far apart the clocks of the workers are" {
     let limits = Limits.new()
-    limits.apply(.Declare([Limit { name: "model", tasks: .None, calls: .None, per_second: .Some(10.0) }]))
+    limits.apply(.Declare { limits: [Limit { name: "model", tasks: .None, calls: .None, per_second: .Some(10.0) }] })
     for line in [Line.Time { worker: "v", at: 5e9 }, ask("a", ["model"]), ask("b", ["model"]), .Time { worker: "w", at: 7.0 }, ask("c", ["model"])] { limits.apply(line) }
     assert waits(limits, ["a", "b", "c"]) == [.Some(0.0), .Some(100.0), .Some(200.0)]
     for line in [Line.Time { worker: "w", at: 257.0 }, ask("d", ["model"]), .Time { worker: "v", at: 5e9 + 100.0 }, ask("e", ["model"])] { limits.apply(line) }
@@ -119,4 +119,45 @@ test "calls start evenly over a second, however far apart the clocks of the work
     // Time in which nobody called is not saved up.
     for line in [Line.Time { worker: "v", at: 5e9 + 9000.0 }, ask("f", ["model"]), ask("g", ["model"])] { limits.apply(line) }
     assert waits(limits, ["f", "g"]) == [.Some(0.0), .Some(100.0)]
+}
+
+priv fn change(op: str, limit: Limit) -> Line { .Change { op: op.clone(), limits: [limit.clone()] } }
+
+test "a changed size counts from then on, and nobody loses a place" {
+    let limits = after([ask("a", ["checks"]), ask("b", ["checks"]), ask("c", ["checks"]), ask("d", ["checks"]), ask("e", ["checks"])])
+    let checks = Limit { name: "checks", tasks: .Some(4), calls: .None, per_second: .None }
+    limits.apply(change("1", checks))
+    assert served(limits) == ["a", "b", "c", "d"]
+    limits.apply(change("2", Limit { name: "checks", tasks: .Some(1), calls: .None, per_second: .None }))
+    // A line that arrives a second time must not bring the old size back.
+    limits.apply(change("1", checks))
+    for task in ["a", "b", "c"] {
+        limits.apply(give_back(task))
+        assert !served(limits).contains("e")
+    }
+    limits.apply(give_back("d"))
+    assert served(limits) == ["e"]
+}
+
+test "a changed rate also counts for calls that wait for their start" {
+    let slow = Limit { name: "model", tasks: .None, calls: .None, per_second: .Some(1.0) }
+    let waiting = Limits.new()
+    waiting.apply(.Declare { limits: [slow.clone()] })
+    for line in [Line.Time { worker: "w", at: 0.0 }, ask("a", ["model"]), ask("b", ["model"]), ask("c", ["model"]), .Time { worker: "w", at: 500.0 }] { waiting.apply(line) }
+    assert waits(waiting, ["a", "b", "c"]) == [.Some(0.0), .Some(500.0), .Some(1500.0)]
+    waiting.apply(change("1", Limit { name: "model", tasks: .None, calls: .None, per_second: .Some(10.0) }))
+    waiting.apply(ask("d", ["model"]))
+    assert waits(waiting, ["a", "b", "c", "d"]) == [.Some(0.0), .Some(0.0), .Some(100.0), .Some(200.0)]
+    waiting.apply(change("2", slow))
+    assert waits(waiting, ["c", "d"]) == [.Some(1000.0), .Some(2000.0)]
+    waiting.apply(change("3", Limit { name: "model", tasks: .None, calls: .Some(9), per_second: .None }))
+    assert waits(waiting, ["c", "d"]) == [.Some(0.0), .Some(0.0)]
+}
+
+test "a limit for tasks cannot become one for calls" {
+    let limits = after([])
+    let known = limits.known.clone()
+    limits.apply(change("1", Limit { name: "checks", tasks: .None, calls: .Some(9), per_second: .None }))
+    limits.apply(change("2", Limit { name: "other", tasks: .Some(9), calls: .None, per_second: .None }))
+    assert limits.known == known
 }

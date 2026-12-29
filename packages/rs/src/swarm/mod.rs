@@ -26,7 +26,7 @@ use crate::{
 };
 use agent::{Agent, Failure, Start, load};
 use attempt::Shared;
-use limits::{Limits, checked, declare, places_for};
+use limits::{Limits, changed, checked, declare, places_for};
 use protocol::{Child, Limit, Settled};
 use worker::{Agents, Worker, WorkerOptions, start_worker};
 
@@ -252,6 +252,32 @@ impl Swarm {
         let lines = self.streams.read(stream, None).await?.events;
         let asked = json!({ "approvalId": approval_id, "lines": lines });
         Ok(Machine::new(Kind::Approval)?.step(&asked)?)
+    }
+
+    /// Gives a limit for tasks a new size, for all workers and while they run. Whatever has a
+    /// place keeps it, so a lower limit holds once enough tasks have settled.
+    pub async fn set_limit(&self, name: &str, places: u64) -> Result<(), Error> {
+        self.change(Limit { name: name.into(), tasks: Some(places), ..Limit::default() }).await
+    }
+
+    /// The same for a limit for calls: how many at once, and how many may start in a second.
+    /// `None` means any number.
+    pub async fn set_call_limit(
+        &self,
+        name: &str,
+        calls: Option<u64>,
+        per_second: Option<f64>,
+    ) -> Result<(), Error> {
+        self.change(Limit { name: name.into(), tasks: None, calls, per_second }).await
+    }
+
+    async fn change(&self, limit: Limit) -> Result<(), Error> {
+        let limits = changed(limit, &self.limits)?;
+        let op = uuid::Uuid::new_v4().to_string();
+        let change = json!({ "type": "change", "op": op, "limits": *limits });
+        // A limit that nobody has used yet could not be changed.
+        self.streams.append(LIMITS_STREAM, vec![declare(&self.limits), change]).await?;
+        Ok(())
     }
 
     /// Starts working on tasks in this process. Must be called inside a Tokio runtime.

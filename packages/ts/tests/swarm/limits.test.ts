@@ -203,6 +203,31 @@ describe("the size of a limit", () => {
     await Promise.all([first.stop(), worker.stop()]);
   });
 
+  it("can be changed before anyone has used it, and stays so", async () => {
+    const streams = memoryStreams();
+    const { most, visit } = crowd();
+    const { edit, lead, swarm } = editors(streams, visit);
+    await swarm.setLimits({ file: 3 });
+    const errors: unknown[] = [];
+    const later = createSwarm({ streams, agents: [lead, edit], limits: { file: 3 } });
+    const worker = later.work({ ...FAST, onError: (error) => errors.push(error) });
+    const input = { files: Array.from({ length: 9 }, () => "x") };
+    const run = await swarm.start(lead, { ...REQUEST, runId: "r", input });
+    expect(await run.outcome()).toMatchObject({ status: "succeeded" });
+    expect(most["x"]).toBe(3);
+    expect(errors).toEqual([]);
+    await worker.stop();
+  });
+
+  it("can only be changed to one that could work", async () => {
+    const limits = { file: 1, model: { calls: 1 } };
+    const swarm = createSwarm({ streams: memoryStreams(), agents: [], limits });
+    await expect(swarm.setLimits({ file: 0 })).rejects.toThrow("must be a whole number");
+    await expect(swarm.setLimits({ files: 2 })).rejects.toThrow('no limit "files" to change');
+    await expect(swarm.setLimits({ file: { calls: 2 } })).rejects.toThrow("is for tasks");
+    await expect(swarm.setLimits({ model: 2 })).rejects.toThrow("is for calls");
+  });
+
   it("must be a whole number, under a name that can stand before a key", () => {
     const create = (limits: Record<string, number>) => () =>
       createSwarm({ streams: memoryStreams(), agents: [], limits });

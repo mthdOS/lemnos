@@ -75,6 +75,7 @@ priv fn Swarm.advance(mut swarm: Swarm) {
     if swarm.members.len() < 3 { swarm.join() }
     let .Some(member) = swarm.members.try_remove(swarm.random.below(swarm.members.len())) else { return }
     if swarm.chance(1) { return }
+    if swarm.random.below(200) == 0 { swarm.change_limits() }
     match swarm.random.below(8) {
         0 | 1 => {
             // A worker reads each stream at its own pace.
@@ -86,6 +87,16 @@ priv fn Swarm.advance(mut swarm: Swarm) {
         _ => if !member.jobs.is_empty() && member.jobs.try_remove(swarm.random.below(member.jobs.len())) is .Some(job) { swarm.perform(mut member, job) }
     }
     swarm.members.push(member)
+}
+
+/// Somebody gives the checks and the model other sizes, and sometimes an old change arrives again.
+priv fn Swarm.change_limits(mut swarm: Swarm) {
+    let (count, rate) = (1 + swarm.random.below(2), 5.0 * (1 + swarm.random.below(9)).to_f64())
+    let model = parade.limits.Limit { name: "model", tasks: .None, calls: .Some(count), per_second: if swarm.random.below(4) == 0 { .None } else { .Some(rate) } }
+    let checks = parade.limits.Limit { name: "checks", tasks: .Some(count), calls: .None, per_second: .None }
+    let line = parade.limits.Line.Change { op: "${swarm.limits.len() / (1 + swarm.random.below(2))}", limits: [checks, model] }
+    swarm.places.apply(line)
+    swarm.limits.push(line)
 }
 
 priv fn Swarm.read(mut swarm: Swarm, mut member: Member, stream: str) {
@@ -219,7 +230,7 @@ priv fn follower() -> parade.worker.Worker {
     let worker = parade.worker.Worker.new()
     let _ = worker.step(.Begin(parade.worker.Setup { worker: "w", agents: ["lead", "check"], limits: limits(), concurrency: 9, silent_after_ms: 1000.0, seed: 1 }))
     let _ = worker.step(.Wrote { stream: "limits", error: .None })
-    let _ = worker.step(.Limited(.Read([.Declare(limits())])))
+    let _ = worker.step(.Limited(.Read([.Declare { limits: limits() }])))
     let _ = worker.step(.Listed(.Read([parade.worker.Listed { change: .Started, run: "r" }])))
     worker
 }
@@ -271,13 +282,30 @@ test "after limits that a worker cannot read, it starts no task that needs one" 
     assert worker.step(.Limited(.Read([ask("0", "file:x")]))) == []
 }
 
-test "a worker says so when its size of a limit does not count" {
-    let later = parade.worker.Worker.new()
-    let _ = later.step(.Begin(parade.worker.Setup { worker: "v", agents: [], limits: [parade.limits.Limit { name: "checks", tasks: .Some(9), calls: .None, per_second: .None }], concurrency: 1, silent_after_ms: 1000.0, seed: 1 }))
+/// What a worker that starts with nine checks says about the limits that it finds.
+priv fn complaints(before: Vec<parade.limits.Line>, after: Vec<parade.limits.Line>) -> Vec<str> {
+    let worker = parade.worker.Worker.new()
+    let own: Vec<parade.limits.Limit> = [nine_checks()]
+    let _ = worker.step(.Begin(parade.worker.Setup { worker: "v", agents: [], limits: own.clone(), concurrency: 1, silent_after_ms: 1000.0, seed: 1 }))
     let reports: Vec<str> = []
-    for ask in later.step(.Limited(.Read([.Declare(limits())]))) { if ask is .Report(error) { reports.push(error.message.clone()) } }
+    let lines = before.clone()
+    lines.push(.Declare { limits: own, worker: "v" })
+    lines.append_cloned(after)
+    // It makes no difference how many lines come at once.
+    for line in lines { for ask in worker.step(.Limited(.Read([line.clone()]))) { if ask is .Report(error) { reports.push(error.message.clone()) } } }
+    reports
+}
+
+priv fn nine_checks() -> parade.limits.Limit { parade.limits.Limit { name: "checks", tasks: .Some(9), calls: .None, per_second: .None } }
+
+test "a worker says so when its size of a limit does not count, and not when the limit is changed later" {
+    let old = parade.limits.Line.Declare { limits: limits() }
+    let to_nine = parade.limits.Line.Change { op: "1", limits: [nine_checks()] }
+    let to_two = parade.limits.Line.Change { op: "2", limits: limits() }
+    let reports = complaints([old.clone()], [])
     assert reports.len() == 1 && reports[0].contains("\"checks\" is 2 tasks at once")
-    assert later.step(.Limited(.Read([.Declare(limits())]))) == []
+    assert complaints([old, to_nine], []).is_empty()
+    assert complaints([], [to_two]).is_empty()
 }
 
 test "a worker that can no longer read who has places leaves the run to others" {
