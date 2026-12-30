@@ -116,20 +116,23 @@ try {
     stdio: "inherit",
   });
 
-  // The README's examples build on each other, and say what they print.
-  const readme = readFileSync(join(packageDirectory, "README.md"), "utf8");
-  const blocks = (language: string) =>
-    [...readme.matchAll(new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "gs"))].map(
-      (match) => match[1]!,
-    );
-  writeFileSync(join(temporaryDirectory, "example.mjs"), blocks("js").join("\n"));
-  const printed = execFileSync("node", ["example.mjs"], {
+  // Run the same blocks a reader copies from the installed package.
+  const readme = readFileSync(
+    join(temporaryDirectory, "node_modules/@mthd/parade/README.md"),
+    "utf8",
+  );
+  const snippets = [...readme.matchAll(/^```js\n(.*?)^```/gms)];
+  const expected = readme.match(/^```text\n(.*?)^```/ms)?.[1];
+  if (!snippets.length || !expected) throw new Error("Missing README example or output.");
+  const example = join(temporaryDirectory, "eval.mjs");
+  writeFileSync(example, snippets.map(([, code]) => code).join("\n"));
+  const printed = execFileSync("node", [example], {
     cwd: temporaryDirectory,
     encoding: "utf8",
+    timeout: 60_000,
   });
-  const promised = blocks("text").join("");
-  if (promised === "" || printed !== promised) {
-    throw new Error(`The README promises:\n${promised}\nbut its examples print:\n${printed}`);
+  if (printed !== expected) {
+    throw new Error(`README example printed:\n${printed}Expected:\n${expected}`);
   }
   execFileSync(
     "node",

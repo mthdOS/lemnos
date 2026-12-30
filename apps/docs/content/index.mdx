@@ -1,10 +1,12 @@
 # Introduction
 
-Parade is a framework for running agent swarms on your compute.
+Parade runs agent swarms on your own infrastructure.
 
-Write each agent as a function. Agents can delegate tasks to one another. Workers claim tasks and save step results. All tasks in a run share one budget.
+An **agent** is a function that handles one **task**. It can delegate work to other agents. The initial task and all its descendants form a **run** and share one budget.
 
-With durable storage, another worker can replay an interrupted task. Here, a lead checks every package that uses a library before it publishes a new version of the library. If its server stops halfway, the finished checks are reused.
+**Workers** claim tasks and save completed steps. With durable storage, another worker can restart an interrupted function and reuse those results. Code between steps runs again.
+
+For example, a lead agent delegates one check per package. It waits for every result before deciding whether to publish the library.
 
 ```ts
 import { agent } from "@mthd/parade";
@@ -29,7 +31,7 @@ const lead = agent({
 });
 ```
 
-The `checker` agent runs the tests of one package and returns the problem, or `null`. A check that fails for good counts as a missing answer, and blocks the release too.
+Each `checker` returns `null` if the tests pass or a description of the problem. The lead blocks publication if any checker reports a problem or fails to finish successfully.
 
 Use `task.act()` for [actions](/write-an-action) such as publishing. Parade checks authorization and any required approval before execution. A lost response can leave the outcome [`unknown`](/crashes).
 

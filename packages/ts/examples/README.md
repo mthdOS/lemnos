@@ -1,6 +1,10 @@
 # Examples
 
-Four jobs that go wrong in production, each in its own way:
+## Evaluate a coding agent
+
+The [evaluation guide](eval) covers the 3,000-trial scheduling check, worker recovery and connecting a model and test runner. Commands below run from this directory after `npm install` on Node.js 22.18 or later.
+
+## Other examples
 
 | Example                                               | The hard part                                              |
 | ----------------------------------------------------- | ---------------------------------------------------------- |
@@ -241,6 +245,53 @@ The last three lines are the same action behind a button, without a swarm. A sec
 - **What stays yours:** knowing which errors prove that nothing happened, a lookup, and the operator. Parade can't promise that something outside happens exactly once.
 
 _Based on [Stripe's article about idempotency](https://stripe.com/blog/idempotency): a connection can break after the call succeeded. The clusters are ours._
+
+## Evaluation checks
+
+These checks use test adapters. The first compares two builds on two issues. One issue loses a pass despite the higher total.
+
+```bash
+node eval/run.mjs
+```
+
+```text
+stable 4/6 | next 5/6
+Review preserve-timeout: 3/3 -> 2/3
+Solves: 12 | Grades: 12 | Budget: 36/48
+```
+
+A grader that never returns a verdict for one trial keeps the comparison incomplete.
+
+```bash
+node eval/run.mjs outage
+```
+
+```text
+Incomplete: 1 ungraded trial(s). Scores withheld.
+Solves: 12 | Grades: 14 | Budget: 38/48
+```
+
+With a disposable Postgres database, kill a worker during grading. The run leaves a new schema for inspection.
+
+```bash
+PARADE_POSTGRES_URL="$PARADE_POSTGRES_URL" node eval/run.mjs crash
+```
+
+```text
+stable 4/6 | next 5/6
+Review preserve-timeout: 3/3 -> 2/3
+Solves: 12 | Grades: 13 | Budget: 37/48
+```
+
+Check the task count in memory without model or sandbox calls.
+
+```bash
+node eval/load.mjs
+```
+
+```text
+Trials: 3000 | Solves: 3000 | Grades: 3000 | Budget: 9000
+```
 
 ## What each one covers
 

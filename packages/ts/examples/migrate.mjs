@@ -114,13 +114,16 @@ const job = {
   budget: 50,
   input: { version: "2.0.0" },
 };
-const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)]);
-const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
-await worker.stop();
+try {
+  const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)]);
+  const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
 
-if (outcome.status === "failed") console.log(outcome.error.message);
-else {
-  console.table(outcome.result.report);
-  console.log(`release: ${outcome.result.release}`);
+  if (outcome.status === "failed") console.log(outcome.error.message);
+  else {
+    console.table(outcome.result.report);
+    console.log(`release: ${outcome.result.release}`);
+  }
+  console.log(count, `budget used: ${outcome.spent}`);
+} finally {
+  await worker.stop();
 }
-console.log(count, `budget used: ${outcome.spent}`);
