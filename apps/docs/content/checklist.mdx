@@ -2,8 +2,6 @@
 
 Verify permissions, retries and crash recovery before deployment.
 
-Test these failure cases before production.
-
 ## Actions
 
 - Derive `principalId` from the authenticated session. Ignore overrides from model output or request data.
@@ -20,7 +18,7 @@ Test these failure cases before production.
 - Choose a [recovery policy](/crashes) per action. Confirm that a provider can still resolve keys after your longest expected outage.
 - Configure `approve` on every worker handling protected actions. `createSwarm()` and `createParade()` use separate handlers.
 - Authenticate reviewers before forwarding [decisions](/ask-a-person#ask-from-a-swarm). Send a second answer and verify that the first decision stands.
-- Budget for [retries](/run-workers#set-a-budget). Size total worker concurrency against provider capacity.
+- Budget for [retries](/run-workers#set-a-budget). Run two workers against the same [model limit](/write-an-agent#limit-calls-to-a-model) and measure their combined request rate.
 - Allow [`worker.stop()`](/run-workers#stop-a-worker) to drain current steps. Then [test an abrupt exit](/test#test-a-crash) during an action.
 
 ## Test coverage

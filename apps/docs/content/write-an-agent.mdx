@@ -158,7 +158,7 @@ A step can wait for one hour in total, unless you set `forAtMostMs`. After that,
 
 ## Share a limit
 
-Give a swarm `limits` when too many tasks could do the same thing at once. Let `needs` return the places that a task takes. This requires version 0.5.0 [in every process](/deploy#update-parade).
+Use a task limit to prevent two agents from editing the same package at once. Define capacities in `limits`. Each agent’s `needs` function selects the limits that apply to its input. This requires version 0.5.0 [in every process](/deploy#update-parade).
 
 ```ts
 import { agent, createSwarm } from "@mthd/parade";
@@ -180,21 +180,19 @@ const swarm = createSwarm({
 });
 ```
 
-One task at a time can fix a package, and five fixers can run at once. Both limits cover all runs and workers.
+Across all workers and runs, up to five fixers can work at once. Each package has its own limit of one. Two tasks for `package:api` must run in sequence. A task for `package:web` can run alongside either one.
 
-A place is the name of a limit, or that name with a key after a colon. Each key has its own places. Keys must match exactly.
-
-- A task starts once it has all its places. Tasks that asked first go first.
-- It keeps them until it succeeds or fails for good. Waiting for a person, for delegated tasks or for a new worker doesn't release them.
+- A task waits for a slot in each requested limit. Workers grant slots in request order.
+- It holds those slots until it succeeds or fails permanently. Waiting for a person, for delegated tasks or for a new worker doesn't release them.
 - Tasks take limits in the order you list them. A delegated task can only need limits that come after those of the tasks waiting for it. If it needs an earlier one, the task that delegates it fails.
 
-The first size that a swarm uses counts for all workers, until you [change the limit](#change-a-limit). A worker with another size reports it through [`onError`](/run-workers#log-errors).
+The swarm stores the initial capacity of each limit. To update it for all workers, [call `setLimits()`](#change-a-limit). A worker configured with a different capacity reports the mismatch through [`onError`](/run-workers#log-errors).
 
-A place doesn't stop work that has begun. A frozen worker can finish its step after another worker has taken over the task.
+A task limit controls which worker owns the task. It cannot cancel an external request. A stalled worker may finish that request after a replacement worker takes over.
 
 ## Limit calls to a model
 
-A limit with `calls` or `perSecond` is for single steps, so that all workers together stay within what a provider accepts. This requires version 0.5.0 [in every process](/deploy#update-parade).
+When several workers share a model quota, limit the step that calls the model. Other steps can proceed independently. This requires version 0.5.0 [in every process](/deploy#update-parade).
 
 ```ts
 import { agent, createSwarm } from "@mthd/parade";
@@ -217,9 +215,9 @@ const swarm = createSwarm({
 });
 ```
 
-At most 20 fixes are proposed at once, and at most five start per second. Starts are spread evenly.
+`calls: 20` allows 20 concurrent steps across the swarm. `perSecond: 5` spaces their scheduled starts 200 ms apart. Set either option alone if you only need one constraint.
 
-- A step has its place only while its work runs. Reading the package doesn't take one.
+- Only the `fix` step requests a slot. It releases the slot when the attempt ends.
 - A waiting step costs nothing yet, and its [time limit](/run-workers#set-a-time-limit) hasn't started. It does use one of its worker's `concurrency` slots.
 - Set `perSecond` slightly below the provider's limit. A process that pauses can start calls late and closer together.
 - Keep [`tryLater()`](#wait-for-a-busy-model) for calls that the provider still refuses.
@@ -234,7 +232,7 @@ Call `setLimits()` once to change a limit for all workers while they run. This r
 await swarm.setLimits({ model: { calls: 5, perSecond: 1 } });
 ```
 
-Any process that creates the swarm with the same limits can call it. Steps that already wait follow the new limit. Tasks and steps that have a place keep it, so a lower limit holds once enough of them finish.
+Any process connected to the swarm with the same limit definitions can call `setLimits()`. The change applies to queued steps immediately. Lowering the limit leaves active work alone. If 12 calls are running when you lower `calls` to 5, the next call waits until only four remain.
 
 The change lasts until the next one, even if every worker restarts. Change the number in your code too. Otherwise each worker that starts reports the difference through [`onError`](/run-workers#log-errors).
 

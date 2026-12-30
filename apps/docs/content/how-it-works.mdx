@@ -1,8 +1,8 @@
 # How it works
 
-Workers use ordered streams to track task ownership and progress.
+Workers coordinate through two kinds of append-only logs called streams.
 
-Run streams record task ownership. Task streams record progress.
+The run stream records which worker owns each task. Each task has its own stream of saved results. A replacement worker reads both to determine what it can claim and which steps it can skip.
 
 ## A swarm
 

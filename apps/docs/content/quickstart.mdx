@@ -2,7 +2,7 @@
 
 Change code in several packages with agents, and release only if all of them pass.
 
-A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. One agent finds the callers. Another changes each package, tests it, and may repair it once. After that, a person takes over.
+A client library changes `send(to, text)` to `send({ to, text })`. A lead agent finds the three packages that call it and delegates one migration per package. Each migration gets two attempts. If either attempt passes, the agent opens a pull request. If both fail, the lead blocks the release.
 
 ## Install
 
@@ -133,16 +133,19 @@ const job = {
   budget: 50,
   input: { version: "2.0.0" },
 };
-const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)]);
-const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
-await worker.stop();
+try {
+  const runs = await Promise.all([swarm.start(lead, job), swarm.start(lead, job)]);
+  const [outcome] = await Promise.all(runs.map((run) => run.outcome()));
 
-if (outcome.status === "failed") console.log(outcome.error.message);
-else {
-  console.table(outcome.result.report);
-  console.log(`release: ${outcome.result.release}`);
+  if (outcome.status === "failed") console.log(outcome.error.message);
+  else {
+    console.table(outcome.result.report);
+    console.log(`release: ${outcome.result.release}`);
+  }
+  console.log(count, `budget used: ${outcome.spent}`);
+} finally {
+  await worker.stop();
 }
-console.log(count, `budget used: ${outcome.spent}`);
 ```
 
 Run it with `node migrate.mjs`. If you use Yarn's Plug'n'Play, run `yarn node migrate.mjs` instead:
@@ -182,7 +185,7 @@ release: succeeded
 { edits: 5, tests: 6, pulls: 3, releases: 1 } budget used: 19
 ```
 
-There is one release, although the job was sent twice. Both calls name the same `runId`, so they share one run. The release also needed a yes, which `approve` gave at once.
+Both submissions use the same `runId`, agent, input, principal and budget, so they share one run. The example approves the release automatically. In production, [ask a reviewer](/ask-a-person#ask-from-a-swarm) before publishing.
 
 ## Do you need Parade for this?
 
