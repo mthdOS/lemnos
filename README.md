@@ -4,39 +4,56 @@
 </picture>
 <br><br>
 
-**Parade is a TypeScript framework for running agent swarms on your own infrastructure.**
+**Parade runs TypeScript agent swarms on your own infrastructure.**
 
-An agent is a function that can delegate work to other agents. Workers pick up those tasks and save the result of each completed step. With shared, durable storage, another worker can restart an interrupted task and reuse the saved results.
+Agents delegate tasks. Workers run them and save each completed step. With shared, durable storage, another worker can pick up an interrupted task without repeating the steps it already saved.
 
-You supply the model client, tools and application code. Parade coordinates the workers, tracks a budget for each run and checks permissions before an agent takes an action.
+[Documentation](https://parade.method.computer) · [Quickstart](https://parade.method.computer/quickstart) · [Examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples)
 
 ## Install
 
-Use Node.js 22 or later. This example uses Zod to validate inputs.
+Use Node.js 22 or later. The example uses Zod for input validation.
 
 ```sh
 npm install @mthd/parade zod
 ```
 
-## See what runs twice
+## Usage
 
-A library is removing `parse()`. A lead agent asks a checker to inspect each package that uses the library. The first check of `web` fails after the worker reads its source. On retry, the worker reuses that read.
+Can a library remove `parse()`? A lead agent delegates one check per package and blocks the release if any package still calls it or a check fails.
 
-Save this as `check.mjs`. The source files are strings and the check is a substring search, so you can run it without a database or model account.
+Save the three blocks below in `check.mjs`. No database or model account is required.
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
 import { z } from "zod";
 
+const packageName = z.enum(["api", "web"]);
+const lead = agent({
+  name: "lead",
+  input: z.array(packageName),
+  run: async (packages, task) => {
+    const reports = await task.delegate(checker, packages);
+    for (const report of reports) {
+      if (report.status === "failed") return "blocked: check failed";
+      if (report.result !== null) return `blocked: ${report.result} uses parse()`;
+    }
+    return "ready";
+  },
+});
+```
+
+Each checker reads a package’s source from a string and searches it for `parse()`. The first check of `web` throws an error. On retry, Parade reuses the saved read.
+
+```js
 const source = { api: "dates.fromISO(text)", web: "dates.parse(text)" };
 let reads = 0;
 let checks = 0;
 let failOnce = true;
 
-const checkerInput = z.enum(["api", "web"]);
 const checker = agent({
   name: "checker",
-  input: checkerInput,
+  input: packageName,
   run: async (name, task) => {
     const code = await task.step("read", () => {
       reads++;
@@ -52,20 +69,11 @@ const checker = agent({
     });
   },
 });
+```
 
-const lead = agent({
-  name: "lead",
-  input: z.array(checkerInput),
-  run: async (packages, task) => {
-    const reports = await task.delegate(checker, packages);
-    for (const report of reports) {
-      if (report.status === "failed") return "blocked: check failed";
-      if (report.result !== null) return `blocked: ${report.result} uses parse()`;
-    }
-    return "ready";
-  },
-});
+Start one local worker. Both agents share the run’s budget.
 
+```js
 const swarm = createSwarm({ agents: [lead, checker], streams: memoryStreams() });
 const worker = swarm.work();
 
@@ -92,11 +100,13 @@ blocked: web uses parse()
 { reads: 2, checks: 3, spent: 7 }
 ```
 
-The worker restarts the checker for `web`. Its `read` step returns the saved source. Only `check` runs twice. The run spends seven units on two delegated tasks, two reads and three check attempts.
+The retry adds one check and no reads. Two delegated tasks, two reads and three check attempts cost seven budget units.
 
 The run succeeded, but the lead blocked the release because `web` still calls `parse()`. Change that call to `fromISO()` and run the file again to see `ready`.
 
 ## Run across machines
+
+Use your own model client inside `task.step()`. Keep code between steps safe to repeat, since a worker restarts the agent function on retry.
 
 - **Share progress.** The example loses its state when the process exits. Connect [workers](https://parade.method.computer/run-workers) to the same [Postgres](https://parade.method.computer/postgres) or [Ursula](https://parade.method.computer/ursula) streams to resume after a restart.
 - **Limit model calls.** A budget caps work in one run. [Shared limits](https://parade.method.computer/write-an-agent#limit-calls-to-a-model) control how many steps can call a model at once and how often they start across all runs.
