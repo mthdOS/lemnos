@@ -116,24 +116,27 @@ try {
     stdio: "inherit",
   });
 
-  // The README's examples build on each other, and say what they print.
-  const readme = readFileSync(join(packageDirectory, "README.md"), "utf8");
-  const blocks = (language: string) =>
-    [...readme.matchAll(new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "gs"))].map(
-      (match) => match[1]!,
-    );
-  const example = blocks("js").join("\n");
-  if (example !== readFileSync(join(packageDirectory, "examples/rollout.mjs"), "utf8")) {
-    throw new Error("The README must match examples/rollout.mjs.");
+  // examples:check executes the full program with both Express versions.
+  const readme = readFileSync(
+    join(temporaryDirectory, "node_modules/@mthd/parade/README.md"),
+    "utf8",
+  );
+  const agents = readFileSync(join(packageDirectory, "examples/express/agents.mjs"), "utf8");
+  const snippets = [...readme.matchAll(/^```js\n(.*?)^```/gms)];
+  const unindent = (code: string) => code.replace(/^[ \t]+/gm, "");
+  if (
+    !snippets.length ||
+    snippets.some(([, code]) => !unindent(agents).includes(unindent(code!)))
+  ) {
+    throw new Error("The npm README snippets must match examples/express/agents.mjs.");
   }
-  writeFileSync(join(temporaryDirectory, "example.mjs"), example);
-  const printed = execFileSync("node", ["example.mjs"], {
-    cwd: temporaryDirectory,
-    encoding: "utf8",
-  });
-  const promised = blocks("text").join("");
-  if (promised === "" || printed !== promised) {
-    throw new Error(`The README promises:\n${promised}\nbut its examples print:\n${printed}`);
+  const output = readme.match(/^```text\n(.*?)^```/ms)?.[1];
+  const examples = readFileSync(join(packageDirectory, "examples/README.md"), "utf8");
+  if (
+    !output ||
+    !examples.includes("```bash\nnode rollout.mjs\n```\n\n```text\n" + output + "```")
+  ) {
+    throw new Error("The npm README output must match the tested rollout.mjs transcript.");
   }
   execFileSync(
     "node",

@@ -1,80 +1,70 @@
-import { agent, createSwarm, memoryStreams } from "@mthd/parade";
-import { z } from "zod";
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { memoryStreams, postgresStreams } from "@mthd/parade";
+import { migration } from "./express/agents.mjs";
 
-const migrate = agent({
-  name: "migrate",
-  input: z.string(),
-  run: async (repo, task) => {
-    let failure = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const patch = await task.step("edit", () => propose(repo, failure), {
-        needs: ["model"],
-      });
-      failure = await task.step("test", () => test(repo, patch));
-      if (failure === null) return "passed";
-    }
-    return "review";
-  },
-});
-
-const lead = agent({
-  name: "lead",
-  input: z.array(z.string()),
-  run: async (repos, task) => {
-    const results = await task.delegate(migrate, repos);
-    return repos.filter((_, i) => {
-      const result = results[i];
-      return result.status === "failed" || result.result !== "passed";
-    });
-  },
-});
-
-let edits = 0;
-let tests = 0;
-let interrupt = true;
-let active = 0;
-let peak = 0;
-
-async function propose(repo, failure) {
-  edits++;
-  active++;
-  peak = Math.max(peak, active);
-  await new Promise((resolve) => setImmediate(resolve));
-  active--;
-  if (repo === "billing" && !failure) return { timeoutMs: 5 };
-  return { timeoutMs: 5000 };
-}
-
-function test(repo, patch) {
-  tests++;
-  if (repo === "search" && interrupt) {
-    interrupt = false;
-    throw new Error("Lost connection to CI");
-  }
-  if (patch.timeoutMs !== 5000) return "Expected a five-second timeout";
-  if (repo === "mobile") return "Client version does not support timeoutMs";
-  return null;
-}
-
-const swarm = createSwarm({
-  agents: [lead, migrate],
-  streams: memoryStreams(),
-  limits: { model: { calls: 5 } },
-});
-const workers = Array.from({ length: 4 }, () => swarm.work({ concurrency: 10 }));
-
+const { values } = parseArgs({ options: { crash: { type: "boolean" }, out: { type: "string" } } });
+const apps = JSON.parse(readFileSync(new URL("./express/routes.json", import.meta.url), "utf8"));
+const folder = values.out ?? mkdtempSync(join(tmpdir(), "parade-routes-"));
+if (values.out !== undefined) mkdirSync(folder);
+const schema = "routes_" + randomUUID().replaceAll("-", "");
+let pool;
+let worker;
+let child;
 try {
-  const services = Array.from({ length: 997 }, (_, i) => `service-${i}`);
-  const run = await swarm.start(lead, {
-    runId: "timeouts-v2",
-    principalId: "platform-team",
-    budget: 4000,
-    input: ["billing", "search", "mobile", ...services],
-  });
-  const outcome = await run.outcome();
+  if (values.crash) {
+    const url = process.env.PARADE_POSTGRES_URL;
+    if (!url) throw new Error("Set PARADE_POSTGRES_URL for --crash.");
+    const { Pool } = await import("pg");
+    const { TABLES } = await import("./backfill/streams.ts");
+    // The worker can finish stream writes after stop() resolves. Let idle clients release Node.
+    pool = new Pool({
+      connectionString: url,
+      options: `-c search_path=${schema}`,
+      allowExitOnIdle: true,
+    });
+    await pool.query(`create schema ${schema}; ${TABLES}`);
+  }
+  const streams = pool ? postgresStreams({ pool }) : memoryStreams();
+  const { lead, swarm } = migration(streams, folder);
+  const job = { runId: "express-5", principalId: "platform", budget: 20, input: apps };
+  const run = await swarm.start(lead, job);
+  if (pool) {
+    child = fork(new URL("./express/worker.mjs", import.meta.url), [schema, folder]);
+    const [, signal] = await once(child, "exit", { signal: AbortSignal.timeout(20000) });
+    assert.equal(signal, "SIGKILL");
+    console.log("Worker 1: SIGKILL during Express 5 probe");
+  }
+  worker = swarm.work({ concurrency: 4, silentAfterMs: 6000 });
+  const outcome = await run.outcome({ signal: AbortSignal.timeout(30000) });
   if (outcome.status === "failed") throw outcome.error;
-  console.log("Needs review:", outcome.result);
-  console.log({ edits, tests, peak, spent: outcome.spent });
+  assert.deepEqual(outcome.unknownActions, []);
+  const staged = [];
+  for (const [i, result] of outcome.result.entries()) {
+    if (result.status === "failed") throw result.error;
+    const { service } = apps[i];
+    const { route, changes } = result.result;
+    if (route) {
+      const file = service + ".json";
+      assert.deepEqual(JSON.parse(readFileSync(join(folder, file), "utf8")), { service, route });
+      staged.push(file);
+    }
+    console.log(`${service}: ${[...changes, route ? "staged " + route : "review"].join(" | ")}`);
+  }
+  assert.deepEqual(readdirSync(folder).sort(), ["events", ...staged].sort());
+  const events = readFileSync(join(folder, "events"), "utf8").trim().split("\n");
+  const count = (version) => events.filter((event) => event.endsWith(version)).length;
+  console.log(
+    `Baselines: ${count("v4")} | Candidates: ${count("v5")} | Budget: ${outcome.spent}/20`,
+  );
 } finally {
-  await Promise.all(workers.map((worker) => worker.stop()));
+  if (child && child.exitCode === null && child.signalCode === null) child.kill();
+  await worker?.stop();
+  if (values.out === undefined) rmSync(folder, { recursive: true, force: true });
 }

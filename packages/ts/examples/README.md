@@ -19,9 +19,7 @@ npm install # In this folder, with Node.js 22.18 or newer.
 
 ## 1. Migrate code across packages
 
-[The package README](../README.md#migrating-1000-repositories) starts with `node rollout.mjs`. Four local workers share five model slots across 1,000 simulated repositories. Try reducing `calls` to two. The peak number of simultaneous edits changes, but the same repository still needs review.
-
-The following example adds executable tests, pull requests and a release decision. A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. A lead finds the callers and gives each to a migrator, which edits the code, tests it, and may repair it once. Code that passes becomes a pull request. The new version is released only if every package passed and a person says yes.
+A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. A lead finds the callers and gives each to a migrator, which edits the code, tests it, and may repair it once. Code that passes becomes a pull request. The new version is released only if every package passed and a person says yes.
 
 ```bash
 node migrate.mjs
@@ -76,6 +74,39 @@ release: blocked
 - **What stays yours:** the model, the sandbox, the tests, and the decision that one failure blocks the release. `node:vm` is no sandbox for code you don't trust.
 
 _Based on [Stripe's coding agents](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents), which get at most two rounds of CI before a person takes over. Dividing one change among several agents is our addition._
+
+### Interrupt an Express upgrade
+
+The [npm example](../README.md#can-we-ship-the-express-5-upgrade) compares eight requests against three local handlers using Express 4 and Express 5. The [route manifest](express/routes.json) lists the paths. Both servers bind to loopback on ephemeral ports. The rewrite rules cover only these route patterns.
+
+```bash
+node rollout.mjs
+```
+
+```text
+storefront: GET /: 200 shop -> 404 not found | staged /{*splat}
+orders: staged /orders{/:id}
+downloads: GET /files/manual.pdf: 200 manual.pdf -> 200 missing key | review
+Baselines: 3 | Candidates: 4 | Budget: 12/20
+```
+
+Add `--out candidates` to keep the staged route files and the per-service event log. The directory must be new. Without that flag the example checks the files and removes its temporary directory.
+
+For the recovery run, set `PARADE_POSTGRES_URL` to a disposable [Postgres database](#2-recover-a-backfill) where you can create schemas. Each run leaves a new `routes_` schema with its event history. Worker one kills itself with `SIGKILL` after receiving the first candidate’s responses. The replacement runs on the same host and shares the output directory. Expect a pause of several seconds while it waits for the first worker’s claim to expire.
+
+```bash
+PARADE_POSTGRES_URL="$PARADE_POSTGRES_URL" node rollout.mjs --crash
+```
+
+```text
+Worker 1: SIGKILL during Express 5 probe
+storefront: GET /: 200 shop -> 404 not found | staged /{*splat}
+orders: staged /orders{/:id}
+downloads: GET /files/manual.pdf: 200 manual.pdf -> 200 missing key | review
+Baselines: 3 | Candidates: 5 | Budget: 13/20
+```
+
+Try changing the downloads handler in [express/http.mjs](express/http.mjs) to read `req.params[0] ?? req.params.splat?.join("/")`. The two file requests now match and the example stages a third route. Check how your own clients encode file keys before adopting that change.
 
 ## 2. Recover a backfill
 
