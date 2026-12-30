@@ -37,6 +37,18 @@ node eval/compare.mjs submit matrix.json eval/probe.mjs > report.json
 
 The probe echoes trial identifiers as artifact references and checks that the grader receives the matching reference. Its scores have no predictive value. With no retries the log contains 6,000 lines and the run spends 9,000 units. Resubmit the identical command after a lost connection to retrieve the existing result. For a fresh comparison, use a new `runId`.
 
+## Estimate capacity for 3,000 trials
+
+Two builds × 500 issues × three attempts gives 3,000 trials.
+
+Assume each agent takes 18 minutes to produce a patch and each test suite takes two minutes. Running one trial at a time takes **1,000 hours**, or 41 days and 16 hours.
+
+![Projected schedule with five batches of 600 solves. Each batch takes 18 minutes to solve and eight minutes to grade. The last batch finishes at minute 98.](../../../../apps/docs/evaluation.svg)
+
+With 600 coding slots, five batches finish in 90 minutes. With 150 grading slots, each batch takes four rounds of two minutes to grade. The first four batches finish grading while the next batch runs. The last adds eight minutes.
+
+**98 minutes is a capacity estimate.** It assumes uniform durations, ready sandboxes, sufficient model quota and enough workers to keep both pools busy. It excludes queueing, retries and startup. With only 100 coding slots, solving alone takes at least nine hours. Parallelism shortens elapsed time while consuming the same total work under these assumptions.
+
 ## Connect a real runner
 
 Replace `eval/probe.mjs` on every process with a trusted ES module exporting these two functions. Use the same configuration, worker code and artifact store throughout the run.

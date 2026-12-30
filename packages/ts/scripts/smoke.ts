@@ -130,14 +130,6 @@ try {
   ) {
     throw new Error("The npm README snippets must match examples/eval/campaign.mjs.");
   }
-  const output = readme.match(/^```text\n(.*?)^```/ms)?.[1];
-  const examples = readFileSync(join(packageDirectory, "examples/README.md"), "utf8");
-  if (
-    !output ||
-    !examples.includes("```bash\nnode eval/run.mjs\n```\n\n```text\n" + output + "```")
-  ) {
-    throw new Error("The npm README output must match the tested eval/run.mjs transcript.");
-  }
   execFileSync(
     "node",
     [

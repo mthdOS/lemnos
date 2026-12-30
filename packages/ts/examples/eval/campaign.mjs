@@ -16,16 +16,12 @@ export function campaign(streams, runner, limits) {
     input: trialInput,
     run: async (input, task) => {
       const key = `${task.runId}/${task.id}`;
-      const patch = await task.step(
-        "solve",
-        async () => patchRef.parse(await runner.solve(input, key, task.signal)),
-        { needs: ["solvers"] },
-      );
-      return task.step(
-        "grade",
-        async () => verdict.parse(await runner.grade(input, patch, key, task.signal)),
-        { needs: ["graders"] },
-      );
+      const solve = async () => patchRef.parse(await runner.solve(input, key, task.signal));
+      const grade = async (patch) =>
+        verdict.parse(await runner.grade(input, patch, key, task.signal));
+
+      const patch = await task.step("solve", solve, { needs: ["solvers"] });
+      return task.step("grade", () => grade(patch), { needs: ["graders"] });
     },
   });
 
