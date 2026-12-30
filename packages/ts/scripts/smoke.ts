@@ -116,19 +116,23 @@ try {
     stdio: "inherit",
   });
 
-  // examples:check runs the comparison against the packed SDK.
+  // Run the same blocks a reader copies from the installed package.
   const readme = readFileSync(
     join(temporaryDirectory, "node_modules/@mthd/parade/README.md"),
     "utf8",
   );
-  const agents = readFileSync(join(packageDirectory, "examples/eval/campaign.mjs"), "utf8");
   const snippets = [...readme.matchAll(/^```js\n(.*?)^```/gms)];
-  const unindent = (code: string) => code.replace(/^[ \t]+/gm, "");
-  if (
-    !snippets.length ||
-    snippets.some(([, code]) => !unindent(agents).includes(unindent(code!)))
-  ) {
-    throw new Error("The npm README snippets must match examples/eval/campaign.mjs.");
+  const expected = readme.match(/^```text\n(.*?)^```/ms)?.[1];
+  if (!snippets.length || !expected) throw new Error("Missing README example or output.");
+  const example = join(temporaryDirectory, "eval.mjs");
+  writeFileSync(example, snippets.map(([, code]) => code).join("\n"));
+  const printed = execFileSync("node", [example], {
+    cwd: temporaryDirectory,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  if (printed !== expected) {
+    throw new Error(`README example printed:\n${printed}Expected:\n${expected}`);
   }
   execFileSync(
     "node",
