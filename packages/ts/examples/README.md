@@ -1,6 +1,10 @@
 # Examples
 
-Four jobs that go wrong in production, each in its own way:
+## Evaluate a coding agent
+
+The [evaluation guide](eval) covers the 3,000-trial scheduling check, worker recovery and connecting a model and test runner. Commands below run from this directory after `npm install` on Node.js 22.18 or later.
+
+## Other examples
 
 | Example                                               | The hard part                                              |
 | ----------------------------------------------------- | ---------------------------------------------------------- |
@@ -74,39 +78,6 @@ release: blocked
 - **What stays yours:** the model, the sandbox, the tests, and the decision that one failure blocks the release. `node:vm` is no sandbox for code you don't trust.
 
 _Based on [Stripe's coding agents](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents), which get at most two rounds of CI before a person takes over. Dividing one change among several agents is our addition._
-
-### Interrupt an Express upgrade
-
-The [npm example](../README.md#can-we-ship-the-express-5-upgrade) compares eight requests against three local handlers using Express 4 and Express 5. The [route manifest](express/routes.json) lists the paths. Both servers bind to loopback on ephemeral ports. The rewrite rules cover only these route patterns.
-
-```bash
-node rollout.mjs
-```
-
-```text
-storefront: GET /: 200 shop -> 404 not found | staged /{*splat}
-orders: staged /orders{/:id}
-downloads: GET /files/manual.pdf: 200 manual.pdf -> 200 missing key | review
-Baselines: 3 | Candidates: 4 | Budget: 12/20
-```
-
-Add `--out candidates` to keep the staged route files and the per-service event log. The directory must be new. Without that flag the example checks the files and removes its temporary directory.
-
-For the recovery run, set `PARADE_POSTGRES_URL` to a disposable [Postgres database](#2-recover-a-backfill) where you can create schemas. Each run leaves a new `routes_` schema with its event history. Worker one kills itself with `SIGKILL` after receiving the first candidate’s responses. The replacement runs on the same host and shares the output directory. Expect a pause of several seconds while it waits for the first worker’s claim to expire.
-
-```bash
-PARADE_POSTGRES_URL="$PARADE_POSTGRES_URL" node rollout.mjs --crash
-```
-
-```text
-Worker 1: SIGKILL during Express 5 probe
-storefront: GET /: 200 shop -> 404 not found | staged /{*splat}
-orders: staged /orders{/:id}
-downloads: GET /files/manual.pdf: 200 manual.pdf -> 200 missing key | review
-Baselines: 3 | Candidates: 5 | Budget: 13/20
-```
-
-Try changing the downloads handler in [express/http.mjs](express/http.mjs) to read `req.params[0] ?? req.params.splat?.join("/")`. The two file requests now match and the example stages a third route. Check how your own clients encode file keys before adopting that change.
 
 ## 2. Recover a backfill
 
@@ -274,6 +245,53 @@ The last three lines are the same action behind a button, without a swarm. A sec
 - **What stays yours:** knowing which errors prove that nothing happened, a lookup, and the operator. Parade can't promise that something outside happens exactly once.
 
 _Based on [Stripe's article about idempotency](https://stripe.com/blog/idempotency): a connection can break after the call succeeded. The clusters are ours._
+
+## Evaluation checks
+
+These checks use test adapters. The first compares two builds on two issues. One issue loses a pass despite the higher total.
+
+```bash
+node eval/run.mjs
+```
+
+```text
+stable 4/6 | next 5/6
+Review preserve-timeout: 3/3 -> 2/3
+Solves: 12 | Grades: 12 | Budget: 36/48
+```
+
+A grader that never returns a verdict for one trial keeps the comparison incomplete.
+
+```bash
+node eval/run.mjs outage
+```
+
+```text
+Incomplete: 1 ungraded trial(s). Scores withheld.
+Solves: 12 | Grades: 14 | Budget: 38/48
+```
+
+With a disposable Postgres database, kill a worker during grading. The run leaves a new schema for inspection.
+
+```bash
+PARADE_POSTGRES_URL="$PARADE_POSTGRES_URL" node eval/run.mjs crash
+```
+
+```text
+stable 4/6 | next 5/6
+Review preserve-timeout: 3/3 -> 2/3
+Solves: 12 | Grades: 13 | Budget: 37/48
+```
+
+Check the task count in memory without model or sandbox calls.
+
+```bash
+node eval/load.mjs
+```
+
+```text
+Trials: 3000 | Solves: 3000 | Grades: 3000 | Budget: 9000
+```
 
 ## What each one covers
 

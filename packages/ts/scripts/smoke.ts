@@ -116,27 +116,27 @@ try {
     stdio: "inherit",
   });
 
-  // examples:check executes the full program with both Express versions.
+  // examples:check runs the comparison against the packed SDK.
   const readme = readFileSync(
     join(temporaryDirectory, "node_modules/@mthd/parade/README.md"),
     "utf8",
   );
-  const agents = readFileSync(join(packageDirectory, "examples/express/agents.mjs"), "utf8");
+  const agents = readFileSync(join(packageDirectory, "examples/eval/campaign.mjs"), "utf8");
   const snippets = [...readme.matchAll(/^```js\n(.*?)^```/gms)];
   const unindent = (code: string) => code.replace(/^[ \t]+/gm, "");
   if (
     !snippets.length ||
     snippets.some(([, code]) => !unindent(agents).includes(unindent(code!)))
   ) {
-    throw new Error("The npm README snippets must match examples/express/agents.mjs.");
+    throw new Error("The npm README snippets must match examples/eval/campaign.mjs.");
   }
   const output = readme.match(/^```text\n(.*?)^```/ms)?.[1];
   const examples = readFileSync(join(packageDirectory, "examples/README.md"), "utf8");
   if (
     !output ||
-    !examples.includes("```bash\nnode rollout.mjs\n```\n\n```text\n" + output + "```")
+    !examples.includes("```bash\nnode eval/run.mjs\n```\n\n```text\n" + output + "```")
   ) {
-    throw new Error("The npm README output must match the tested rollout.mjs transcript.");
+    throw new Error("The npm README output must match the tested eval/run.mjs transcript.");
   }
   execFileSync(
     "node",

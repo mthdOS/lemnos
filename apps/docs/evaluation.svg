@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 256" width="760" height="256" role="img" aria-labelledby="title desc">
+  <title id="title">Projected schedule for 3,000 coding trials</title>
+  <desc id="desc">Five batches of 600 sessions each take 18 minutes. As each batch finishes, 150 graders evaluate it in eight minutes, overlapping with the next batch of sessions. The last grades arrive at minute 98.</desc>
+  <defs>
+    <g id="batch">
+      <rect width="101" height="48" rx="4" fill="#263a57"/>
+      <text x="50" y="30" text-anchor="middle" fill="white">600</text>
+      <rect x="108" y="72" width="48" height="43" rx="3" fill="#16775c"/>
+      <path d="M120 72v43m12-43v43m12-43v43" stroke="#f5f6f6" stroke-width="2"/>
+    </g>
+  </defs>
+  <rect width="760" height="256" rx="8" fill="#f5f6f6"/>
+  <g font-family="system-ui,sans-serif" fill="#212931" font-size="17">
+    <text x="24" y="33" font-weight="600">Estimated schedule</text>
+    <text x="730" y="33" text-anchor="end">3,000 trials</text>
+    <path d="M136 53v145m108-145v145m108-145v145m108-145v145m108-145v145m108-145v145M724 53v145" stroke="#d1d6da" stroke-dasharray="3 4"/>
+    <text x="24" y="96">Solve</text>
+    <text x="24" y="166">Grade</text>
+    <use href="#batch" x="136" y="66"/>
+    <use href="#batch" x="244" y="66"/>
+    <use href="#batch" x="352" y="66"/>
+    <use href="#batch" x="460" y="66"/>
+    <use href="#batch" x="568" y="66"/>
+    <path d="M136 198H724" stroke="#919ba6"/>
+    <g text-anchor="middle" fill="#46515d">
+      <text x="58" y="225">Minutes</text>
+      <text x="136" y="225">0</text>
+      <text x="244" y="225">18</text>
+      <text x="352" y="225">36</text>
+      <text x="460" y="225">54</text>
+      <text x="568" y="225">72</text>
+      <text x="676" y="225">90</text>
+      <text x="724" y="225" fill="#16775c" font-weight="700">98</text>
+    </g>
+  </g>
+</svg>

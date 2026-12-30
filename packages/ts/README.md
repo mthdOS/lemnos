@@ -4,130 +4,99 @@
 </picture>
 <br><br>
 
-**Parade runs TypeScript agents across workers on your own infrastructure.**
+**Parade is a TypeScript framework for running agent swarms across machines.**
 
-An agent can delegate work, wait for results and take actions on behalf of a user. Parade records completed steps, enforces a shared budget and lets another worker pick up an interrupted task.
+Split a job into tasks, give them a shared budget and limit how many can use each resource at once. Workers save completed steps so a replacement can continue from the last saved result.
 
-[Quickstart](https://parade.method.computer/quickstart) · [How it works](https://parade.method.computer/how-it-works) · [API reference](https://parade.method.computer/swarms-api) · [Examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples)
+[Documentation](https://parade.method.computer) · [Quickstart](https://parade.method.computer/quickstart) · [Swarms API](https://parade.method.computer/swarms-api) · [Runnable example](https://github.com/mthdOS/parade/tree/main/packages/ts/examples/eval)
 
 ```sh
 npm install @mthd/parade
 ```
 
-Requires Node.js 22 or later. You choose the model client, tools and storage.
+Requires Node.js 22 or later. You supply the agents, compute and storage.
 
-## Can we ship the Express 5 upgrade?
+## Would you ship the new coding agent?
 
-**Two services are ready to stage. Downloads needs a handler change.** Its tests got HTTP 200 from both versions, but the new handler lost the file key.
+Your team changed how its coding agent searches a repository. It fixes more issues overall, but now it sometimes removes a timeout that the previous build preserved. Which other fixes did you lose?
 
-The [migration example](https://github.com/mthdOS/parade/blob/main/packages/ts/examples/rollout.mjs) runs Express 4 and 5 on localhost. A lead agent delegates one task per service. Each task sends the same requests to both versions, compares status codes and bodies, and writes a candidate route file only if every response matches.
+Run both builds on the same 500 issues, three times each. That’s **3,000 coding sessions**, each with its own checkout, patch and test run. Compare the results issue by issue. If a grader goes offline, keep its patch and withhold the comparison until the missing results are in.
 
-| Request | Express 4 | Express 5 before repair |
-| --- | --- | --- |
-| `/orders/42` | `200 42` | `200 42` |
-| `/` | `200 shop` | `404 not found` |
-| `/files/manual.pdf` | `200 manual.pdf` | `200 missing key` |
+[Anthropic describes why agent teams repeat trials](https://www.anthropic.com/research/demystifying-evals-for-ai-agents). The [SWE-bench evaluation guide](https://www.swebench.com/SWE-bench/guides/evaluation/) distinguishes a patch that fails its tests from a test environment that never produced a verdict.
 
-Orders passes on the first attempt. The storefront task fixes the 404 by changing `/*splat` to `/{*splat}` so the [wildcard includes the root path](https://expressjs.com/en/guide/migrating-5/#path-route-matching-syntax). It reruns the tests against Express 5 and stages the repaired route.
+### Can the results be ready in two hours?
 
-The downloads handler reads `req.params[0]`. [Express 5 returns an array under the wildcard’s name](https://expressjs.com/en/guide/migrating-5/#reqparams). A route rewrite alone cannot fix the handler, so the agent leaves it for review.
+Assume each agent takes 18 minutes to produce a patch and each test suite takes two minutes. Running one trial at a time takes **1,000 hours**, or 41 days and 16 hours.
 
-### What happens if a worker dies?
+![Projected schedule with five batches of 600 solves. Each batch takes 18 minutes to solve and eight minutes to grade. The last batch finishes at minute 98.](https://raw.githubusercontent.com/mthdOS/parade/main/apps/docs/evaluation.svg)
 
-The example can kill a worker after Express 5 replies, before Parade saves the result. A second process reads the run from Postgres. It reuses the Express 4 responses and repeats the interrupted check.
+With 600 coding slots, five batches finish in 90 minutes. With 150 grading slots, each batch takes four rounds of two minutes to grade. The first four batches finish grading while the next batch runs. The last adds eight minutes.
 
-![Worker one saves its baseline and dies during the candidate check. Worker two reuses the baseline and repeats only the candidate check.](https://raw.githubusercontent.com/mthdOS/parade/main/apps/docs/recovery.svg)
+**98 minutes is a capacity estimate.** It assumes uniform durations, ready sandboxes, sufficient model quota and enough workers to keep both pools busy. It excludes queueing, retries and startup. With only 100 coding slots, solving alone takes at least nine hours. Parallelism shortens elapsed time while consuming the same total work under these assumptions.
 
-| Measured work | Normal run | After worker loss |
-| --- | ---: | ---: |
-| Express 4 test suites | 3 | 3 |
-| Express 5 test suites | 4 | 5 |
-| Route files staged | 2 | 2 |
-| Budget spent | 12 | 13 |
+### Save the patch before grading
 
-One budget unit covers one delegated task, one test suite attempt or one staging action. The normal run spent three units on delegation, seven on tests and two on writes. Both runs produced the same two files. These are three small service fixtures with real HTTP requests and deterministic rewrites. No model or hosted CI account is required.
+The [evaluation agent](https://github.com/mthdOS/parade/blob/main/packages/ts/examples/eval/campaign.mjs) delegates one task for each issue, build and repetition. The two steps use separate [shared limits](https://parade.method.computer/write-an-agent#limit-calls-to-a-model). A slow grader occupies a grading slot and frees the coding slot for another trial.
 
-### Run it
+```js
+const trial = agent({
+  name: "trial",
+  input: trialInput,
+  run: async (input, task) => {
+    const key = `${task.runId}/${task.id}`;
+    const patch = await task.step(
+      "solve",
+      async () => patchRef.parse(await runner.solve(input, key, task.signal)),
+      { needs: ["solvers"] },
+    );
+    return task.step(
+      "grade",
+      async () => verdict.parse(await runner.grade(input, patch, key, task.signal)),
+      { needs: ["graders"] },
+    );
+  },
+});
+```
 
-From [`packages/ts/examples`](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) in a checkout of Parade, use Node.js 22.18 or later. The example installs both Express versions locally.
+`solve` returns a reference to an immutable patch in shared storage. If the worker dies during grading, another worker restarts the task, reads the saved reference and grades the same patch. Generating a different patch would change the experiment.
+
+If a worker dies **before** saving a result, its callback can run again. Use the trial key and step name to reconnect to an existing job in your runner. A completed test failure returns `false`. A missing verdict throws. After retries are exhausted the comparison stays incomplete.
+
+### What we verified
+
+| Check | Result |
+| --- | --- |
+| 500 issues × 2 builds × 3 trials | Four local worker processes shared Postgres and completed 3,000 solve steps and 3,000 grade steps. |
+| Worker killed while grading | 12 solves, 13 grade attempts. No second solve for the interrupted trial. |
+| Grader unavailable through all retries | One trial remained ungraded. The report withheld both scores. |
+
+These checks used test adapters. They exercised scheduling, storage and recovery without calling a model or running 3,000 sandboxes.
+
+### Run the example
+
+From [`packages/ts/examples`](https://github.com/mthdOS/parade/tree/main/packages/ts/examples) with Node.js 22.18 or later, run the small comparison with fixed verdicts.
 
 ```sh
 npm install
-node rollout.mjs --out candidates
+node eval/run.mjs
 ```
 
 ```text
-storefront: GET /: 200 shop -> 404 not found | staged /{*splat}
-orders: staged /orders{/:id}
-downloads: GET /files/manual.pdf: 200 manual.pdf -> 200 missing key | review
-Baselines: 3 | Candidates: 4 | Budget: 12/20
+stable 4/6 | next 5/6
+Review preserve-timeout: 3/3 -> 2/3
+Solves: 12 | Grades: 12 | Budget: 36/48
 ```
 
-Inspect `candidates/orders.json`, `candidates/storefront.json` and the sequence of checks in `candidates/events`. Use a fresh directory for each run. To [reproduce the crash](https://github.com/mthdOS/parade/tree/main/packages/ts/examples#interrupt-an-express-upgrade), run `node rollout.mjs --crash` with `PARADE_POSTGRES_URL` set to a disposable database.
+The candidate gained two passes on one issue and lost one on another. The report flags that loss for investigation. Three trials alone cannot establish a regression.
 
-## Where Parade fits
+Run `node eval/load.mjs` to check the full task count in memory. The [worker and submitter guide](https://github.com/mthdOS/parade/tree/main/packages/ts/examples/eval) covers connecting your own runner, restarting a comparison and testing a worker crash with Postgres.
 
-### Delegate one task per service
+## Operating a swarm
 
-The lead receives the service configurations. Its worker becomes available while the checks run. The results come back in input order, even when workers finish out of order.
-
-```js
-const lead = agent({
-  name: "lead",
-  input: z.array(spec),
-  run: (apps, task) => task.delegate(check, apps),
-});
-```
-
-### Retry a test without rebuilding its baseline
-
-These excerpts come from the [checker agent](https://github.com/mthdOS/parade/blob/main/packages/ts/examples/express/agents.mjs). The worker starts the function again after a crash. Each completed step returns its saved result.
-
-```js
-const before = await task.step("baseline", () => measure(4, app, app.route));
-```
-
-After a crash, the worker retries the same candidate. After a repair, the agent changes the step name so Parade runs the tests against the new route.
-
-```js
-const after = await task.step(`candidate-${attempt}`, () => measure(5, app, route), {
-  needs: ["ci"],
-});
-```
-
-### Share capacity across workers
-
-Only the candidate check requests a `ci` slot. Two such checks may run at once across the swarm, even if more workers join. Baseline checks can proceed independently.
-
-```js
-const swarm = createSwarm({
-  agents: [lead, check],
-  streams,
-  limits: { ci: { calls: 2 } },
-});
-```
-
-For example, ten workers with four task slots each can process up to 40 tasks while sharing two CI slots. Adding workers increases capacity for other steps without increasing the [shared limit](https://parade.method.computer/write-an-agent#limit-calls-to-a-model). The [run budget](https://parade.method.computer/run-workers#set-a-budget) bounds total work across all delegated tasks and retries.
-
-### Separate checks from writes
-
-The checker stages a passing route through `task.act()`.
-
-```js
-const result = await task.act(stage, { service: app.service, route });
-if (result.status !== "succeeded") throw result.error;
-```
-
-The [capability](https://parade.method.computer/write-an-action) restricts writes to the platform principal. Repeating this write is safe because it replaces the same file with the same bytes in a directory dedicated to this run.
-
-Opening a pull request is different. The Git host may have accepted it before the worker lost the response. [Look up the original request](https://parade.method.computer/crashes) before opening another. For a release that needs human sign-off, [pause for approval](https://parade.method.computer/ask-a-person#ask-from-a-swarm) without holding a worker.
-
-## More examples
-
-- [Repair and test a code change](https://parade.method.computer/quickstart) before requesting approval to release.
-- [Recover a backfill](https://github.com/mthdOS/parade/tree/main/packages/ts/examples#2-recover-a-backfill) after a worker dies during a write.
-- [Investigate an incident](https://github.com/mthdOS/parade/tree/main/packages/ts/examples#3-investigate-an-incident) by delegating new questions as evidence arrives.
-- [Prepare a deployment](https://parade.method.computer/checklist) with durable storage, access controls and recovery tests.
+- [Size the worker pool](https://parade.method.computer/run-workers) and set timeouts for the longest step. The default ten-minute timeout is too short for the example above.
+- [Share progress in Postgres](https://parade.method.computer/postgres) or [Ursula](https://parade.method.computer/ursula). Each process needs access to the same artifact store.
+- [Set a budget](https://parade.method.computer/run-workers#set-a-budget) for the entire run. At default costs the matrix spends 3,000 units on delegation and 6,000 on steps before retries.
+- [Require approval](https://parade.method.computer/ask-a-person#ask-from-a-swarm) before an agent takes an external action such as promoting a build.
 
 To work on Parade itself, see the [development guide](https://github.com/mthdOS/parade/blob/main/docs/playbooks/development.md).
 
