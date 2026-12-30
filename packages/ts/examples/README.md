@@ -19,7 +19,9 @@ npm install # In this folder, with Node.js 22.18 or newer.
 
 ## 1. Migrate code across packages
 
-A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. A lead finds the callers and gives each to a migrator, which edits the code, tests it, and may repair it once. Code that passes becomes a pull request. The new version is released only if every package passed and a person says yes.
+[The package README](../README.md#migrating-1000-repositories) starts with `node rollout.mjs`. Four local workers share five model slots across 1,000 simulated repositories. Try reducing `calls` to two. The peak number of simultaneous edits changes, but the same repository still needs review.
+
+The following example adds executable tests, pull requests and a release decision. A client library changes `send(to, text)` to `send({ to, text })`, and three of four packages call it. A lead finds the callers and gives each to a migrator, which edits the code, tests it, and may repair it once. Code that passes becomes a pull request. The new version is released only if every package passed and a person says yes.
 
 ```bash
 node migrate.mjs

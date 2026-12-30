@@ -4,113 +4,168 @@
 </picture>
 <br><br>
 
-**Parade runs TypeScript agent swarms on your own infrastructure.**
+**Parade is a TypeScript framework for running agent swarms on your own infrastructure.**
 
-Agents delegate tasks. Workers run them and save each completed step. With shared, durable storage, another worker can pick up an interrupted task without repeating the steps it already saved.
+Agents delegate tasks to one another. Workers claim those tasks and save the result of each completed step. With shared storage, another worker can resume an interrupted task. All workers can share a limit on calls to the same model.
 
 [Documentation](https://parade.method.computer) · [Quickstart](https://parade.method.computer/quickstart) · [Examples](https://github.com/mthdOS/parade/tree/main/packages/ts/examples)
 
 ## Install
 
-Use Node.js 22 or later. The example uses Zod for input validation.
+Use Node.js 22 or later. This example uses Zod for input validation.
 
 ```sh
 npm install @mthd/parade zod
 ```
 
-## Usage
+## Migrating 1,000 repositories
 
-Can a library remove `parse()`? A lead agent delegates one check per package and blocks the release if any package still calls it or a check fails.
+Your platform team is upgrading an HTTP client. The new version takes timeouts in milliseconds. A service that used to wait five seconds must now pass `timeoutMs: 5000`. A patch that passes `5` can compile and still break the service.
 
-Save the three blocks below in `check.mjs`. No database or model account is required.
+You want agents to update all 1,000 repositories. They share a model quota. If a test catches a bad patch, the agent should use the failure to revise it. If the test runner disconnects, you want to rerun the test without paying for another patch.
+
+[Stripe’s coding agents](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents) get at most two rounds of CI per task. This example applies that rule to a simulated migration. It runs four Parade workers in one process and uses local functions in place of a model and CI.
+
+### Define the migration
+
+Save the following blocks in `rollout.mjs`, or use the [complete example](https://github.com/mthdOS/parade/blob/main/packages/ts/examples/rollout.mjs).
+
+Give each repository its own task. Save the edit and the test as separate steps so each can be retried independently.
 
 ```js
 import { agent, createSwarm, memoryStreams } from "@mthd/parade";
 import { z } from "zod";
 
-const packageName = z.enum(["api", "web"]);
+const migrate = agent({
+  name: "migrate",
+  input: z.string(),
+  run: async (repo, task) => {
+    let failure = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const patch = await task.step("edit", () => propose(repo, failure), {
+        needs: ["model"],
+      });
+      failure = await task.step("test", () => test(repo, patch));
+      if (failure === null) return "passed";
+    }
+    return "review";
+  },
+});
+```
+
+### Distribute the work
+
+The lead delegates one task per repository. `delegate()` waits for every task and returns the outcomes in input order. A failed task or a patch that still fails its tests goes on the review list.
+
+```js
 const lead = agent({
   name: "lead",
-  input: z.array(packageName),
-  run: async (packages, task) => {
-    const reports = await task.delegate(checker, packages);
-    for (const report of reports) {
-      if (report.status === "failed") return "blocked: check failed";
-      if (report.result !== null) return `blocked: ${report.result} uses parse()`;
-    }
-    return "ready";
-  },
-});
-```
-
-Each checker reads a package’s source from a string and searches it for `parse()`. The first check of `web` throws an error. On retry, Parade reuses the saved read.
-
-```js
-const source = { api: "dates.fromISO(text)", web: "dates.parse(text)" };
-let reads = 0;
-let checks = 0;
-let failOnce = true;
-
-const checker = agent({
-  name: "checker",
-  input: packageName,
-  run: async (name, task) => {
-    const code = await task.step("read", () => {
-      reads++;
-      return source[name];
-    });
-    return task.step("check", () => {
-      checks++;
-      if (name === "web" && failOnce) {
-        failOnce = false;
-        throw new Error("Test runner stopped");
-      }
-      return code.includes("parse(") ? name : null;
+  input: z.array(z.string()),
+  run: async (repos, task) => {
+    const results = await task.delegate(migrate, repos);
+    return repos.filter((_, i) => {
+      const result = results[i];
+      return result.status === "failed" || result.result !== "passed";
     });
   },
 });
 ```
 
-Start one local worker. Both agents share the run’s budget.
+<details>
+<summary>Local model and CI functions for rollout.mjs (include this block)</summary>
+
+The model returns a timeout setting. The test checks its value and whether the client supports it. The counters record how often the functions actually run.
 
 ```js
-const swarm = createSwarm({ agents: [lead, checker], streams: memoryStreams() });
-const worker = swarm.work();
+let edits = 0;
+let tests = 0;
+let interrupt = true;
+let active = 0;
+let peak = 0;
 
-try {
-  const run = await swarm.start(lead, {
-    runId: "remove-parse",
-    principalId: "release_bot",
-    input: ["api", "web"],
-    budget: 10,
-  });
-  const outcome = await run.outcome();
-  if (outcome.status === "failed") throw new Error(outcome.error.message);
-  console.log(outcome.result);
-  console.log({ reads, checks, spent: outcome.spent });
-} finally {
-  await worker.stop();
+async function propose(repo, failure) {
+  edits++;
+  active++;
+  peak = Math.max(peak, active);
+  await new Promise((resolve) => setImmediate(resolve));
+  active--;
+  if (repo === "billing" && !failure) return { timeoutMs: 5 };
+  return { timeoutMs: 5000 };
+}
+
+function test(repo, patch) {
+  tests++;
+  if (repo === "search" && interrupt) {
+    interrupt = false;
+    throw new Error("Lost connection to CI");
+  }
+  if (patch.timeoutMs !== 5000) return "Expected a five-second timeout";
+  if (repo === "mobile") return "Client version does not support timeoutMs";
+  return null;
 }
 ```
 
-Run `node check.mjs`.
+</details>
 
-```text
-blocked: web uses parse()
-{ reads: 2, checks: 3, spent: 7 }
+### Start four workers
+
+Each worker can run ten tasks at a time. Only the edit step requests a model slot, so all four workers together can run up to five edits at once. Tests use no model slots.
+
+```js
+const swarm = createSwarm({
+  agents: [lead, migrate],
+  streams: memoryStreams(),
+  limits: { model: { calls: 5 } },
+});
+const workers = Array.from({ length: 4 }, () => swarm.work({ concurrency: 10 }));
+
+try {
+  const services = Array.from({ length: 997 }, (_, i) => `service-${i}`);
+  const run = await swarm.start(lead, {
+    runId: "timeouts-v2",
+    principalId: "platform-team",
+    budget: 4000,
+    input: ["billing", "search", "mobile", ...services],
+  });
+  const outcome = await run.outcome();
+  if (outcome.status === "failed") throw outcome.error;
+  console.log("Needs review:", outcome.result);
+  console.log({ edits, tests, peak, spent: outcome.spent });
+} finally {
+  await Promise.all(workers.map((worker) => worker.stop()));
+}
 ```
 
-The retry adds one check and no reads. Two delegated tasks, two reads and three check attempts cost seven budget units.
+Run `node rollout.mjs`.
 
-The run succeeded, but the lead blocked the release because `web` still calls `parse()`. Change that call to `fromISO()` and run the file again to see `ready`.
+```text
+Needs review: [ 'mobile' ]
+{ edits: 1002, tests: 1003, peak: 5, spent: 3005 }
+```
 
-## Run across machines
+### What ran again?
 
-Use your own model client inside `task.step()`. Keep code between steps safe to repeat, since a worker restarts the agent function on retry.
+Of the 1,000 repositories, 997 passed on the first attempt. Three took different paths.
 
-- **Share progress.** The example loses its state when the process exits. Connect [workers](https://parade.method.computer/run-workers) to the same [Postgres](https://parade.method.computer/postgres) or [Ursula](https://parade.method.computer/ursula) streams to resume after a restart.
-- **Limit model calls.** A budget caps work in one run. [Shared limits](https://parade.method.computer/write-an-agent#limit-calls-to-a-model) control how many steps can call a model at once and how often they start across all runs.
-- **Publish safely.** A step can repeat if the worker stops before saving its result. Use [`task.act()`](https://parade.method.computer/write-an-action) to publish with authorization and optional approval. Pass the idempotency key to the registry if it supports one. If the response is lost, [resolve an `unknown` outcome](https://parade.method.computer/crashes) before retrying.
+| Repository | Edits | Tests | Outcome |
+| --- | ---: | ---: | --- |
+| `billing` | 2 | 2 | The first patch set a five-millisecond timeout. The test returned a failure and the agent corrected the value. |
+| `search` | 1 | 2 | The test runner disconnected. Parade restarted the task, returned the saved patch and ran the test again. |
+| `mobile` | 2 | 2 | The installed client lacks the new option. Both patches failed, so the lead flagged the repository for review. |
+
+The distinction is in `test()`. Returning a failure gives the agent feedback for its next edit. Throwing an uncaught error makes Parade retry the interrupted step.
+
+### Control cost and concurrency
+
+The run spent 3,005 units on 1,000 delegated tasks, 1,002 edits and 1,003 test attempts. Each costs one unit by default. Reusing a saved result costs nothing. Set a step’s [cost](https://parade.method.computer/run-workers#set-a-budget) to account for more expensive work.
+
+`peak` measures simultaneous model calls. Change `calls: 5` to `calls: 2` and rerun the file. The peak drops to two while the number of edits stays the same. Use [`perSecond`](https://parade.method.computer/write-an-agent#limit-calls-to-a-model) to limit how often calls start.
+
+## Run on multiple machines
+
+- **Share progress.** `memoryStreams()` loses the run when the process exits. Connect workers to the same [Postgres](https://parade.method.computer/postgres) or [Ursula](https://parade.method.computer/ursula) streams. The [backfill example](https://github.com/mthdOS/parade/tree/main/packages/ts/examples#2-recover-a-backfill) kills a worker and counts which steps its replacement repeats.
+- **Keep retries reproducible.** Pin each repository to a commit. Store the patch or a durable reference to it as the edit result. A replacement worker needs access to the same revision and patch. Code between steps runs again.
+- **Handle external writes.** Use [`task.act()`](https://parade.method.computer/write-an-action) to open a pull request with authorization and optional approval. If the Git host accepts the request but the worker loses the response, [check whether the pull request exists](https://parade.method.computer/crashes) before trying again.
 
 ## Documentation
 

@@ -122,7 +122,11 @@ try {
     [...readme.matchAll(new RegExp(`\`\`\`${language}\n(.*?)\`\`\``, "gs"))].map(
       (match) => match[1]!,
     );
-  writeFileSync(join(temporaryDirectory, "example.mjs"), blocks("js").join("\n"));
+  const example = blocks("js").join("\n");
+  if (example !== readFileSync(join(packageDirectory, "examples/rollout.mjs"), "utf8")) {
+    throw new Error("The README must match examples/rollout.mjs.");
+  }
+  writeFileSync(join(temporaryDirectory, "example.mjs"), example);
   const printed = execFileSync("node", ["example.mjs"], {
     cwd: temporaryDirectory,
     encoding: "utf8",
