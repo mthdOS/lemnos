@@ -1,17 +1,17 @@
 # Parade docs
 
-The documentation of Parade, for [parade.method.computer](https://parade.method.computer). It is built with [Sapling](https://sapling.method.computer), a docs framework that lives in the submodule `sapling`.
+The documentation of Parade, for [parade.method.computer](https://parade.method.computer). It is built with [Sapling](https://sapling.method.computer), a docs framework, from the npm package [`@mthd/sapling`](https://www.npmjs.com/package/@mthd/sapling).
 
 ## Run it
 
 You need Bun 1.4.4 and Node.js 24 or later. In this folder:
 
 ```bash
-bun run setup
+bun install
 bun run dev
 ```
 
-The site is at `localhost:4500` and shows your changes as you save them. `localhost:4500/stageshow` shows it in a browser window and on a phone.
+The site is at `localhost:4500` and shows your changes as you save them.
 
 ## Write a page
 

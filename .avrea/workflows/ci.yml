@@ -71,7 +71,7 @@ jobs:
             .github/actions .avrea/actions bun.lock
 
           # The examples are compiled against packages/ts.
-          area docs apps/docs packages/ts/src packages/blood docs/api.md .gitmodules
+          area docs apps/docs packages/ts/src packages/blood docs/api.md
 
   # Checks packages/blood, the rules that both packages ship. Its tests include every order in which
   # the events of a small swarm can arrive.
@@ -218,13 +218,10 @@ jobs:
         working-directory: apps/docs
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun run symbols
       - run: bun run check
       # Without a GitHub token, GitHub may refuse the footer its stars and latest release. The site that
       # goes online is built with one.
