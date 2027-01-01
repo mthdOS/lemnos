@@ -1,7 +1,7 @@
 name: Docs site
 
 # Checks and builds the documentation site on main, and deploys it to Cloudflare with a GitHub
-# secret. .avrea/workflows/ci.yml checks pull requests. The examples are compiled against
+# secret. .github/workflows/ci.yml checks pull requests. The examples are compiled against
 # packages/ts, so a change there runs this too. It runs on a Blacksmith runner, billed by
 # Blacksmith and not as GitHub Actions minutes.
 on:

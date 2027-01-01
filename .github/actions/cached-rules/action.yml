@@ -5,12 +5,12 @@ runs:
   using: composite
   steps:
     - id: cache
-      uses: avrea-com/cache@v1
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           packages/ts/rules
           packages/rs/rules.wasm
           packages/rs/NOTICES.md
-        key: rules-v1-${{ hashFiles('packages/blood/**', 'tooling/scripts/build-rules.mjs', '.github/actions/**', '.avrea/actions/rules/action.yml') }}
+        key: rules-v1-${{ hashFiles('packages/blood/**', 'tooling/scripts/build-rules.mjs', '.github/actions/rules/**', '.github/actions/blood/**', '.github/actions/cached-rules/action.yml') }}
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: ./.github/actions/rules

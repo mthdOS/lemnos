@@ -76,7 +76,7 @@ jobs:
       - uses: ./.github/actions/rules
 
       # Release gate. These are the repository's own commands, identical to
-      # .avrea/workflows/ci.yml, so a green CI on main implies these pass.
+      # .github/workflows/ci.yml, so a green CI on main implies these pass.
       - name: Format check
         run: bun run format:check
       - name: Lint

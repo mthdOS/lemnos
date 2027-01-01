@@ -1,7 +1,6 @@
-# Runs on Avrea CI (https://docs.avrea.com/avrea-ci/), not GitHub Actions.
 name: ci
 
-# Avrea reports this workflow as one check, `ci`, so every check is a job in this file. It has no
+# The job `ci` at the end is the one required check, so every check is a job in this file. It has no
 # path filter, because a pull request that it skipped would wait forever for a required check.
 # The job `changes` decides what runs instead. main runs everything, which also fills the caches
 # that pull requests read.
@@ -20,7 +19,7 @@ concurrency:
 # Every timeout is a hard limit. Make the job faster instead of raising it; only a maintainer may.
 jobs:
   changes:
-    runs-on: avrea-ubuntu-24.04-1-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 1
     outputs:
       rules: ${{ steps.areas.outputs.rules }}
@@ -32,8 +31,7 @@ jobs:
       # A pull request is checked out as its merge into main, so the first parent is main.
       - uses: actions/checkout@v7
         with:
-          # Avrea's Git mirror serves one commit or all of them. Other depths fail.
-          fetch-depth: 0
+          fetch-depth: 2
       - id: areas
         env:
           EVENT: ${{ github.event_name }}
@@ -46,7 +44,7 @@ jobs:
             shift
             if [ "$EVENT" = pull_request ]; then
               # 0 means no difference and 1 a difference. Anything else is an error.
-              git diff --quiet HEAD^1 HEAD -- .avrea/workflows/ci.yml "$@" || code=$?
+              git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml "$@" || code=$?
               case $code in 0) run=false ;; 1) ;; *) exit "$code" ;; esac
             fi
             echo "$name=$run"
@@ -58,17 +56,17 @@ jobs:
           # The Quickstart has to show the same program as packages/ts/examples.
           area typescript README.md packages/ts packages/blood docs/api.md \
             apps/docs/content/quickstart.mdx tooling/scripts/build-rules.mjs \
-            .github/actions .avrea/actions bun.lock package.json
+            .github/actions bun.lock package.json
 
           # The tests create the tables in docs/api.md, and compile the examples in rust.mdx.
           area rust packages/rs packages/blood packages/ts/src/store packages/ts/tests/store \
             docs/api.md apps/docs/content/rust.mdx tooling/scripts/build-rules.mjs \
-            .github/actions .avrea/actions bun.lock
+            .github/actions bun.lock
 
           area swarm packages/blood/swarm packages/blood/ursula.blood packages/blood/postgres \
             packages/ts/src/postgres.ts packages/ts/src/streams packages/ts/src/swarm \
             packages/ts/scripts/crash packages/rs docs/api.md tooling/scripts/build-rules.mjs \
-            .github/actions .avrea/actions bun.lock
+            .github/actions bun.lock
 
           # The examples are compiled against packages/ts.
           area docs apps/docs packages/ts/src packages/blood docs/api.md .gitmodules
@@ -78,7 +76,7 @@ jobs:
   rules:
     needs: changes
     if: needs.changes.outputs.rules == 'true'
-    runs-on: avrea-ubuntu-24.04-4-vcpu-8gb
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v7
@@ -89,7 +87,7 @@ jobs:
   typescript-test:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: avrea-ubuntu-24.04-4-vcpu-8gb
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v7
@@ -97,8 +95,8 @@ jobs:
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
-      - uses: ./.avrea/actions/rules
-      - uses: ./.avrea/actions/servers
+      - uses: ./.github/actions/cached-rules
+      - uses: ./.github/actions/servers
         with:
           servers: postgres ursula
       # The tests mostly wait, so more files than there are CPUs can run at once.
@@ -107,7 +105,7 @@ jobs:
   typescript-package:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: avrea-ubuntu-24.04-2-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v7
@@ -115,51 +113,55 @@ jobs:
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
-      - uses: ./.avrea/actions/rules
+      - uses: ./.github/actions/cached-rules
       - run: bun run format:check
       - run: bun run lint
       - run: bun run typecheck
       # Both build the package first.
       - run: bun run package:check
       # Runs the examples, and one of them needs Postgres.
-      - uses: ./.avrea/actions/servers
+      - uses: ./.github/actions/servers
         with:
           servers: postgres
       - run: bun run package:smoke
 
+  # One job with the default features and one with all of them, because each compiles the dependencies.
   rust-lint:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: avrea-ubuntu-24.04-4-vcpu
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [default, all]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
       run:
         working-directory: packages/rs
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.avrea/actions/rules
-      - uses: ./.avrea/actions/cargo
+      - uses: ./.github/actions/cached-rules
+      - uses: ./.github/actions/cargo
         with:
-          kind: lint
+          kind: lint-${{ matrix.features }}
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets ${{ matrix.features == 'all' && '--all-features' || '' }} -- -D warnings
 
   rust-test:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: avrea-ubuntu-24.04-4-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
       run:
         working-directory: packages/rs
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.avrea/actions/servers
+      - uses: ./.github/actions/servers
         with:
           servers: postgres ursula
-      - uses: ./.avrea/actions/rules
-      - uses: ./.avrea/actions/cargo
+      - uses: ./.github/actions/cached-rules
+      - uses: ./.github/actions/cargo
         with:
           kind: test
       # Also builds the examples.
@@ -184,19 +186,19 @@ jobs:
       fail-fast: false
       matrix:
         server: [ursula, postgres]
-    runs-on: avrea-ubuntu-24.04-4-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.avrea/actions/servers
+      - uses: ./.github/actions/servers
         with:
           servers: ${{ matrix.server }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
-      - uses: ./.avrea/actions/rules
-      - uses: ./.avrea/actions/cargo
+      - uses: ./.github/actions/cached-rules
+      - uses: ./.github/actions/cargo
         with:
           kind: test
       - run: cargo build --locked --all-features --example crash
@@ -211,7 +213,7 @@ jobs:
   docs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.docs == 'true'
-    runs-on: avrea-ubuntu-24.04-2-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     defaults:
       run:
@@ -229,3 +231,16 @@ jobs:
       # Without a GitHub token, GitHub may refuse the footer its stars and latest release. The site that
       # goes online is built with one.
       - run: bun run build
+
+  # The one required check. A skipped job was not needed; anything else that did not pass fails it.
+  ci:
+    if: always()
+    needs: [changes, rules, typescript-test, typescript-package, rust-lint, rust-test, crash, docs]
+    runs-on: ubuntu-slim
+    timeout-minutes: 1
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case "$RESULTS" in *failure* | *cancelled*) exit 1 ;; esac
