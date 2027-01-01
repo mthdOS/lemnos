@@ -38,4 +38,4 @@ The build stops at a link to a page or heading that does not exist. The examples
 
 ## Put it online
 
-A push to `main` that changes the docs runs `.github/workflows/docs-site.yml`, which deploys the site when the repository has a `CLOUDFLARE_API_TOKEN` secret. A new GitHub release runs it too, because the footer shows the latest release. `wrangler.jsonc` has the address. `public/_redirects` leads addresses that others link to, such as `/docs`, to the right page.
+Pull requests are checked by `.avrea/workflows/docs-site.yml`. A push to `main` that changes the docs runs `.github/workflows/docs-site.yml`, which deploys the site when the repository has a `CLOUDFLARE_API_TOKEN` secret. A new GitHub release runs it too, because the footer shows the latest release. `wrangler.jsonc` has the address. `public/_redirects` leads addresses that others link to, such as `/docs`, to the right page.
