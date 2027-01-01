@@ -35,7 +35,8 @@ The repository is the source of truth. Important decisions must exist in code, t
 ├── tooling/
 │   ├── checks/               # structural/API/repository checks
 │   └── scripts/              # narrow automation only
-└── .github/workflows/
+├── .avrea/workflows/         # checks of pull requests and main, run by Avrea CI
+└── .github/workflows/        # publishing to npm and deploying the docs, run by GitHub
 ```
 
 Do not add a new top-level directory unless the responsibility cannot fit an existing one cleanly.
