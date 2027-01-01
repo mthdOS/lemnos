@@ -125,9 +125,14 @@ jobs:
           servers: postgres
       - run: bun run package:smoke
 
+  # One job with the default features and one with all of them, because each compiles the dependencies.
   rust-lint:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [default, all]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
@@ -138,10 +143,9 @@ jobs:
       - uses: ./.github/actions/cached-rules
       - uses: ./.github/actions/cargo
         with:
-          kind: lint
+          kind: lint-${{ matrix.features }}
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets ${{ matrix.features == 'all' && '--all-features' || '' }} -- -D warnings
 
   rust-test:
     needs: changes
