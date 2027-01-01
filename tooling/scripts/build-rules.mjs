@@ -9,6 +9,8 @@ const out = new URL("packages/ts/rules/", root);
 const wasm = fileURLToPath(new URL("rules.wasm", out));
 
 mkdirSync(out, { recursive: true });
+// The package only builds once the library that its tests use is there.
+execFileSync("blood", ["pkg", "fetch"], { cwd: new URL("packages/blood/", root), stdio: "inherit" });
 execFileSync(
   "blood",
   ["build", "parade", "--release", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", wasm],
