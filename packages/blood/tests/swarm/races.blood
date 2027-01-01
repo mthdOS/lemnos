@@ -1,0 +1,275 @@
+/// Every way that a few workers can race for one action, where `crash.blood` tries the ways that a
+/// seed happens to find. The workers are the real rules. The model plays the two streams, the
+/// capability and the accidents.
+///
+/// Nothing makes a worker move, so a crash or a freeze between any two moves needs no move of its own.
+namespace parade.attempt
+
+/// What the workers call their claims, in the order in which they come.
+const CLAIMS: [str; 3] = ["a", "b", "c"]
+
+@derive(Copy)
+struct Race {
+    workers: u64
+    recovery: Recovery = .None
+    /// Whether the agent can throw at any time. Without it there are fewer states, and lost replies still end attempts.
+    can_crash: bool = true
+    /// Mistakes that the model has to notice.
+    is_repeat_allowed: bool = true
+    hides_others: bool = false
+}
+
+/// `LostAfter` is a reply that got lost although the line had arrived.
+@derive(Copy, std.Eq, std.Show)
+enum Reply { Arrived, LostAfter, LostBefore }
+
+@derive(Copy, std.Eq, std.Show)
+enum Move {
+    /// One more worker takes the task, from the one that holds it if there is one.
+    Take
+    /// A line goes to its stream, and the worker reads on up to there.
+    Send { worker: u64, job: u64, reply: Reply }
+    /// The side effect happens, and the capability may not know.
+    Act { worker: u64, job: u64, is_known: bool }
+    /// The capability knows that nothing happened.
+    FailToAct { worker: u64, job: u64 }
+    /// The capability looks up whether the action happened.
+    LookUp { worker: u64, job: u64 }
+    /// The agent throws, whatever is still on its way.
+    Crash { worker: u64 }
+}
+
+struct Member { attempt: Attempt, view: parade.run.Run, jobs: Vec<Ask>, has_crashed: bool }
+
+/// `id` says everything about the state that can matter later. Whoever reads a stream ends up with what
+/// all its lines add up to, so that takes the place of the lines.
+struct State { run: parade.run.Run, task: Vec<parade.history.Line>, members: Vec<Member>, happened: u64, id: str }
+
+impl std.Eq for State { fn eq(a: State, b: State) -> bool { a.id == b.id } }
+impl std.Hash for State { fn hash(s: State) -> u64 { s.id.hash() } }
+
+priv fn State.name(mut state: State) {
+    let id = "${state.happened} ${state.run.describe()} ${state.history().describe()}"
+    for member in state.members {
+        id.push(" ${member.has_crashed} ${member.view.describe()} ${member.attempt.describe()}")
+        for job in member.jobs { if job is .Log { reason, line, .. } { id.push(" ${std.json.encode(reason)} ${std.json.encode(line)}") } else { id.push(" ${std.json.encode(job)}") } }
+    }
+    state.id = id
+}
+
+/// Names every field, so that one that is added later does not compile until it is here too.
+priv fn Attempt.describe(attempt: Attempt) -> str {
+    let Attempt {
+        run, task, claim, phase, writing, number, ops, history, offset: _, next, call, thrown, failed, placed, is_waiting, naps, tries, is_repeat
+        input_fingerprint, is_executing, is_stopping, random
+    } = attempt
+    let at: u64 = match phase { .Claiming => 0, .Opening => 1, .Running => 2, .Finishing => 3, .Failing => 4, .Ended => 5 }
+    let line: u64 = match writing { .Nothing => 0, .Spend => 1, .Delegate => 2, .Wait => 3, .Postpone => 4, .HandBack => 5, .End => 6 }
+    let text = "$run $task $claim $at $line $number $ops ${history.describe()} $next ${std.json.encode(call)}"
+    if thrown is .Some(Thrown { name, error }) { text.push(" thrown $name ${std.json.encode(error)}") }
+    if failed is .Some(Failed { error, is_final }) { text.push(" failed ${std.json.encode(error)} $is_final") }
+    text.push(" ${placed ?? "-"} $is_waiting $naps $tries $is_repeat $input_fingerprint $is_executing $is_stopping $random")
+    text
+}
+
+/// The agent takes one step, so there is at most one action.
+priv fn parade.history.History.describe(history: parade.history.History) -> str {
+    let text = "${history.latest_attempt} ${history.steps.len()}"
+    for step in history.steps { text.push(" ${step.name} ${step.result} ${std.json.encode(step.error)}") }
+    let .Some(action) = history.action(0) else { return text }
+    text.push(" ${action.execution_id} ${action.capability} ${action.input} ${action.is_waiting} ${action.is_approved} ${action.shown.is_some()} ${std.json.encode(action.outcome)}")
+    text
+}
+
+priv fn Member.new(claim: str) -> Member {
+    Member { attempt: Attempt.new("run", parade.run.ROOT, claim), view: parade.run.Run.new(), jobs: [], has_crashed: false }
+}
+
+/// Tells a worker something, and does at once what touches nothing that others can see.
+priv fn Member.tell(mut member: Member, event: Event, recovery: Recovery) {
+    for ask in member.attempt.step(event, member.view, false, 0.5) {
+        let next: Option<Event> = match ask {
+            .Run { .. } => .Some(.Called(.Act { name: "mail", recovery, input: "1", problem: .None }))
+            .Answer { .. } => .Some(.Returned { problem: .None })
+            .Rethrow => .Some(.Crashed { error: plain("lost"), is_final: false })
+            .Execute { .. } => .Some(.Claiming("print"))
+            .Recorded => .Some(.Executed)
+            .StoreFailed(error) => .Some(.Threw(error.clone()))
+            .Sleep { wake, .. } => .Some(.Woke(wake))
+            .Write { .. } | .Log { .. } | .Claimed(_) | .Recover { .. } => {
+                member.jobs.push(ask.clone())
+                .None
+            }
+            _ => .None
+        }
+        if next is .Some(known) { member.tell(known, recovery) }
+    }
+}
+
+priv fn State.history(state: State) -> parade.history.History {
+    let history = parade.history.History.new()
+    for line in state.task { history.apply(line) }
+    history
+}
+
+/// One task, without limits or children. No line is written twice, so the ids that it has seen don't matter.
+priv fn parade.run.Run.describe(run: parade.run.Run) -> str {
+    if run.tasks.is_empty() { return "-" }
+    let task = run.tasks[0]
+    "${task.phase} ${task.claim} ${task.attempts} ${task.failures} ${task.lost_workers} ${task.reached} ${std.json.encode(task.outcome)} ${run.spent} ${std.json.encode(run.unknown_actions.items())}"
+}
+
+priv fn State.take(mut state: State, m: Race) -> bool {
+    if state.members.len() == m.workers { return false }
+    let replaces: Option<str> = match state.run.tasks[0].phase {
+        .Ready => .None
+        .Claimed => .Some(state.run.tasks[0].claim.clone())
+        _ => return false
+    }
+    let claim = CLAIMS[state.members.len()]
+    let line = parade.run.Line.Claim { op: claim.clone(), task: parade.run.ROOT, worker: claim.clone(), replaces: replaces.clone() }
+    let member = Member.new(claim)
+    member.jobs.push(.Write(line))
+    state.members.push(member)
+    true
+}
+
+priv fn State.send(mut state: State, mut member: Member, job: Ask, reply: Reply, m: Race) -> bool {
+    match job {
+        .Write(line) => {
+            let counted = reply != .LostBefore && state.run.apply(line)
+            if reply != .Arrived {
+                member.tell(.NotWritten(plain("lost")), m.recovery)
+                return true
+            }
+            member.view = state.run.clone()
+            member.tell(.Written(counted), m.recovery)
+        }
+        .Log { reason, offset, line, .. } => {
+            if reply != .LostBefore { state.task.push(line.clone()) }
+            if reply != .Arrived {
+                member.tell(.NotLogged { reason, error: plain("lost") }, m.recovery)
+                return true
+            }
+            let from = if offset is .Some(at) { std.num.parse_u64(at) ?? 0 } else { 0 }
+            let end = state.task.len()
+            if m.hides_others { from = end - 1 }
+            member.tell(.Logged { reason, lines: .Read(state.task.slice(from, end)), offset: "$end" }, m.recovery)
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn State.move_one(mut state: State, m: Race, move_: Move) -> bool {
+    let (worker, job) = match move_ {
+        .Take => return state.take(m)
+        .Crash(worker) => {
+            if worker >= state.members.len() || state.members[worker].has_crashed { return false }
+            let member = state.members[worker].clone()
+            member.has_crashed = true
+            member.tell(.Crashed { error: plain("lost"), is_final: false }, m.recovery)
+            state.members[worker] = move member
+            return true
+        }
+        .Send { worker, job, .. } | .Act { worker, job, .. } | .FailToAct { worker, job } | .LookUp { worker, job } => (worker, job)
+    }
+    if worker >= state.members.len() { return false }
+    let member = state.members[worker].clone()
+    let .Some(ask) = member.jobs.try_remove(job) else { return false }
+    let is_legal = match move_ {
+        .Send { reply, .. } => state.send(mut member, ask, reply, m)
+        .Act { is_known, .. } => if ask is .Claimed(_) {
+            state.happened += 1
+            member.tell(recording(if is_known { .Succeeded } else { .Unknown }), m.recovery)
+            true
+        } else { false }
+        .FailToAct { .. } => if ask is .Claimed(_) {
+            member.tell(recording(.Failed), m.recovery)
+            true
+        } else { false }
+        .LookUp { .. } => if ask is .Recover { .. } {
+            member.tell(if state.happened > 0 { .Found { result: "1", problem: .None, input_fingerprint: "print" } } else { .NotFound }, m.recovery)
+            true
+        } else { false }
+        _ => false
+    }
+    // A worker that waits for nothing never does anything again.
+    if member.jobs.is_empty() { member = Member.new("") }
+    state.members[worker] = move member
+    is_legal
+}
+
+impl verify.Model<State, Move> for Race {
+    fn init(_m: Race, mut out: Vec<State>) {
+        let start = parade.run.Line.Start { op: "start", principal_id: "ana", budget: 100.0, task: parade.run.Child { agent: "agent" } }
+        let state = State { run: parade.run.Run.new(), task: [], members: [], happened: 0, id: "" }
+        let _ = state.run.apply(start)
+        state.name()
+        out.push(move state)
+    }
+
+    fn actions(m: Race, s: State, mut out: Vec<Move>) {
+        if s.members.len() < m.workers && s.run.tasks[0].phase is .Ready | .Claimed { out.push(.Take) }
+        for worker in 0..s.members.len() {
+            let member = s.members[worker]
+            for job in 0..member.jobs.len() {
+                match member.jobs[job] {
+                    .Write { .. } | .Log { .. } => for reply in [Reply.Arrived, Reply.LostAfter, Reply.LostBefore] { out.push(.Send { worker, job, reply }) }
+                    .Claimed(_) => {
+                        for is_known in [true, false] { out.push(.Act { worker, job, is_known }) }
+                        out.push(.FailToAct { worker, job })
+                    }
+                    _ => out.push(.LookUp { worker, job })
+                }
+            }
+            if m.can_crash && !member.has_crashed && !member.jobs.is_empty() { out.push(.Crash(worker)) }
+        }
+    }
+
+    fn step(m: Race, s: State, a: Move) -> Option<State> {
+        let next = s.clone()
+        if !next.move_one(m, a) { return .None }
+        next.name()
+        .Some(next)
+    }
+
+    fn check(m: Race, s: State, mut broken: Vec<verify.FailureId>) {
+        let action = s.history().action(0)
+        let status: Option<parade.action.Status> = if action is .Some(known) && known.outcome is .Some(outcome) { .Some(outcome.status) } else { .None }
+        if s.happened > 1 && (m.recovery != .Repeat || !m.is_repeat_allowed) { broken.push(rule("an action happens once")) }
+        if s.happened > 0 && action.is_none() { broken.push(rule("an action is recorded before it happens")) }
+        if s.happened == 0 && status == .Some(.Succeeded) { broken.push(rule("a success really happened")) }
+        if s.happened > 0 && status == .Some(.Failed) { broken.push(rule("a failure did not happen")) }
+        if s.run.outcome().is_some() && s.happened > 0 && status != .Some(.Succeeded) && !s.run.unknown_actions.contains("run/0/0") {
+            broken.push(rule("what may have happened is listed when the run ends"))
+        }
+    }
+}
+
+priv fn rule(text: str) -> verify.FailureId { verify.FailureId.invariant("rule", .Custom(text.clone())) }
+
+/// Goes through every state, and fails unless all of them keep the rules.
+priv fn prove(race: Race) needs { std.test.Asserts } {
+    let sp = verify.spec<Race, State, Move>(race)
+    let _ = sp.explore(.{ name: "races" })
+}
+
+priv fn breaks(race: Race, broken: str) -> verify.BreakVerdict {
+    let sp = verify.spec<Race, State, Move>(race)
+    let verdict = sp.try_explore(.{ name: "races", max_states: .Some(100000) }).verdict
+    verify.breaks(broken, verdict, op: .Some("rule"), kind: .Some(.Custom(broken.clone())))
+}
+
+test "two workers never do an action twice, or lose what happened" { prove(Race { workers: 2 }) }
+
+test "nor do they when the capability can look up what happened" { prove(Race { workers: 2, recovery: .Ask, can_crash: false }) }
+
+test "the model notices mistakes" {
+    verify.assert_all_break([
+        // Repeating is only safe for a capability that says so.
+        breaks(Race { workers: 2, recovery: .Repeat, is_repeat_allowed: false }, "an action happens once")
+        // A worker has to see what others wrote before its own line.
+        breaks(Race { workers: 2, hides_others: true }, "an action is recorded before it happens")
+    ])
+}
