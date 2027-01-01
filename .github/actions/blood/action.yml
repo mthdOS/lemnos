@@ -10,9 +10,9 @@ runs:
       run: |
         set -euo pipefail
         # Ubuntu runner images have both tools, but may leave them off the PATH.
-        llvm=$(ls -d /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | sort -V | tail -1 | xargs -r dirname)
-        if [ -n "$llvm" ] && [ -x "$llvm/clang" ]; then
-          echo "$llvm" >> "$GITHUB_PATH"
+        linker=$(ls /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | sort -V | tail -1 || true)
+        if [ -n "$linker" ] && [ -x "${linker%/*}/clang" ]; then
+          echo "${linker%/*}" >> "$GITHUB_PATH"
         else
           sudo apt-get update
           sudo apt-get install -y clang lld

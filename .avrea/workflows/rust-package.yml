@@ -65,6 +65,7 @@ jobs:
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
+        working-directory: .
       # Sends the same requests from both languages at the same moment.
       - run: bun run test tests/store/rust.test.ts
         working-directory: packages/ts

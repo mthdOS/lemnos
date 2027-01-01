@@ -11,6 +11,6 @@ runs:
           packages/ts/rules
           packages/rs/rules.wasm
           packages/rs/NOTICES.md
-        key: rules-v1-${{ hashFiles('packages/blood/**', 'tooling/scripts/build-rules.mjs', '.github/actions/**') }}
+        key: rules-v1-${{ hashFiles('packages/blood/**', 'tooling/scripts/build-rules.mjs', '.github/actions/**', '.avrea/actions/rules/action.yml') }}
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: ./.github/actions/rules
