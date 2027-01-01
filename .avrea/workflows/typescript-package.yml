@@ -42,7 +42,8 @@ jobs:
       - uses: ./.avrea/actions/servers
         with:
           servers: postgres ursula
-      - run: bun run test
+      # The tests mostly wait, so more files than there are CPUs can run at once.
+      - run: bun run test --maxWorkers=8
 
   package:
     runs-on: avrea-ubuntu-24.04-2-vcpu

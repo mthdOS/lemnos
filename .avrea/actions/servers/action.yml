@@ -17,22 +17,23 @@ runs:
         for server in $SERVERS; do
           case $server in
             postgres)
-              docker run --quiet -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=parade postgres:17-alpine
-              echo PARADE_POSTGRES_URL=postgres://postgres:parade@127.0.0.1:5432/postgres >> "$GITHUB_ENV"
-              # Through TCP, because the server that initializes the database listens only on a socket.
-              ready() { docker exec postgres pg_isready -q -h 127.0.0.1 -U postgres; }
-              ;;
+              docker run --quiet -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=parade postgres:17-alpine &
+              echo PARADE_POSTGRES_URL=postgres://postgres:parade@127.0.0.1:5432/postgres >> "$GITHUB_ENV" ;;
             ursula)
               docker run --quiet -d --name ursula -p 4437:4437 \
                 -v "$PWD/packages/ts/scripts/crash/ursula.toml:/etc/ursula/ursula.toml:ro" \
-                ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1
-              echo PARADE_URSULA_URL=http://127.0.0.1:4437 >> "$GITHUB_ENV"
-              # A missing stream answers 404. Until the server can serve, there is no answer or a 5xx.
-              ready() { curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4437/ready/ready | grep -q '^[234]'; }
-              ;;
+                ghcr.io/tonbo-io/ursula:0.13.0 server --config /etc/ursula/ursula.toml --node-id 1 &
+              echo PARADE_URSULA_URL=http://127.0.0.1:4437 >> "$GITHUB_ENV" ;;
           esac
-          for _ in $(seq 150); do ready && continue 2; sleep 0.2; done
-          docker logs "$server"
+        done
+
+        # Through TCP, because the server that first initializes the database listens only on a socket.
+        postgres_ready() { docker exec postgres pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; }
+        # A missing stream answers 404. Until the server can serve, there is no answer or a 5xx.
+        ursula_ready() { curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4437/ready/ready | grep -q '^[234]'; }
+        for server in $SERVERS; do
+          for _ in $(seq 150); do "${server}_ready" && continue 2; sleep 0.2; done
+          docker logs "$server" || true
           echo "::error::$server is not ready after 30 seconds"
           exit 1
         done
