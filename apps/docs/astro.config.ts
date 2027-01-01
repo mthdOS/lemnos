@@ -1,4 +1,4 @@
-import { sapling } from "@method/sapling";
+import { sapling } from "@mthd/sapling";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({

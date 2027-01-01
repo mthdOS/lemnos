@@ -3,14 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
-  "workspaces": [
-    "sapling/packages/*",
-    "sapling/compose/packages/*"
-  ],
   "type": "module",
   "scripts": {
-    "setup": "git submodule update --init --recursive . && bun install && bun run symbols",
-    "symbols": "bun run --cwd sapling/compose/packages/symbols build",
     "dev": "bun --bun astro dev",
     "build": "bun --bun astro build",
     "preview": "bun --bun astro preview",
@@ -24,15 +18,12 @@
   },
   "dependencies": {
     "@astrojs/react": "^7.1.11",
-    "@compose/symbols": "workspace:*",
-    "@compose/ui": "workspace:*",
-    "@method/sapling": "workspace:*",
+    "@mthd/sapling": "^0.1.3",
     "astro": "^7.5.3",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
   "devDependencies": {
-    "@compose/tsconfig": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.0",

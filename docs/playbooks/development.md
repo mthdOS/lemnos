@@ -44,7 +44,7 @@ The tests of the store and the streams in Postgres need a server. Set `PARADE_PO
 The documentation site, in `apps/docs`, has its own `package.json` and lockfile, and uses Bun 1.4.4. `apps/docs/README.md` explains how to run it, check it and put it online. It compiles its examples against `packages/ts/src`, so run its check after you change the public API or an error message:
 
 ```bash
-bun run setup
+bun install
 bun run check
 bun run build
 ```
