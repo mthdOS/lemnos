@@ -1,21 +1,20 @@
 name: Docs site
 
-# Checks and builds the documentation site, and deploys it to Cloudflare from main. The examples
-# are compiled against packages/ts, so a change there runs this too. It runs on a Blacksmith
-# runner, billed by Blacksmith and not as GitHub Actions minutes.
+# Checks and builds the documentation site on main, and deploys it to Cloudflare with a GitHub
+# secret. .avrea/workflows/ci.yml checks pull requests. The examples are compiled against
+# packages/ts, so a change there runs this too. It runs on a Blacksmith runner, billed by
+# Blacksmith and not as GitHub Actions minutes.
 on:
-  pull_request:
-    paths: &paths
+  push:
+    branches:
+      - main
+    paths:
       - "apps/docs/**"
       - "packages/ts/src/**"
       - "packages/blood/**"
       - "docs/api.md"
       - ".gitmodules"
       - ".github/workflows/docs-site.yml"
-  push:
-    branches:
-      - main
-    paths: *paths
   # The footer shows the latest release, which is read when the site is built.
   release:
     types: [released]
@@ -34,7 +33,7 @@ env:
   CLOUDFLARE_ACCOUNT_ID: 4539a31e679685d4237a7bfe2dabcf0b
 
 jobs:
-  verify:
+  deploy:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     defaults:
       run:

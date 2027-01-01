@@ -1,0 +1,16 @@
+name: Compiled rules
+description: Puts the compiled packages/blood where both packages load it. Compiles it only when it changed.
+
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: avrea-com/cache@v1
+      with:
+        path: |
+          packages/ts/rules
+          packages/rs/rules.wasm
+          packages/rs/NOTICES.md
+        key: rules-v1-${{ hashFiles('packages/blood/**', 'tooling/scripts/build-rules.mjs', '.github/actions/**', '.avrea/actions/rules/action.yml') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: ./.github/actions/rules

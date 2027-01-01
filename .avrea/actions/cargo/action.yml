@@ -1,0 +1,25 @@
+name: Compiled Rust dependencies
+description: Restores the dependencies of packages/rs as an earlier run compiled them, and saves them if they changed.
+
+inputs:
+  kind:
+    description: Jobs that compile the same way share a kind, and with it a cache.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: rust
+      shell: bash
+      run: |
+        rustup show
+        echo "version=$(rustc --version | tr ' ()' '-')" >> "$GITHUB_OUTPUT"
+        # Keeps the cache small: nothing for incremental builds, and only line numbers for debugging.
+        echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+        echo CARGO_PROFILE_DEV_DEBUG=line-tables-only >> "$GITHUB_ENV"
+        # build.rs compiles the rules with Cranelift, which takes 10 seconds when it is not optimized.
+        echo CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=1 >> "$GITHUB_ENV"
+    - uses: avrea-com/cache@v1
+      with:
+        path: packages/rs/target
+        key: cargo-v1-${{ inputs.kind }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/rs/Cargo.toml', 'packages/rs/Cargo.lock', '.avrea/actions/cargo/action.yml') }}
