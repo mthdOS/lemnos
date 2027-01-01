@@ -96,3 +96,5 @@ Parade v0 does not provide:
 Replacing OpenAI Agents SDK with LangGraph, MCP, a cron job, or direct application code must not require changing the capability or its execution semantics.
 
 If Parade adds more concepts than the checks it replaces, the design has failed.
+
+Temporary line that checks which jobs run.
