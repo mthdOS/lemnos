@@ -19,7 +19,7 @@ runs:
         echo CARGO_PROFILE_DEV_DEBUG=line-tables-only >> "$GITHUB_ENV"
         # build.rs compiles the rules with Cranelift, which takes 10 seconds when it is not optimized.
         echo CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=1 >> "$GITHUB_ENV"
-    - uses: avrea-com/cache@v1
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: packages/rs/target
-        key: cargo-v1-${{ inputs.kind }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/rs/Cargo.toml', 'packages/rs/Cargo.lock', '.avrea/actions/cargo/action.yml') }}
+        key: cargo-v1-${{ inputs.kind }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/rs/Cargo.toml', 'packages/rs/Cargo.lock', '.github/actions/cargo/action.yml') }}
