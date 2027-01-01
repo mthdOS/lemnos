@@ -39,6 +39,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           # area <name> <path>...: says whether the jobs of this area have to run.
+          # A job that starts to read another file needs its path here, or it is skipped when it
+          # should run.
           area() {
             local name=$1 run=true code=0
             shift
